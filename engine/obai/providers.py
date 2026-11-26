@@ -229,7 +229,7 @@ def _is_loopback(url: str) -> bool:
 
 # ----------------------------------------------------------------------------- adapters
 class Provider:
-    def __init__(self, provider_id: str, *, model: str | None = None, secrets=None):
+    def __init__(self, provider_id: str, *, model: str | None = None, secrets=None, require_model: bool = True):
         if provider_id not in SPECS:
             raise ObaiError("not_found", f"unknown provider {provider_id}; choose one of {sorted(SPECS)}")
         self.id = provider_id
@@ -237,7 +237,7 @@ class Provider:
         s = load_settings()
         cfg = s["providers"].get(provider_id, {})
         self.model = model or cfg.get("model") or self.spec["default_model"]
-        if not self.model:
+        if not self.model and require_model:
             raise ObaiError("invalid_request", f"choose a model for {provider_id}: obai providers configure "
                                                f"{provider_id} --model NAME (or --model on this run)")
         self.base_url = (cfg.get("base_url") or self.spec["base_url"]).rstrip("/")
@@ -343,11 +343,12 @@ class Provider:
                 messages=[{"role": "user", "content": user}],
                 output_config={"format": {"type": "json_schema", "schema": CANDIDATE_SCHEMA}})
         except anthropic.AuthenticationError:
-            raise ObaiError("unavailable_provider", "Anthropic rejected the API key") from None
+            raise ObaiError("unavailable_provider", "Anthropic rejected the API key", {"fatal": True}) from None
         except anthropic.RateLimitError:
             raise ObaiError("unavailable_provider", "Anthropic rate limit; try again later") from None
         except anthropic.APIStatusError as e:
-            raise ObaiError("unavailable_provider", f"Anthropic API error {e.status_code}: {e.message}") from None
+            raise ObaiError("unavailable_provider", f"Anthropic API error {e.status_code}: {e.message}",
+                            {"fatal": 400 <= e.status_code < 500 and e.status_code != 429}) from None
         except anthropic.APIConnectionError:
             raise ObaiError("unavailable_provider", "cannot reach the Anthropic API") from None
         usage = {"input_tokens": msg.usage.input_tokens, "output_tokens": msg.usage.output_tokens}
@@ -373,12 +374,18 @@ class Provider:
         except httpx.HTTPError as e:
             raise ObaiError("unavailable_provider", f"cannot reach {self.id}: {type(e).__name__}") from None
         if r.status_code in (401, 403):
-            raise ObaiError("unavailable_provider", f"{self.id} rejected the credentials ({r.status_code})")
+            raise ObaiError("unavailable_provider", f"{self.id} rejected the credentials ({r.status_code})",
+                            {"fatal": True})
         if r.status_code != 200:
-            raise ObaiError("unavailable_provider", f"{self.id} answered HTTP {r.status_code}: {r.text[:200]}")
+            raise ObaiError("unavailable_provider", f"{self.id} answered HTTP {r.status_code}: {r.text[:200]}",
+                            {"fatal": 400 <= r.status_code < 500 and r.status_code != 429})
         d = r.json()
         msg = (d.get("choices") or [{}])[0].get("message", {})
         u = d.get("usage") or {}
+        if not (msg.get("content") or "").strip() and (msg.get("reasoning_content") or msg.get("reasoning")):
+            raise ObaiError("schema_validation", f"{self.id} returned only reasoning and no answer: turn the model's "
+                                                 "thinking off or raise its output limit",
+                            {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)})
         return (msg.get("content") or ""), {"input_tokens": u.get("prompt_tokens", 0),
                                             "output_tokens": u.get("completion_tokens", 0)}, d.get("model")
 
@@ -393,9 +400,10 @@ class Provider:
         except httpx.HTTPError as e:
             raise ObaiError("unavailable_provider", f"cannot reach Gemini: {type(e).__name__}") from None
         if r.status_code in (401, 403):
-            raise ObaiError("unavailable_provider", f"Gemini rejected the key ({r.status_code})")
+            raise ObaiError("unavailable_provider", f"Gemini rejected the key ({r.status_code})", {"fatal": True})
         if r.status_code != 200:
-            raise ObaiError("unavailable_provider", f"Gemini answered HTTP {r.status_code}: {r.text[:200]}")
+            raise ObaiError("unavailable_provider", f"Gemini answered HTTP {r.status_code}: {r.text[:200]}",
+                            {"fatal": 400 <= r.status_code < 500 and r.status_code != 429})
         d = r.json()
         parts = ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
         u = d.get("usageMetadata") or {}

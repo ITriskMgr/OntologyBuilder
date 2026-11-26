@@ -133,13 +133,21 @@ class RunsMixin:
                 raise ObaiError("policy_denied", "a paid cloud run needs the owner's signed authorization of this exact "
                                                  "plan and budget (obai extract asks for it; Touch ID or password)",
                                 {"plan": want})
+            used_by = self._authorization_used_by(authorization)
+            if used_by and used_by != run_id:
+                raise ObaiError("policy_denied", f"authorization {authorization} was already used by {used_by}; each "
+                                                 "authorization covers one run (resume that run, or authorize a new one)")
         prompt_text, _ = self.prompt(prompt_version)
         rid = run_id or self._new_run_id()
         cache = self.store.path(self._run_dir(rid))
         cache.mkdir(parents=True, exist_ok=True)
         state_p = cache / "state.json"
         state = json.loads(state_p.read_text()) if state_p.exists() else {
-            "run": rid, "plan_digest": plan["plan_digest"], "status": "running", "spent_usd": 0.0, "failures": []}
+            "run": rid, "plan_digest": plan["plan_digest"], "status": "running", "spent_usd": 0.0, "failures": [],
+            "authorization": authorization}
+        if plan["price"] is not None and state.get("authorization") != authorization:
+            raise ObaiError("policy_denied", f"{rid} was authorized by {state.get('authorization')}, not {authorization}")
+        state_p.write_text(json.dumps(state, sort_keys=True))  # claims the authorization for this run
         if state["plan_digest"] != plan["plan_digest"]:
             raise ObaiError("conflict", f"{rid} was planned differently (sources, provider or prompt changed); "
                                         "start a new run")
@@ -192,6 +200,13 @@ class RunsMixin:
                                           "error": e.code, "message": e.message[:300]})
                 meta.update(status="failed", error=e.code, usage=usage, cost_usd=round(cost, 6))
                 (cache / f"{item['key']}.failed").write_text(e.message[:500], encoding="utf-8")
+                if usage.get("fatal"):  # bad key, bad request, unknown model: stop instead of failing every passage
+                    state["status"] = "aborted"
+                    state["stop_detail"] = f"aborted on a configuration error: {e.message[:200]}"
+                    with open(outbound, "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(meta, sort_keys=True, ensure_ascii=False) + "\n")
+                    state_p.write_text(json.dumps(state, sort_keys=True))
+                    break
             with open(outbound, "a", encoding="utf-8") as fh:  # metadata only: never passage text
                 fh.write(json.dumps(meta, sort_keys=True, ensure_ascii=False) + "\n")
             state_p.write_text(json.dumps(state, sort_keys=True))
@@ -212,6 +227,14 @@ class RunsMixin:
             from .providers import record_used
             record_used(provider.id)
         return {**summary, **res, "status": "merged"}
+
+    def _authorization_used_by(self, event_id: str) -> str | None:
+        cache = self.store.path("private/run-cache")
+        for d in sorted(cache.iterdir()) if cache.is_dir() else []:
+            st = d / "state.json"
+            if st.exists() and json.loads(st.read_text()).get("authorization") == event_id:
+                return d.name
+        return None
 
     def cancel_run(self, rid: str) -> dict:
         p = self.store.path(f".obai/cancel/{rid}")
@@ -260,7 +283,9 @@ class RunsMixin:
                                  "plan": {"provider": plan["provider"]}}
             run = {"id": rid, "stage": "term-extraction", "prompt": plan["prompt"], "provider": plan["provider"],
                    "data_classes_sent": plan["data_classes_sent"], "corpus_digest": plan["corpus_digest"],
-                   "passages": summary["passages"], "withheld": summary["withheld"], "failures": state["failures"],
+                   "passages": summary["passages"], "withheld": summary["withheld"],
+                   # failure messages can echo model output: they stay in the private run state
+                   "failures": [{k: v for k, v in f.items() if k != "message"} for f in state["failures"]],
                    "usage": summary["usage"], "cost": summary["cost"],
                    "origin": "recorded (hand-authored, not model output)" if plan["provider"].get("recorded")
                    else ("live local model" if plan["provider"].get("local") else "live cloud model")

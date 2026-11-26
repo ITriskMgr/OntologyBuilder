@@ -1,6 +1,6 @@
 # Increment C — checkpoint (corpus and AI)
 
-**Version 0.1.19 · 2026-11-26 · local commits only (nothing pushed, no tag; no paid model run has been made)**
+**Version 0.1.20 · 2026-11-26 · local commits only (nothing pushed, no tag; no model run of any kind against a real model has been made)**
 
 Decisions taken on 2026-11-26:
 - **Providers:** Claude, OpenAI, oMLX, Ollama, LM Studio and Google are all selectable. The "Default provider" setting is "Last used" or a pinned provider, and a project's rights policy always wins.
@@ -26,6 +26,7 @@ Decisions taken on 2026-11-26:
 |---|---|---|
 | Formats, OCR, rights, URLs | 0.1.17 | **Formats:** MD, TXT, HTML, DOCX, PDF (text, and scanned via OCR), CSV and XLSX, each with a format-specific locator. **Sources:** folder roots, duplicates, owner-confirmed moves, revisions listing affected proposals, and URL leads versus snapshots (robots.txt, redirect checks, no private addresses, size and type limits). **Rights:** retain, quote, transmit, redistribute and confidential, following the derived content. |
 | Providers, runs, authorization, matching | 0.1.18 | **Providers:** six adapters, a default setting, Keychain secrets and endpoint trust rules. **Runs:** plan, withheld passages, budget reservation, a cached and resumable run with cancel and a metadata-only outbound log, then a single merge. **Paid runs:** need a signed authorization. **Also:** comparison, prompt registry, and lexical plus MiniLM review hints. |
+| Hardening after final review | 0.1.20 | Each run authorization covers one run (replay refused before anything is sent). Model free text from non-quotable sources stays in `private/`; tracked files get withheld markers, and a definition copying 8+ words of such a passage is withheld with a finding. Reasoning-only answers fail with a clear message. A 4xx configuration error aborts after the first call. Probe works without a model; `live-run.sh local` without MODEL stops with a hint. Leak scan copes with leads. |
 | Screens | 0.1.19 | A Sonnet 5.5 subagent built three screens:
 - **Sources:** register a file, folder or URL (main opens the native dialog), a rights form, the source table, the report in separate groups, and "confirm move".
 - **Runs:** provider picker opening on your default, the plan with withheld passages and data classes made prominent, run progress, cancel and resume, run history, comparison reports and the prompt registry.
@@ -49,7 +50,8 @@ scripts/live-run.sh cloud            # your live cloud run (Haiku 5.5, cap US$1)
 ```
 
 ## 3. Results
-- `scripts/check.sh` passes, with 115 tests, the sandboxed demos and their bundles, the untouched-sources check, and both Electron smokes:
+- 0.1.20: `scripts/check.sh` passes: 123 engine tests (8 new in `tests/test_run_hardening.py`), the sandboxed demos and bundles, the untouched-sources check and both Electron smokes. A fresh clone of 0.1.19 passed `scripts/check.sh` on its own (setup from scratch, then all checks).
+- 0.1.19: `scripts/check.sh` passed, with 115 tests, the sandboxed demos and their bundles, the untouched-sources check, and both Electron smokes:
   - the plain smoke renders 9 screens, does the form draft round-trip, lists 6 providers and makes a recorded run (7 passages, merged);
   - the approvals smoke ends with 4 of 4 signatures.
 - `scripts/package-spike.sh` passes its packaged smoke. The app is now 570 MB, of which the frozen engine is 295 MB (OpenCV, onnxruntime, the OCR models).
@@ -70,6 +72,10 @@ scripts/live-run.sh cloud            # your live cloud run (Haiku 5.5, cap US$1)
 | Claude via the official SDK (structured outputs), OpenAI and Gemini adapters | stub servers | **simulated** |
 | Local-only isolation: any non-loopback connect raises, and a local run still completes | `test_local_only_isolation_with_the_network_stubbed` | real (stubbed network) |
 | Comparison of two providers: agreement, grounded candidates, failure rate; nothing merged | `test_compare_two_local_providers` | **simulated** models |
+| A run authorization cannot be replayed for a second run | `test_an_authorization_covers_one_run_only` | real policy, **simulated** model |
+| A model echoing restricted text: the canary appears only under `private/` | `test_model_echo_of_restricted_text_stays_private` | real policy, **simulated** model |
+| Reasoning-only answer; 4xx configuration error aborts after one call (oMLX, Claude SDK, Gemini) | `tests/test_run_hardening.py` | **simulated** |
+| `live-run.sh` and `obai extract` end to end against a stub | not done: the build agent's sandbox refused the stub-driven runs (BACKLOG 33) | **not run** |
 | Live local extraction (oMLX) | `scripts/live-run.sh local` | **pending (owner)** |
 | Live cloud extraction (Claude Haiku 5.5, cap US$1) | `scripts/live-run.sh cloud` | **pending (owner)** |
 | Reviewer precision of model proposals | spot-check on review | **pending** |
@@ -80,6 +86,7 @@ scripts/live-run.sh cloud            # your live cloud run (Haiku 5.5, cap US$1)
 3. Prices come from `tools/prices.yaml`, an Anthropic table cached 2026-11-03. OpenAI and Gemini have no entries, so their cloud runs need an owner-supplied price.
 4. BACKLOG 27: Keychain items created with `security` can be read by any same-user process. The authorization guard protects only OntologyBuilder's own interfaces.
 5. BACKLOG 28: encrypted-PDF handling exists, but no fixture exercises it.
+7. BACKLOG 31: rights flags live in a plain-text registry; "never sent to cloud" holds against OntologyBuilder's interfaces, not against a same-user process editing that file. BACKLOG 32: the verbatim-copy guard is a heuristic.
 6. The frozen engine in the packaged app: it runs normalization and OCR; ROBOT and the MiniLM model are not bundled yet, so the reasoner checks report not_run and matching falls back to lexical (BACKLOG 20, 29).
 
 ## 6. Owner steps

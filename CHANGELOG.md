@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.20 — 2026-11-26 — Increment C: hardening after the final review
+- A run authorization covers one run. The run claims its authorization event in its private state when it starts; a second run with the same event is refused before anything is sent; resuming the same run keeps working (`tests/test_run_hardening.py`).
+- Model free text from non-quotable or confidential sources (candidate rationale, unresolved text and reason, a definition that copies 8 or more consecutive words of the passage) is replaced in tracked files (`runs/`, `src/proposals/`, `meta/requests/`) by a withheld marker with a hash; the full text stays in `private/run-cache/`. Failure messages are kept out of `runs/RUN-*.yaml` (private run state only). A planted canary echoed by the model now appears only under `private/`.
+- A reasoning model that answers with thinking and no content fails that passage with "turn the model's thinking off or raise its output limit".
+- A configuration error (HTTP 4xx other than 429, bad key, unknown model) aborts the run after the first call instead of failing every passage; status `aborted`.
+- `obai providers probe` works before a model is set; `scripts/live-run.sh local` without MODEL shows the probe and stops with a hint instead of exiting under pipefail; `OBAI_LIVE_DIR` can move the live-run projects.
+- Release leak scan copes with URL leads and non-retained sources that are no longer available.
+
 ## 0.1.19 — 2026-11-26 — Increment C, item 7: screens; checkpoint
 - Screens (Sonnet subagent): Sources (register file/folder via native dialog in main, URL with lead option, rights form, table, report groups, confirm move), Runs (provider picker on the default, plan with withheld passages and data classes, progress, cancel, resume, history, comparisons, prompt registry), Settings → Providers (badges, model/URL, key status without key entry, probe, default last-used or pinned). Run starts go through main, which re-plans and requires the signed owner decision for any priced plan.
 - Run jobs carry their run ID (cancel no longer guesses).

@@ -6,12 +6,20 @@ not merged. An unknown domain/range name is dropped and reported as a finding.
 """
 from __future__ import annotations
 
-from . import sources as S
+from . import sources as S  # noqa: F401
+from .util import sha256_bytes
 
 
 def _next_pid(proposals: dict) -> str:
     nums = [int(p.split("-")[1]) for p in proposals if p.startswith("P-")]
     return f"P-{(max(nums) + 1 if nums else 1):04d}"
+
+
+def _copies(text: str, passage_text: str, run: int = 8) -> bool:
+    """True when text repeats a run of `run` consecutive words of the passage (verbatim copying)."""
+    words = " ".join(text.split()).lower().split(" ")
+    hay = " " + " ".join(passage_text.split()).lower() + " "
+    return any(" " + " ".join(words[i:i + run]) + " " in hay for i in range(0, max(0, len(words) - run + 1)))
 
 
 def merge_candidates(svc, tx, responses: list, rid: str) -> dict:
@@ -20,9 +28,25 @@ def merge_candidates(svc, tx, responses: list, rid: str) -> dict:
     created, reused, revised, unresolved, findings = [], [], [], [], []
     for passage, resp in responses:
         row, anchor = passage["row"], passage["anchor"]
+        # Model free text may echo the passage. For sources that may not be quoted (or are confidential),
+        # it stays in the private run cache; tracked files get a hash and a pointer.
+        quotable = row.get("perm_quote") == "yes" and row.get("confidential") != "yes"
+
+        def keep(text: str) -> str:
+            if quotable:
+                return text
+            return f"[withheld: from non-quotable {row['source_id']}; sha256 {sha256_bytes(text.encode())[:16]}; " \
+                   f"see private/run-cache/{rid}]"
         for u in resp.get("unresolved", []):
-            unresolved.append({"anchor": anchor, "text": u["text"], "reason": u["reason"]})
+            unresolved.append({"anchor": anchor, "text": keep(u["text"]), "reason": keep(u["reason"])})
         for c in resp.get("candidates", []):
+            c = {**c, "rationale": keep(c.get("rationale", ""))}
+            if not quotable:  # a definition must paraphrase a non-quotable source, never copy it
+                for lang, text in list(c.get("definitions", {}).items()):
+                    if _copies(text, passage["block"].get("text", "")):
+                        c["definitions"] = {**c["definitions"], lang: keep(text)}
+                        findings.append({"candidate": c["name"], "field": f"definitions.{lang}",
+                                         "action": "withheld: it copies a non-quotable passage verbatim"})
             ev = {"anchor": anchor, "relation": c["relation"], "kind": "documented",
                   "quote_policy": "quote-internal" if row.get("perm_quote") == "yes" else "private-pointer"}
             payload = {k: c[k] for k in ("kind", "name", "labels", "definitions")}

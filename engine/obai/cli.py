@@ -252,7 +252,7 @@ def cmd_providers(args):
     if args.action == "configure":
         return P.configure(args.id, model=args.model, base_url=args.base_url)
     if args.action == "probe":
-        return P.Provider(args.id, model=args.model).probe()
+        return P.Provider(args.id, model=args.model, require_model=False).probe()
     # default
     if args.id in (None, "show"):
         s = P.load_settings()

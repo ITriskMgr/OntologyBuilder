@@ -774,8 +774,12 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         forbidden: set[str] = {"/Users/", str(Path.home()), str(self.store.root)}
         for r in S.read_registry(self.store):
             forbidden.add(r["origin"])
-            if S.is_restricted(r):
-                for b in self._blocks(r["source_id"], int(r["revision"])):
+            if S.is_restricted(r) and r.get("sha256"):
+                try:
+                    blocks = self._blocks(r["source_id"], int(r["revision"]))
+                except ObaiError:
+                    blocks = []  # not retained and unavailable: nothing of it can be in a bundle we build
+                for b in blocks:
                     if b["kind"] != "paragraph":
                         continue
                     forbidden.add(b["text"])

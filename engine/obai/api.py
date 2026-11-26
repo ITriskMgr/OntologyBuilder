@@ -304,7 +304,7 @@ def create_app(state: EngineState) -> FastAPI:
     @app.get("/api/providers/{pid}/probe")
     def providers_probe(pid: str):
         from .providers import Provider
-        return Provider(pid).probe()
+        return Provider(pid, require_model=False).probe()
 
     @app.post("/api/runs/plan")
     async def runs_plan(request: Request):

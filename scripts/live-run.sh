@@ -11,7 +11,7 @@ OBAI="$ROOT/.venv/bin/obai"
 MODE="${1:-}"
 [[ "$MODE" == local || "$MODE" == cloud ]] || { echo "usage: scripts/live-run.sh local [MODEL] | cloud" >&2; exit 2; }
 [[ -t 0 ]] || { echo "Run this in a terminal: it asks for your confirmation." >&2; exit 2; }
-OUT="$ROOT/workspace/live-run/$MODE-project"
+OUT="${OBAI_LIVE_DIR:-$ROOT/workspace/live-run}/$MODE-project"
 if [[ ! -f "$OUT/project.yaml" ]]; then
   "$OBAI" init "$OUT" --name "Live $MODE run on the synthetic demo corpus" --base-iri "https://example.org/live/" \
     --owner "${OBAI_OWNER_NAME:-Project owner}" \
@@ -24,8 +24,11 @@ if [[ ! -f "$OUT/project.yaml" ]]; then
 fi
 echo "Project: $OUT"
 if [[ "$MODE" == local ]]; then
-  [[ -n "${2:-}" ]] && "$OBAI" providers configure omlx --model "$2" >/dev/null
-  echo "== probe oMLX"; "$OBAI" providers probe omlx | sed -n '1,25p'
+  if [[ -n "${2:-}" ]]; then "$OBAI" providers configure omlx --model "$2" >/dev/null; fi
+  echo "== probe oMLX"; "$OBAI" providers probe omlx | sed -n '1,25p' || true
+  if ! "$OBAI" --json providers list | python3 -c 'import json,sys; d=json.load(sys.stdin); r=[p for p in (d if isinstance(d,list) else d.get("providers",[])) if p.get("id")=="omlx"]; sys.exit(0 if r and r[0].get("model") else 1)'; then
+    echo "No oMLX model is set. Pick one from the probe above, then: scripts/live-run.sh local MODEL" >&2; exit 2
+  fi
   echo "== plan and run (you confirm)"; "$OBAI" --project "$OUT" extract --provider omlx
 else
   if ! "$OBAI" --project "$OUT" --json owner show | grep -q '"matches_this_mac": true'; then

@@ -37,6 +37,7 @@ def _candidates(text: str) -> dict:
 class Stub(http.server.BaseHTTPRequestHandler):
     bodies: list = []
     bad_json_first: set = set()
+    mode: str = ""  # "" | "reasoning_only" | "status:NNN"
 
     def _send(self, obj, status=200):
         b = json.dumps(obj).encode()
@@ -65,6 +66,13 @@ class Stub(http.server.BaseHTTPRequestHandler):
             reply = "not json at all"
         else:
             reply = json.dumps(_candidates(passage))
+        if Stub.mode.startswith("status:"):
+            return self._send({"error": {"type": "invalid_request_error", "message": "stub refusal"}},
+                              int(Stub.mode.split(":")[1]))
+        if self.path.endswith("/chat/completions") and Stub.mode == "reasoning_only":
+            return self._send({"model": body["model"], "choices": [{"message": {
+                "content": "", "reasoning_content": "Let me think about this passage at length..."}}],
+                "usage": {"prompt_tokens": 500, "completion_tokens": 2000}})
         if self.path.endswith("/chat/completions"):
             self._send({"model": body["model"], "choices": [{"message": {"content": reply}}],
                         "usage": {"prompt_tokens": 500, "completion_tokens": 200}})
@@ -86,6 +94,7 @@ class Stub(http.server.BaseHTTPRequestHandler):
 def stub(tmp_path, monkeypatch):
     Stub.bodies = []
     Stub.bad_json_first = set()
+    Stub.mode = ""
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
