@@ -4,9 +4,9 @@ Findings and deferred work. Numbered; never renumber.
 
 | # | Item | Source | Status |
 |---|---|---|---|
-| 1 | Packaging spike: unsigned .app bundling the Python engine (first item of increment B, full packaging in D). | Grilling Q6 | open |
+| 1 | Packaging spike: unsigned .app bundling the Python engine. Done in 0.1.5 (`scripts/package-spike.sh`); signing, notarisation, Gatekeeper on a downloaded copy, a bundled JRE and a clean-Mac install stay in increment D. | Grilling Q6 | spike done; rest in D |
 | 2 | MCP server with read/propose/validate/preview only, on the same ApplicationService. | Grilling Q5 | done in 0.1.4 (`obai mcp`) |
-| 3 | Same-user processes can fake a terminal (`script`, pty) or spawn their own engine with their own owner secret; owner authority stops name/flag/env impersonation, not a hostile same-user process. Consider a signed-helper or Keychain-bound owner key. | Increment A | open |
+| 3 | Same-user processes could fake a terminal or start their own engine to approve. Since 0.1.3 neither grants anything: approvals need an owner-key signature (Touch ID or password). Remaining same-user risks: trust-on-first-use enrollment (11) and direct file edits, which build detects by re-verifying signatures. | Increment A | mitigated in 0.1.3; see 11 |
 | 4 | Term tables (`classes.tsv`, `labels.tsv`) from D5 are not generated yet; proposals + approval events are canonical and the build reads them. Decide in B whether the TSV tables become an authored source or a projection. | Increment A | open |
 | 5 | Only Markdown sources are normalized; SRC-01 formats (PDF, DOCX, HTML, CSV/XLSX, URLs) arrive in C. | Increment A | open |
 | 6 | Reasoner, SHACL, profile checks and the OOPS-style pitfall scan are not run; increment A's quality gate is the CQ oracle plus governance/leak checks. | Increment A | open (B) |
@@ -17,3 +17,5 @@ Findings and deferred work. Numbered; never renumber.
 | 11 | Owner-key enrollment is trust-on-first-use: the engine cannot prove an enrolled public key is a Secure Enclave key with a presence requirement, so a same-user agent could enrol its own key on a project that has none yet. The fingerprint is shown in status, the app and every release; `obai owner show` compares it with this Mac's key. | Increment B | open |
 | 12 | Owner-key rotation and recovery (new Mac, lost key) are not supported; a second enrollment is refused. | Increment B | open |
 | 13 | The real Secure Enclave signature (Touch ID / password prompt) is verified only by the owner's manual check; automated tests use a software key through the same helper protocol (`OBAI_OWNER_KEY_HELPER`, `OBAI_OWNER_KEY_FILE`, which grant nothing by themselves). | Increment B | pending owner check |
+| 14 | A shell that crashed left its engine running (PPID 1). Fixed in 0.1.5: the engine exits on stdin EOF; the spike script checks for orphans. | Packaging spike | fixed |
+| 15 | The packaged app cannot be run under `sandbox-exec` (Chromium's own sandbox refuses to nest), so packaged offline isolation was proven for the bundled engine only, plus a check that the app spawns that engine. | Packaging spike | note |

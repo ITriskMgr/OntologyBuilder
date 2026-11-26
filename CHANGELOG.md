@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 — 2026-11-26 — Increment B, item 2: packaging spike (BACKLOG 1)
+- `scripts/package-spike.sh`: freezes the engine with PyInstaller 6.22.3 (onedir, 59 MB) and packages an unsigned arm64 `OntologyBuilder.app` (319 MB, ad-hoc signature) with @electron/packager 20.3.0; bundles the engine, the owner-key helper and the example in Resources; ends with a smoke test of the packaged app and an orphan-process check.
+- Shell resolves the engine, helper, example and workspace (`~/Library/Application Support/<app>/workspace`) from Resources when packaged.
+- Engine exits when its parent's stdin pipe closes, so a crashed shell leaves no orphaned engine (seen during the spike).
+- Build-only Python deps pinned in `engine/requirements-build.lock`; `build/` ignored.
+
 ## 0.1.4 — 2026-11-26 — Increment B, item 3: MCP server (closes BACKLOG 2)
 - `obai --project DIR mcp`: MCP over stdio (JSON-RPC 2.0, protocol 2025-06-18), hand-written, no new dependency.
 - Tools: project_status, coverage_report, list_sources, list_proposals, get_proposal, search_terms (read); propose_revision (propose); run_checks (validate; rewrites the derived ontology/core.ttl and reports/quality.json); preview_release (preview; writes no release).

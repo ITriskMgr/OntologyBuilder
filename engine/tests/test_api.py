@@ -113,3 +113,17 @@ def test_pipeline_job_builds_checks_releases_and_verifies_signatures(tmp_path):
     verify = job["steps"][-1]["result"]
     assert verify["ok"] is True and verify["approvals_notice"] is None
     assert verify["signatures"]["checked"] == 2 and verify["signatures"]["valid"] == 2
+
+
+def test_engine_exits_when_its_parent_pipe_closes(tmp_path):
+    """An engine started by the shell must not outlive it (orphans were seen after a shell crash)."""
+    import json
+    import subprocess
+    obai = Path(__file__).parents[2] / ".venv/bin/obai"
+    p = subprocess.Popen([str(obai), "serve", "--workspace", str(tmp_path), "--session-from-stdin"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    p.stdin.write(json.dumps({"session_token": "x"}) + "\n")
+    p.stdin.flush()
+    assert p.stdout.readline().startswith("OBAI_READY ")
+    p.stdin.close()  # what the OS does when the parent dies
+    assert p.wait(timeout=15) is not None

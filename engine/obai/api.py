@@ -210,4 +210,10 @@ def serve(workspace: str, project: str | None = None, port: int = 0, session_fro
             time.sleep(0.02)
         print("OBAI_READY " + json.dumps(ready), flush=True)
     threading.Thread(target=announce, daemon=True).start()
+    if session_from_stdin:
+        def parent_watch():  # the shell keeps stdin open; EOF means it quit or crashed
+            for _ in sys.stdin:
+                pass
+            server.should_exit = True
+        threading.Thread(target=parent_watch, daemon=True).start()
     server.run()

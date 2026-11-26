@@ -29,4 +29,5 @@ scripts/setup.sh                 # once, from a clean checkout (network for pip/
 scripts/demo.sh                  # offline demo, scripted fixture owner
 scripts/demo.sh --interactive    # you approve in the terminal
 scripts/check.sh                 # all checks (tests, sandboxed offline demo, verify, smoke)
+scripts/package-spike.sh         # unsigned .app with the frozen engine + packaged smoke (spike, not a release)
 ```

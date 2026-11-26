@@ -7,7 +7,11 @@ import * as path from "node:path";
 
 const REPO = path.resolve(__dirname, "..", "..");
 const SMOKE = process.env.OBAI_SMOKE === "1";
-const HELPER = path.join(REPO, ".venv", "bin", "obai-owner-key");
+// Packaged (.app): the frozen engine, the owner-key helper and the example live in Resources.
+// From source: the repo's .venv and examples/.
+const PACKAGED = app.isPackaged;
+const RES = process.resourcesPath;
+const HELPER = PACKAGED ? path.join(RES, "obai-owner-key") : path.join(REPO, ".venv", "bin", "obai-owner-key");
 
 let engine: ChildProcess | null = null;
 let enginePort = 0;
@@ -19,6 +23,7 @@ let workspace = "";
 let smokeTimer: NodeJS.Timeout | null = null;
 
 function readVersion(): string {
+  if (PACKAGED) return app.getVersion();
   try {
     return fs.readFileSync(path.join(REPO, "VERSION"), "utf8").trim();
   } catch {
@@ -30,11 +35,16 @@ function readVersion(): string {
 
 function startEngine(): Promise<void> {
   return new Promise((resolve, reject) => {
-    const python = path.join(REPO, ".venv", "bin", "python");
-    const child = spawn(python, ["-m", "obai.cli", "serve", "--workspace", workspace, "--session-from-stdin"], {
-      cwd: path.join(REPO, "engine"),
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const serveArgs = ["serve", "--workspace", workspace, "--session-from-stdin"];
+    const [cmd, args, cwd] = PACKAGED
+      ? [path.join(RES, "obai-engine", "obai-engine"), serveArgs, RES]
+      : [path.join(REPO, ".venv", "bin", "python"), ["-m", "obai.cli", ...serveArgs], path.join(REPO, "engine")];
+    const env = { ...process.env };
+    if (PACKAGED) {
+      env.OBAI_EXAMPLES_DIR = path.join(RES, "examples", "dependency-demo");
+      env.OBAI_OWNER_KEY_HELPER = HELPER; // chooses the signer only; signatures are still verified
+    }
+    const child = spawn(cmd, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     engine = child;
     // The credentials go over stdin only (not argv, not env).
     child.stdin!.write(JSON.stringify({ session_token: sessionToken }) + "\n");
@@ -394,7 +404,8 @@ app.whenReady().then(async () => {
       quit(2);
     }, 60000);
   } else {
-    workspace = process.env.OBAI_WORKSPACE || path.join(REPO, "workspace", "app");
+    workspace = process.env.OBAI_WORKSPACE ||
+      (PACKAGED ? path.join(app.getPath("userData"), "workspace") : path.join(REPO, "workspace", "app"));
   }
 
   registerIpc();

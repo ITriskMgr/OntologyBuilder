@@ -5,6 +5,7 @@ the owner must decide: approving design ODS-001 and the terms/core group.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import yaml
@@ -13,7 +14,7 @@ from .provider import RecordedProvider
 from .service import ApplicationService
 
 REPO = Path(__file__).resolve().parents[2]
-DEMO = REPO / "examples" / "dependency-demo"
+DEMO = Path(os.environ.get("OBAI_EXAMPLES_DIR") or REPO / "examples" / "dependency-demo")
 ORIGIN = ("Synthetic fixture: original EN/FR text written for OntologyBuilder AI tests; vocabulary candidates from "
           "the recorded provider (hand-authored, not model output).")
 
