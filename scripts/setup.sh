@@ -25,6 +25,20 @@ if [[ "$(shasum -a 256 "$ROBOT_JAR" | cut -d' ' -f1)" != "$ROBOT_SHA" ]]; then
   echo "robot.jar checksum mismatch (expected $ROBOT_SHA); remove $ROBOT_JAR and rerun" >&2; exit 1
 fi
 /usr/libexec/java_home -v 17 >/dev/null 2>&1 || { echo "Java 17 is required for the quality gate" >&2; exit 1; }
+# Embedding model (semantic candidate matching): pinned files and SHA-256 in tools/models.lock.
+MODEL_DIR="$ROOT/.tools/models/minilm-$(sed -n 's/^revision=//p' "$ROOT/tools/models.lock" | cut -c1-7)"
+mkdir -p "$MODEL_DIR"
+grep '^file=' "$ROOT/tools/models.lock" | while IFS='|' read -r nameurl url sha size; do
+  name="${nameurl#file=}"
+  if [[ ! -f "$MODEL_DIR/$name" ]]; then
+    echo "downloading $name ($size bytes) from Hugging Face"
+    curl -fsSL --max-time 900 -o "$MODEL_DIR/$name.part" "$url"
+    mv "$MODEL_DIR/$name.part" "$MODEL_DIR/$name"
+  fi
+  if [[ "$(shasum -a 256 "$MODEL_DIR/$name" | cut -d' ' -f1)" != "$sha" ]]; then
+    echo "$name checksum mismatch (expected $sha); remove it and rerun" >&2; exit 1
+  fi
+done
 # Owner-key helper (Secure Enclave). Rebuilt when the source is newer than the binary.
 HELPER="$ROOT/.venv/bin/obai-owner-key"
 if command -v swiftc >/dev/null 2>&1; then

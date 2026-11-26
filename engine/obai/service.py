@@ -24,6 +24,7 @@ from . import sources as S
 from . import ownerkey
 from .authority import AUTHORITY_FIXTURE, AUTHORITY_SIGNED
 from .governance import GovernanceMixin
+from .corpus import CorpusMixin
 from .editing import EditingMixin
 from .imports import ImportsMixin
 from .provider import load_prompt
@@ -75,7 +76,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin):
+class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
@@ -130,68 +131,14 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin):
     # ======================================================================
     # sources
     # ======================================================================
-    def register_source(self, path: str, *, title: str, rights: str, confidential: bool, authority: str,
-                        request_id: str, expected_revision: int | None = None) -> dict:
-        S.validate_rights(rights)
-        p = Path(path).resolve()
-        if not p.is_file():
-            raise ObaiError("not_found", f"source file not found: {path}")
-        if p.suffix.lower() not in (".md", ".markdown"):
-            raise ObaiError("unsupported_construct", "increment A normalizes Markdown only")
-        data = p.read_bytes()  # read-only; the source is registered in place and never modified
-        sha = sha256_bytes(data)
-
-        def fn(tx):
-            rows = S.read_registry(self.store)
-            same = [r for r in rows if r["origin"] == str(p)]
-            if same and same[-1]["sha256"] == sha:
-                return {"source": same[-1]["source_id"], "revision": int(same[-1]["revision"]), "status": "unchanged"}
-            if same:
-                sid, rev = same[-1]["source_id"], int(same[-1]["revision"]) + 1
-            else:
-                sid, rev = _next_id([r["source_id"] for r in rows], "SRC", 3), 1
-            blocks = S.normalize_markdown(data)
-            lang = "en+fr" if {b["language"] for b in blocks if b["kind"] == "paragraph"} >= {"en", "fr"} else "en"
-            rows.append({"source_id": sid, "revision": rev, "title": title, "type": "file", "origin": str(p),
-                         "sha256": sha, "language": lang, "rights": rights,
-                         "confidential": "yes" if confidential else "no", "authority": authority,
-                         "normalizer": S.NORMALIZER, "status": "registered"})
-            tx.write(S.REGISTRY, S.registry_bytes(rows))
-            # Normalized passages are private storage: never part of a public projection.
-            tx.write(f"private/normalized/{sid}@{rev}.json", pretty_json({"source": sid, "revision": rev,
-                                                                           "sha256": sha, "blocks": blocks}))
-            return {"source": sid, "revision": rev, "status": "registered" if rev == 1 else "revised",
-                    "blocks": len(blocks)}
-        return self.mutate("source.register", request_id, expected_revision, fn)
-
     def sources(self) -> list[dict]:
         latest: dict[str, dict] = {}
         for r in S.read_registry(self.store):
             latest[r["source_id"]] = r
         return [latest[k] for k in sorted(latest)]
 
-    def _blocks(self, sid: str, rev: int) -> list[dict]:
-        data = self.store.read_yaml(f"private/normalized/{sid}@{rev}.json")
-        if data is None:
-            raise ObaiError("missing_dependency", f"normalized passages for {sid}@{rev} are missing")
-        return data["blocks"]
-
-    def available_sources(self) -> set[str]:
-        """Registered sources whose file is present and unchanged (coverage is unknown otherwise)."""
-        ok = set()
-        for r in self.sources():
-            p = Path(r["origin"])
-            if p.is_file() and sha256_file(p) == r["sha256"]:
-                ok.add(r["source_id"])
-        return ok
-
     def corpus_digest(self) -> str:
         return digest([[r["source_id"], r["revision"], r["sha256"]] for r in self.sources()])
-
-    def verify_anchor(self, anchor: dict) -> bool:
-        row = next((r for r in S.read_registry(self.store)
-                    if r["source_id"] == anchor["source"] and int(r["revision"]) == anchor["revision"]), None)
-        return bool(row) and Path(row["origin"]).exists() and S.verify_anchor(Path(row["origin"]), anchor)
 
     # ======================================================================
     # design (ODS)

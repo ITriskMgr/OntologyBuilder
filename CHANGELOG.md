@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.17 — 2026-11-26 — Increment C, items 1–2: corpus formats, OCR, rights permissions
+- Normalizers (`engine/obai/normalize.py`, version blocks@2) for Markdown, TXT, HTML (scripts dropped), DOCX (paragraphs, table rows), PDF (page + offsets; pypdfium2), CSV (rows), XLSX (sheet + cell range); scanned PDF pages are OCR'd with RapidOCR 3.10 (PP-OCRv6 models bundled in the wheel, onnxruntime, offline; method and confidence recorded); encrypted, unreadable, too-large and unsupported items are reported, not guessed. French OCR proven on a test page (100 % character match, all accents).
+- Sources (`corpus.py`): folder roots, duplicates (`duplicate_of`), moves (source ID kept only when the owner confirms), revisions listing affected proposals and stale evidence, URL leads vs acquired snapshots (http(s) only, non-public addresses refused unless a fixture project allows local URLs, redirects revalidated, robots.txt, 20 MB cap, content-type allowlist), `obai source root|url|report`, `/api/sources`.
+- Rights follow the spec: per-source perm_retain, perm_quote, perm_transmit (none | local | any | provider list) and perm_redistribute, plus confidential (never sent to a cloud processor). Unknown rights default to reference only. Without retention, only hashes and locators are kept and text is re-read from the original.
+- Embedding model pinned in `tools/models.lock` (paraphrase-multilingual-MiniLM-L12-v2 int8 arm64, Apache-2.0, 127 MB, SHA-256 verified by setup).
+- Synthetic mixed corpus `examples/corpus-demo/` from `scripts/make_corpus.py`.
+
 ## 0.1.16 — 2026-11-26 — Owner click-through recorded
 - The owner ran the full decision flow with the real Secure Enclave key in the desktop app: 5 signed events, release 0.1.0 verified with 4 of 4 signatures, all gate checks passing (handoff §0a).
 - Electron smoke saves the ORSD draft through the form (types into an FR field, clicks Save draft) instead of through the bridge directly; passes. BACKLOG 26 records two click-through saves that came back unchanged.

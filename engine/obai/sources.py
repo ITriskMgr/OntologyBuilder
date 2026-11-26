@@ -1,31 +1,54 @@
-"""Source registration (in place, read-only) and Markdown normalization with locators.
+"""Source registry, rights permissions and passage anchors.
 
-Increment A supports Markdown only; other SRC-01 formats arrive in increment C.
-A passage anchor binds an exact source revision (byte hash) and a reproducible
-locator (section, block, character offsets) plus the hash of the passage text.
+Sources are registered in place (files, folder roots) or as URL leads/snapshots; originals are
+never modified. A passage anchor binds an exact source revision (byte hash), a reproducible
+format-specific locator (obai.normalize) and the hash of the passage text.
+
+Rights (spec part 6) are stored separately per source and follow derived content:
+    perm_retain        may OntologyBuilder keep passage text / snapshots in private storage?
+    perm_quote         may passages be quoted internally (review screens, proposals)?
+    perm_transmit      to which processors may passage text be sent: none | local | any | a,b (provider ids)
+    perm_redistribute  may passage text appear in public projections (releases)?
+    confidential       yes → never sent to a cloud processor, whatever perm_transmit says
+Unknown rights default to a reference only (retain no, quote no, transmit none) pending owner review.
 """
 from __future__ import annotations
 
 import csv
 import io
-import re
 from pathlib import Path
 
-from .util import ObaiError, sha256_bytes
+from . import normalize as N
+from .util import ObaiError
 
 REGISTRY = "sources/registry.tsv"
-REGISTRY_FIELDS = ["source_id", "revision", "title", "type", "origin", "sha256", "language", "rights",
-                   "confidential", "authority", "normalizer", "status"]
-RIGHTS = {"reusable", "quote-limited", "identifiers-only", "private"}
-NORMALIZER = "markdown-blocks@1"
-_LANG_HINT = re.compile(r"[àâçéèêëîïôûùüÿœ]|\b(l'|le|la|les|de|du|des|est|comme|une?)\b", re.I)
+REGISTRY_FIELDS = ["source_id", "revision", "title", "type", "format", "origin", "sha256", "language", "rights",
+                   "confidential", "authority", "normalizer", "status", "duplicate_of", "perm_retain", "perm_quote",
+                   "perm_transmit", "perm_redistribute", "retrieved", "note"]
+RIGHTS = {"reusable", "quote-limited", "identifiers-only", "private", "unknown"}
+PRESETS = {
+    "reusable": {"perm_retain": "yes", "perm_quote": "yes", "perm_transmit": "any", "perm_redistribute": "yes"},
+    "quote-limited": {"perm_retain": "yes", "perm_quote": "yes", "perm_transmit": "any", "perm_redistribute": "no"},
+    "identifiers-only": {"perm_retain": "yes", "perm_quote": "no", "perm_transmit": "local", "perm_redistribute": "no"},
+    "private": {"perm_retain": "yes", "perm_quote": "no", "perm_transmit": "local", "perm_redistribute": "no"},
+    "unknown": {"perm_retain": "no", "perm_quote": "no", "perm_transmit": "none", "perm_redistribute": "no"},
+}
+NORMALIZER = N.VERSION
+guess_language = N.guess_language
 
 
 def read_registry(store) -> list[dict]:
     if not store.exists(REGISTRY):
         return []
     text = store.read_bytes(REGISTRY).decode("utf-8")
-    return list(csv.DictReader(io.StringIO(text), delimiter="\t"))
+    rows = list(csv.DictReader(io.StringIO(text), delimiter="\t"))
+    for r in rows:  # projects registered before 0.1.17: derive permissions from the rights preset
+        for k, v in PRESETS.get(r.get("rights") or "unknown", PRESETS["unknown"]).items():
+            if not r.get(k):
+                r[k] = v
+        r.setdefault("format", "md")
+        r["format"] = r["format"] or "md"
+    return rows
 
 
 def registry_bytes(rows: list[dict]) -> bytes:
@@ -37,71 +60,58 @@ def registry_bytes(rows: list[dict]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
-def guess_language(text: str) -> str:
-    return "fr" if len(_LANG_HINT.findall(text)) >= 2 else "en"
-
-
 def normalize_markdown(data: bytes) -> list[dict]:
-    """Split Markdown into heading and paragraph blocks with exact character offsets."""
-    text = data.decode("utf-8")
-    blocks: list[dict] = []
-    heading_path: list[str] = []
-    section = ""
-    pos = 0
-    para_start = None
-    para_lines: list[str] = []
+    return N.markdown(data)["blocks"]
 
-    def flush(end: int) -> None:
-        nonlocal para_start, para_lines
-        if para_start is not None:
-            body = text[para_start:end].rstrip("\n")
-            blocks.append({"kind": "paragraph", "section": section, "heading_path": list(heading_path),
-                           "char_start": para_start, "char_end": para_start + len(body),
-                           "language": guess_language(body), "text": body})
-        para_start, para_lines = None, []
 
-    for line in text.splitlines(keepends=True):
-        stripped = line.strip()
-        m = re.match(r"^(#{1,6})\s+(.*)$", stripped)
-        if m:
-            flush(pos)
-            level = len(m.group(1))
-            title = m.group(2).strip()
-            heading_path[:] = heading_path[: level - 1] + [title]
-            num = re.match(r"^(\d+(?:\.\d+)*)[.)]?\s", title)
-            section = num.group(1) if num else section
-            blocks.append({"kind": "heading", "section": section, "heading_path": list(heading_path),
-                           "char_start": pos, "char_end": pos + len(line.rstrip("\n")), "language": "",
-                           "text": stripped})
-        elif not stripped:
-            flush(pos)
-        else:
-            if para_start is None:
-                para_start = pos
-            para_lines.append(line)
-        pos += len(line)
-    flush(pos)
-    for i, b in enumerate(blocks, start=1):
-        b["block"] = i
-        b["text_sha256"] = sha256_bytes(b["text"].encode("utf-8"))
-    return blocks
+def permissions(rights: str, confidential: bool, overrides: dict | None = None) -> dict:
+    validate_rights(rights)
+    perms = dict(PRESETS[rights])
+    for k, v in (overrides or {}).items():
+        if k not in perms:
+            raise ObaiError("schema_validation", f"unknown permission {k}")
+        perms[k] = v
+    if confidential and perms["perm_transmit"] not in ("none", "local"):
+        perms["perm_transmit"] = "local"  # confidential material never leaves for a cloud processor
+    return perms
+
+
+def may_transmit(row: dict, provider_id: str, provider_local: bool) -> bool:
+    t = row.get("perm_transmit") or "none"
+    if t == "none":
+        return False
+    if row.get("confidential") == "yes" and not provider_local:
+        return False
+    if provider_local:
+        return True
+    if t == "any":
+        return True
+    return provider_id in {x.strip() for x in t.split(",")}
 
 
 def anchor_for(source_id: str, revision: int, source_sha: str, block: dict) -> dict:
-    return {"source": source_id, "revision": revision, "source_sha256": source_sha,
-            "locator": {"section": block["section"], "block": block["block"],
-                        "char_start": block["char_start"], "char_end": block["char_end"]},
-            "text_sha256": block["text_sha256"], "language": block["language"]}
+    loc = dict(block.get("locator") or {})
+    loc.setdefault("block", block["block"])
+    out = {"source": source_id, "revision": revision, "source_sha256": source_sha, "locator": loc,
+           "text_sha256": block["text_sha256"], "language": block.get("language", "")}
+    if block.get("ocr"):
+        out["ocr"] = block["ocr"]
+    return out
 
 
-def verify_anchor(path: Path, anchor: dict) -> bool:
-    """Re-read the registered file and check that the locator still yields the same passage."""
+def verify_anchor(path: Path, anchor: dict, fmt: str = "md") -> bool:
+    """The registered bytes still hash the same and the locator still yields the same passage."""
+    from .util import sha256_bytes
     data = Path(path).read_bytes()
     if sha256_bytes(data) != anchor["source_sha256"]:
         return False
-    text = data.decode("utf-8")
     loc = anchor["locator"]
-    return sha256_bytes(text[loc["char_start"]:loc["char_end"]].encode("utf-8")) == anchor["text_sha256"]
+    if fmt == "md" and "char_start" in loc:
+        text = data.decode("utf-8")
+        return sha256_bytes(text[loc["char_start"]:loc["char_end"]].encode("utf-8")) == anchor["text_sha256"]
+    blocks = N.normalize(data, fmt, ocr=bool(loc.get("ocr")))["blocks"]
+    b = next((x for x in blocks if x["block"] == loc.get("block")), None)
+    return b is not None and b["text_sha256"] == anchor["text_sha256"]
 
 
 def validate_rights(rights: str) -> None:
@@ -111,4 +121,4 @@ def validate_rights(rights: str) -> None:
 
 def is_restricted(row: dict) -> bool:
     """Restricted sources may never have their text in a public projection."""
-    return row["rights"] in {"identifiers-only", "private"} or row["confidential"] == "yes"
+    return row.get("perm_redistribute", "no") != "yes" or row.get("confidential") == "yes"

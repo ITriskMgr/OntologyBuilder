@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 [[ -x .venv/bin/obai ]] || scripts/setup.sh
 [[ -f .tools/robot/$(sed -n 's/^version=//p' tools/robot.lock)/robot.jar ]] || scripts/setup.sh
+[[ -f ".tools/models/minilm-$(sed -n 's/^revision=//p' tools/models.lock | cut -c1-7)/tokenizer.json" ]] || scripts/setup.sh
 [[ -d app/node_modules || ! -f app/package-lock.json ]] || scripts/setup.sh
 fail() { echo "CHECK FAILED: $*" >&2; exit 1; }
 src_snapshot() { find examples -type f -print0 | sort -z | xargs -0 stat -f '%N %m %z' | shasum -a 256; }

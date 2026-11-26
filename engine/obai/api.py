@@ -158,6 +158,15 @@ def create_app(state: EngineState) -> FastAPI:
         status = {s["cq"]: s for s in svc.cq_status()}
         return [{"cq": cid, **status[cid], "revisions": svc.cq_revisions(cid)} for cid in svc.cq_ids()]
 
+    @app.get("/api/sources")
+    def sources_list():
+        svc = state.svc()
+        rows = [{k: r.get(k, "") for k in ("source_id", "revision", "title", "type", "format", "status", "rights",
+                                          "confidential", "perm_retain", "perm_quote", "perm_transmit",
+                                          "perm_redistribute", "duplicate_of", "note", "language")}
+                for r in svc.sources()]
+        return {"sources": rows, "report": svc.source_report()}
+
     @app.get("/api/imports")
     def imports():
         svc = state.svc()

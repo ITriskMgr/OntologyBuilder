@@ -115,10 +115,20 @@ def cmd_cq(args):
 def cmd_source(args):
     svc = _svc(args)
     if args.action == "list":
-        return [{k: r[k] for k in ("source_id", "revision", "title", "rights", "confidential", "sha256")}
-                for r in svc.sources()]
+        return [{k: r[k] for k in ("source_id", "revision", "title", "type", "format", "status", "rights",
+                                   "confidential", "perm_transmit", "sha256")} for r in svc.sources()]
+    if args.action == "report":
+        return svc.source_report()
+    if args.action == "root":
+        return svc.register_root(args.path, rights=args.rights, confidential=args.confidential,
+                                 authority=args.authority, request_id=_w(args, svc)["request_id"])
+    if args.action == "url":
+        return svc.register_url(args.path, title=args.title or args.path, rights=args.rights,
+                                confidential=args.confidential, authority=args.authority, acquire=not args.lead,
+                                discovered_from=args.discovered_from or "", **_w(args, svc))
     return svc.register_source(args.path, title=args.title or Path(args.path).stem, rights=args.rights,
-                               confidential=args.confidential, authority=args.authority, **_w(args, svc))
+                               confidential=args.confidential, authority=args.authority,
+                               confirm_move=args.confirm_move, **_w(args, svc))
 
 
 def cmd_design(args):
@@ -330,10 +340,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_cq)
 
     p = sub.add_parser("source")
-    p.add_argument("action", choices=["add", "list"])
-    p.add_argument("path", nargs="?")
+    p.add_argument("action", choices=["add", "root", "url", "list", "report"])
+    p.add_argument("path", nargs="?", help="file (add), folder (root) or URL (url)")
     p.add_argument("--title")
-    p.add_argument("--rights", default="identifiers-only")
+    p.add_argument("--rights", default="unknown", help="reusable | quote-limited | identifiers-only | private | unknown")
+    p.add_argument("--lead", action="store_true", help="url: record as a lead without fetching")
+    p.add_argument("--discovered-from")
+    p.add_argument("--confirm-move", help="add: owner confirms the file moved; keep this source ID")
     p.add_argument("--confidential", action="store_true")
     p.add_argument("--authority", default="primary")
     p.set_defaults(fn=cmd_source)
