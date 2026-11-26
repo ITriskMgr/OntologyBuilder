@@ -56,5 +56,18 @@
   "touchid.approved": "Approuvé.",
   "error.label": "Erreur",
   "error.engine": "Le moteur est injoignable.",
-  "msg.loading": "Chargement…"
+  "msg.loading": "Chargement…",
+  "owner.title": "Clé du propriétaire",
+  "owner.enrolled": "Enregistrée dans le projet",
+  "owner.local": "Clé de ce Mac",
+  "owner.match": "Correspondance",
+  "owner.match.yes": "oui — approbations possibles",
+  "owner.match.no": "NON — la clé de ce Mac n'est pas celle enregistrée",
+  "owner.match.na": "pas encore",
+  "owner.none": "aucune",
+  "owner.helper_missing": "L'outil de clé du propriétaire est absent : lancez scripts/setup.sh",
+  "owner.problem": "Problème dans le journal d'événements",
+  "owner.hint": "Les approbations exigent une clé de propriétaire enregistrée qui correspond à celle de ce Mac : créez-la, puis enregistrez-la (Touch ID).",
+  "btn.create_key": "Créer la clé du propriétaire",
+  "btn.enrol_key": "Enregistrer la clé de ce Mac"
 }

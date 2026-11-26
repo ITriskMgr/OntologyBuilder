@@ -84,3 +84,5 @@ td.mono { font-family: var(--mono); font-size: 12px; }
 .step.done { border-color: var(--green); color: var(--green); }
 .step.failed { border-color: var(--red); color: var(--red); }
 .muted { color: var(--ink-soft); }
+.warn { color: var(--amber); font-weight: 700; margin: 4px 0; }
+.card .actions { margin: 8px 0 0; }

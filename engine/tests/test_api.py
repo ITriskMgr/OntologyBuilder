@@ -1,17 +1,45 @@
-"""HTTP API: session token, owner proof and the agent route (real tests, in-process client)."""
+"""HTTP API: session token, signature-only owner routes, and the agent route (real tests, in-process)."""
+import time
+from pathlib import Path
+
+import yaml
 from fastapi.testclient import TestClient
+from softkey import SoftKey
 
 from obai.api import EngineState, create_app
 
 TOKEN = "t" * 48
-SECRET = "s" * 48
 
 
-def client(tmp_path, owner_secret=None):
-    app = create_app(EngineState(tmp_path, None, TOKEN, owner_secret))
-    c = TestClient(app)
+def client(tmp_path):
+    """Any engine, however it was started: there is no owner secret any more."""
+    c = TestClient(create_app(EngineState(tmp_path, None, TOKEN)))
     c.headers["Authorization"] = f"Bearer {TOKEN}"
     return c
+
+
+def enroll(c, key: SoftKey, rid="enroll"):
+    st = c.post("/api/owner/statement", json={"kind": "enroll", "public_key": key.public_key}).json()
+    return c.post("/api/owner/enroll", json={"public_key": key.public_key, "request_id": rid,
+                                             "signature": key.sign(st["statement"].encode())})
+
+
+def design_body(c, key: SoftKey | None, rid):
+    d = c.get("/api/design").json()[-1]
+    body = {"design": d["design"], "revision": d["revision"], "digest": d["digest"], "request_id": rid}
+    if key:
+        st = c.post("/api/owner/statement", json={"kind": "design", **body}).json()["statement"]
+        body["signature"] = key.sign(st.encode())
+    return body
+
+
+def group_body(c, key: SoftKey, rid, members=None):
+    v = c.get("/api/review/terms/core").json()
+    body = {"group": "terms/core", "members": members or v["members"], "design_digest": v["design"]["digest"],
+            "request_id": rid}
+    st = c.post("/api/owner/statement", json={"kind": "group", **body}).json()["statement"]
+    body["signature"] = key.sign(st.encode())
+    return body
 
 
 def test_session_token_required(tmp_path):
@@ -19,65 +47,62 @@ def test_session_token_required(tmp_path):
     assert c.get("/api/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
-def test_agent_engine_cannot_approve_and_state_is_unchanged(tmp_path):
-    """An engine started without the shell pipe has no owner capability at all."""
-    c = client(tmp_path)  # no owner secret: how `obai serve` looks when an agent starts it
-    st = c.post("/api/example/open").json()
-    rev = st["revision"]
-    design = c.get("/api/design").json()[-1]
-    body = {"design": design["design"], "revision": design["revision"], "digest": design["digest"],
-            "request_id": "agent-try", "expected_revision": rev}
-    for headers in ({}, {"X-Obai-Owner-Proof": "anything"}, {"X-Obai-Reviewer": "owner"}):
-        r = c.post("/api/owner/design/approve", json=body, headers=headers)
-        assert r.status_code == 403 and r.json()["error"] == "policy_denied"
+def test_agent_with_its_own_engine_cannot_approve(tmp_path):
+    """Closes the 0.1.2 loophole: starting an engine gives no owner authority."""
+    c = client(tmp_path)
+    rev = c.post("/api/example/open").json()["revision"]
+    owner, agent = SoftKey(), SoftKey()
+    assert enroll(c, owner).status_code == 200
+    rev += 1
+    attempts = [design_body(c, None, "a1"),                                   # no signature
+                {**design_body(c, None, "a2"), "signature": "AAAA"},          # garbage
+                design_body(c, agent, "a3")]                                  # a key that is not enrolled
+    for body in attempts:
+        for headers in ({}, {"X-Obai-Owner-Proof": "x"}, {"X-Obai-Reviewer": "owner"}):
+            r = c.post("/api/owner/design/approve", json=body, headers=headers)
+            assert r.status_code == 403 and r.json()["error"] == "policy_denied", r.text
     after = c.get("/api/status").json()
-    assert after["revision"] == rev and after["events"] == 0
+    assert after["revision"] == rev and after["design"] is None
+    # the agent cannot replace the enrolled key either
+    r = enroll(c, agent, "agent-enroll")
+    assert r.status_code == 409
 
 
-def test_wrong_owner_proof_denied_right_proof_approves(tmp_path):
-    c = client(tmp_path, owner_secret=SECRET)
-    st = c.post("/api/example/open").json()
-    design = c.get("/api/design").json()[-1]
-    body = {"design": design["design"], "revision": design["revision"], "digest": design["digest"],
-            "request_id": "ui-design-1", "expected_revision": st["revision"]}
-    assert c.post("/api/owner/design/approve", json=body, headers={"X-Obai-Owner-Proof": "nope"}).status_code == 403
-    r = c.post("/api/owner/design/approve", json=body, headers={"X-Obai-Owner-Proof": SECRET})
-    assert r.status_code == 200, r.text
-    view = c.get("/api/review/terms/core").json()
-    assert [i["name"] for i in view["items"]] == ["AgentRevision", "SkillRelease", "declaresDependency",
-                                                  "mentionsResource"]
-    rev = c.get("/api/status").json()["revision"]
-    # a stale view (one member hash altered) is rejected
-    stale = [dict(m) for m in view["members"]]
-    stale[0]["hash"] = "0" * 64
-    gbody = {"group": "terms/core", "members": stale, "design_digest": view["design"]["digest"],
-             "request_id": "ui-group-stale", "expected_revision": rev}
-    r = c.post("/api/owner/review/approve", json=gbody, headers={"X-Obai-Owner-Proof": SECRET})
-    assert r.status_code == 409 and r.json()["error"] == "conflict"
-    gbody.update(members=view["members"], request_id="ui-group-1")
-    r = c.post("/api/owner/review/approve", json=gbody, headers={"X-Obai-Owner-Proof": SECRET})
-    assert r.status_code == 200, r.text
-    ev = r.json()
-    assert [m["id"] for m in ev["minted"]] == ["OB_0000001", "OB_0000002", "OB_0000003", "OB_0000004"]
-    # the event records a shell session whose Touch ID the engine could not verify
-    import yaml
-    from pathlib import Path
-    proj = Path(c.get("/api/health").json()["project"])
-    rec = yaml.safe_load((proj / "reviews/events" / f"{ev['event']}.yaml").read_text())
-    assert rec["reviewer"]["authority"] == "desktop-shell-session-touchid-unverified"
-
-
-def test_pipeline_job_builds_checks_and_releases(tmp_path):
-    import time
-    c = client(tmp_path, owner_secret=SECRET)
+def test_signature_is_bound_to_exact_content(tmp_path):
+    c = client(tmp_path)
     c.post("/api/example/open")
-    d = c.get("/api/design").json()[-1]
-    h = {"X-Obai-Owner-Proof": SECRET}
-    c.post("/api/owner/design/approve", headers=h, json={"design": d["design"], "revision": d["revision"],
-                                                        "digest": d["digest"], "request_id": "a1"})
+    key = SoftKey()
+    enroll(c, key)
+    good = design_body(c, key, "d1")
+    tampered = {**good, "digest": "0" * 64}
+    assert c.post("/api/owner/design/approve", json=tampered).status_code in (403, 409)
+    assert c.post("/api/owner/design/approve", json=good).status_code == 200
+    # a signature over a different member set does not approve the shown set
     v = c.get("/api/review/terms/core").json()
-    c.post("/api/owner/review/approve", headers=h, json={"group": "terms/core", "members": v["members"],
-                                                        "design_digest": v["design"]["digest"], "request_id": "a2"})
+    body = group_body(c, key, "g1", members=v["members"][:2])
+    body["members"] = v["members"]
+    r = c.post("/api/owner/review/approve", json=body)
+    assert r.status_code == 403
+    # a correctly signed but stale view is rejected as a conflict
+    stale = [dict(m) for m in v["members"]]
+    stale[0]["hash"] = "0" * 64
+    r = c.post("/api/owner/review/approve", json=group_body(c, key, "g2", members=stale))
+    assert r.status_code == 409 and r.json()["error"] == "conflict"
+    r = c.post("/api/owner/review/approve", json=group_body(c, key, "g3"))
+    assert r.status_code == 200, r.text
+    assert [m["id"] for m in r.json()["minted"]] == ["OB_0000001", "OB_0000002", "OB_0000003", "OB_0000004"]
+    proj = Path(c.get("/api/health").json()["project"])
+    rec = yaml.safe_load((proj / "reviews/events" / f"{r.json()['event']}.yaml").read_text())
+    assert rec["reviewer"]["authority"] == "owner-key-signed" and rec["signature"]
+
+
+def test_pipeline_job_builds_checks_releases_and_verifies_signatures(tmp_path):
+    c = client(tmp_path)
+    c.post("/api/example/open")
+    key = SoftKey()
+    enroll(c, key)
+    assert c.post("/api/owner/design/approve", json=design_body(c, key, "d")).status_code == 200
+    assert c.post("/api/owner/review/approve", json=group_body(c, key, "g")).status_code == 200
     jid = c.post("/api/jobs/pipeline").json()["job"]
     for _ in range(100):
         job = c.get(f"/api/jobs/{jid}").json()
@@ -85,22 +110,6 @@ def test_pipeline_job_builds_checks_and_releases(tmp_path):
             break
         time.sleep(0.1)
     assert job["state"] == "done", job
-    assert job["steps"][-1]["result"]["ok"] is True
-    assert job["steps"][-1]["result"]["approvals_notice"] is None  # a shell approval is not a fixture approval
-
-
-def test_known_limitation_self_started_engine_can_approve(tmp_path):
-    """KNOWN LIMITATION (BACKLOG 9), asserted so it cannot be forgotten: whoever starts
-    the engine with --session-from-stdin chooses the owner secret, so a same-user agent can
-    approve through it. The record must then say Touch ID was not verified."""
-    c = client(tmp_path, owner_secret="chosen-by-whoever-started-the-engine")
-    c.post("/api/example/open")
-    d = c.get("/api/design").json()[-1]
-    r = c.post("/api/owner/design/approve", headers={"X-Obai-Owner-Proof": "chosen-by-whoever-started-the-engine"},
-               json={"design": d["design"], "revision": d["revision"], "digest": d["digest"], "request_id": "k"})
-    assert r.status_code == 200
-    import yaml
-    from pathlib import Path
-    proj = Path(c.get("/api/health").json()["project"])
-    rec = yaml.safe_load((proj / "reviews/events/EV-0001.yaml").read_text())
-    assert rec["reviewer"]["authority"].endswith("touchid-unverified")
+    verify = job["steps"][-1]["result"]
+    assert verify["ok"] is True and verify["approvals_notice"] is None
+    assert verify["signatures"]["checked"] == 2 and verify["signatures"]["valid"] == 2

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3 — 2026-11-26 — Increment B, item 1: owner-key signatures (closes BACKLOG 9)
+- `tools/owner-key`: Swift helper that creates a Secure Enclave P-256 key (user presence: Touch ID or password per signature) and signs statements; built by `scripts/setup.sh`.
+- Engine: project schema 2 with `project_id`; `obai owner create-key | enroll | show`; design and group approvals require a signature over a canonical statement (project, design digest, exact members); events are verified on read and build stops on any invalid event; the scripted fixture owner still works on fixture projects only.
+- HTTP API: owner secret removed; `/api/owner/statement`, `/api/owner/enroll`, `/api/owner/key`; approve routes take signatures. An agent that starts its own engine cannot approve.
+- Release bundles carry `approvals/approvals.json` (owner public key, signed statements); `obai release verify` checks every signature.
+- New dependency: cryptography 50.0.2 (Apache-2.0 OR BSD-3-Clause).
+
 ## 0.1.2 — 2026-11-26
 - Engine prints `OBAI_READY` only once the HTTP socket accepts connections (startup race).
 - Desktop-shell approvals are recorded as `desktop-shell-session-touchid-unverified`: the engine cannot see Touch ID, and whoever starts `obai serve --session-from-stdin` chooses the owner secret (BACKLOG 9, asserted by a test).

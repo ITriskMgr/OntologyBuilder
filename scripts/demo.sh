@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproduce the part 7 dependency demo offline through the normal obai commands.
 #   scripts/demo.sh                 scripted fixture owner (test-fixture behavior)
-#   scripts/demo.sh --interactive   you approve in this terminal (typed digest)
+#   scripts/demo.sh --interactive   you approve: typed digest, then Touch ID or your password
 # Output project: workspace/demo-project (or $OBAI_DEMO_DIR, which must end in demo-project)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,6 +25,12 @@ if [[ $MODE == scripted ]]; then
 else
   "$OBAI" init "$OUT" --name "Agent skill dependency demo" --base-iri "https://example.org/ob/" \
     --owner "${OBAI_OWNER_NAME:-Project owner}" --data-origin "$ORIGIN" >/dev/null
+fi
+if [[ $MODE == interactive ]]; then
+  step "1b. Owner key (Secure Enclave): create once per Mac, enrol for this project (Touch ID or password)"
+  [[ "$("$OBAI" --json owner show | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["local_fingerprint"] or "")')" ]] \
+    || "$OBAI" owner create-key
+  ob owner enroll
 fi
 step "2. ORSD, competency question CQ-001 and fixtures"
 ob --request-id demo-orsd orsd save "$DEMO/inputs/orsd.yaml"

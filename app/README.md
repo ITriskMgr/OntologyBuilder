@@ -20,22 +20,27 @@ The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --s
 ## Security model
 - Renderer: `contextIsolation`, `sandbox`, no Node integration, CSP `default-src 'self'`,
   navigation / `window.open` / webview blocked, all permission requests denied, non-file requests cancelled.
-- The session token and owner secret are generated in the main process (`crypto.randomBytes(32)`),
-  written to the engine's stdin as one JSON line (never argv or env), and never reach the renderer.
-- `window.obai` (preload) exposes only `api`, `approveDesign`, `approveGroup`, `info`, `i18n`, `smokeReport`.
-  Main forwards only: GET `/api/health`, `/api/status`, `/api/proposals`, `/api/design`,
-  `/api/review/terms/core`, `/api/jobs/JOB-<hex>`; POST `/api/example/open`, `/api/jobs/pipeline`.
-  Everything else is refused in main (`path_not_allowed`).
-- Approvals: main requires `canPromptTouchID()` and a successful `promptTouchID(reason)`; only then does it
-  call the owner endpoints with `X-Obai-Owner-Proof`. The group approval sends exactly the members shown, so a
-  stale view is rejected by the engine (409 conflict). Without Touch ID the user gets an error pointing to
-  `obai design approve ODS-001` / `obai review approve terms/core`.
+- The shell holds no owner secret. The only secret in the main process is the per-run session token
+  (`crypto.randomBytes(32)`), written to the engine's stdin as one JSON line (never argv or env) and never
+  sent to the renderer. The session token gives read/propose access, never owner authority.
+- Owner approvals are ECDSA P-256 signatures made by the owner's Secure Enclave key through
+  `<repo>/.venv/bin/obai-owner-key` (run only from main; macOS asks for Touch ID or the login password).
+  Flow: main POSTs `/api/owner/statement` to get the exact bytes, the helper signs them, main POSTs the
+  approval with `signature`. The engine rebuilds the statement and verifies the signature against the
+  project's enrolled public key, so a stale or altered view is rejected and a compromised shell cannot approve.
+- `window.obai` exposes only `api`, `approveDesign`, `approveGroup`, `ownerKeyInfo`, `createOwnerKey`,
+  `enrollOwnerKey`, `info`, `i18n`, `smokeReport`. The generic `api()` forwards only GET `/api/health`, `/api/status`,
+  `/api/proposals`, `/api/design`, `/api/review/terms/core`, `/api/owner/key`, `/api/jobs/JOB-<hex>`; POST
+  `/api/example/open`, `/api/jobs/pipeline`. Everything else (all other `/api/owner/*`) is refused in main.
+- Key file: `$OBAI_OWNER_KEY_FILE` or `~/Library/Application Support/OntologyBuilder/owner-key.json`.
+  Smoke mode points it at a non-existent temp path and never calls `sign` or `create`.
 
 ## Not verified by automation
-The real Touch ID prompt and the approval click (owner only). Manual check:
-1. `npm start`, click "Open example". The data-origin banner shows; no fixture badge (the example opened from the app is a normal project that you approve yourself).
-2. Click "Approve design (Touch ID)": the macOS Touch ID sheet names ODS-001 and the first 8 digest chars.
-   Cancel once (an error `touch_id_denied` appears, nothing changes), then approve (status becomes "approved").
-3. Click "Approve group (Touch ID)"; after Touch ID the table empties (members approved).
-4. Click "Build, check, release" and watch the four steps; the CQ table and `ok` appear.
+The real Secure Enclave prompts, key creation, enrolment and approvals (owner only). Manual check:
+1. `scripts/setup.sh` (builds the helper), then `npm start`; click "Open example".
+2. Owner key card: click "Create owner key" (no prompt). This Mac's fingerprint appears.
+3. Click "Enrol this Mac's key": Touch ID; the enrolled fingerprint appears and "Match" says yes.
+4. Click "Approve design (Touch ID)"; cancel once (error `owner_cancelled`, nothing changes), then approve.
+5. Click "Approve group (Touch ID)"; the table empties.
+6. Click "Build, check, release"; the verify result should show signatures checked 2 / valid 2.
 Packaging, signing, and notarization are out of scope.

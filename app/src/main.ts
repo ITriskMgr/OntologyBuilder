@@ -1,21 +1,19 @@
-import { app, BrowserWindow, ipcMain, session, systemPreferences } from "electron";
+import { app, BrowserWindow, ipcMain, session } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 const REPO = path.resolve(__dirname, "..", "..");
 const SMOKE = process.env.OBAI_SMOKE === "1";
-const MANUAL_APPROVE_HINT =
-  "Approve in a terminal instead: `obai design approve ODS-001` / `obai review approve terms/core`.";
+const HELPER = path.join(REPO, ".venv", "bin", "obai-owner-key");
 
 let engine: ChildProcess | null = null;
 let enginePort = 0;
-let ownerCapability = false;
-// Secrets live only in this module's memory; they are never sent to the renderer.
+// The session token lives only in this module's memory; it is never sent to the renderer.
+// The shell holds no owner secret: approvals are signatures made by the Secure Enclave helper.
 const sessionToken = randomBytes(32).toString("hex");
-const ownerSecret = randomBytes(32).toString("hex");
 let win: BrowserWindow | null = null;
 let workspace = "";
 let smokeTimer: NodeJS.Timeout | null = null;
@@ -39,7 +37,7 @@ function startEngine(): Promise<void> {
     });
     engine = child;
     // The credentials go over stdin only (not argv, not env).
-    child.stdin!.write(JSON.stringify({ session_token: sessionToken, owner_secret: ownerSecret }) + "\n");
+    child.stdin!.write(JSON.stringify({ session_token: sessionToken }) + "\n");
     const timeout = setTimeout(() => reject(new Error("engine did not become ready in 30 s")), 30000);
     let buf = "";
     child.stdout!.on("data", (chunk: Buffer) => {
@@ -51,7 +49,6 @@ function startEngine(): Promise<void> {
         if (line.startsWith("OBAI_READY ")) {
           const info = JSON.parse(line.slice("OBAI_READY ".length));
           enginePort = info.port;
-          ownerCapability = info.owner_capability === true;
           clearTimeout(timeout);
           resolve();
         }
@@ -80,14 +77,13 @@ function stopEngine(): void {
   }
 }
 
-async function engineCall(method: string, p: string, body?: unknown, extra: Record<string, string> = {}): Promise<any> {
+async function engineCall(method: string, p: string, body?: unknown): Promise<any> {
   try {
     const res = await fetch(`http://127.0.0.1:${enginePort}${p}`, {
       method,
       headers: {
         Authorization: `Bearer ${sessionToken}`,
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-        ...extra,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -104,7 +100,7 @@ async function engineCall(method: string, p: string, body?: unknown, extra: Reco
 
 // ---------------------------------------------------------------- allowlist
 
-const GET_EXACT = new Set(["/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core"]);
+const GET_EXACT = new Set(["/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key"]);
 const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline"]);
 const JOB_RE = /^\/api\/jobs\/JOB-[0-9a-f]{1,32}$/;
 
@@ -114,21 +110,117 @@ function allowed(method: string, p: string): boolean {
   return false;
 }
 
-// ---------------------------------------------------------------- owner approvals
+// ---------------------------------------------------------------- owner key (Secure Enclave helper)
 
-async function touchIdGate(reason: string): Promise<{ error: string; message: string } | null> {
-  if (process.platform !== "darwin" || !systemPreferences.canPromptTouchID()) {
-    return {
-      error: "touch_id_unavailable",
-      message: "Touch ID is not available on this Mac. " + MANUAL_APPROVE_HINT,
-    };
-  }
+function keyFile(): string {
+  if (SMOKE) return smokeKeyFile;
+  return process.env.OBAI_OWNER_KEY_FILE || path.join(os.homedir(), "Library", "Application Support", "OntologyBuilder", "owner-key.json");
+}
+let smokeKeyFile = "";
+
+function helperPresent(): boolean {
   try {
-    await systemPreferences.promptTouchID(reason);
-    return null;
-  } catch (e) {
-    return { error: "touch_id_denied", message: "Touch ID was cancelled or failed: " + String((e as Error).message ?? e) };
+    fs.accessSync(HELPER, fs.constants.X_OK);
+    return fs.statSync(HELPER).isFile();
+  } catch {
+    return false;
   }
+}
+
+type HelperResult = { ok: true; json: any } | { ok: false; error: { error: string; message: string } };
+
+function runHelper(args: string[], stdin?: string): Promise<HelperResult> {
+  return new Promise((resolve) => {
+    if (!helperPresent()) {
+      return resolve({ ok: false, error: { error: "owner_key_helper_missing", message: "run scripts/setup.sh" } });
+    }
+    const child = spawn(HELPER, args, { stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c: Buffer) => (out += c.toString("utf8")));
+    child.stderr.on("data", (c: Buffer) => (err += c.toString("utf8")));
+    child.on("error", (e) => resolve({ ok: false, error: { error: "owner_key_helper_failed", message: String(e.message) } }));
+    child.on("close", (code) => {
+      if (code === 0) {
+        try {
+          return resolve({ ok: true, json: JSON.parse(out) });
+        } catch {
+          return resolve({ ok: false, error: { error: "owner_key_helper_failed", message: "helper printed non-JSON" } });
+        }
+      }
+      let e: any = {};
+      try {
+        e = JSON.parse(err);
+      } catch {
+        e = { error: "owner_key_helper_failed", message: err.trim() };
+      }
+      if (code === 4 || e.error === "presence_denied") {
+        return resolve({ ok: false, error: { error: "owner_cancelled", message: "the owner cancelled the confirmation; nothing was approved" } });
+      }
+      resolve({ ok: false, error: { error: String(e.error ?? "owner_key_helper_failed"), message: String(e.message ?? "") } });
+    });
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(stdin !== undefined ? Buffer.from(stdin, "utf8") : undefined);
+  });
+}
+
+// Same as engine ownerkey.fingerprint: sha256 of the decoded public key, first 24 hex chars, groups of 4.
+function fingerprint(publicKeyB64: string): string {
+  const h = createHash("sha256").update(Buffer.from(publicKeyB64, "base64")).digest("hex").slice(0, 24);
+  return h.match(/.{4}/g)!.join(":");
+}
+
+const isErr = (r: any): boolean => r && typeof r === "object" && !Array.isArray(r) && typeof r.error === "string";
+
+async function ownerKeyInfo(): Promise<any> {
+  const file = keyFile();
+  const present = helperPresent();
+  let local: { public_key: string; fingerprint: string } | null = null;
+  if (present && fs.existsSync(file)) {
+    const r = await runHelper(["public", "--key", file]);
+    if (!r.ok) return { ...r.error, helper_present: present, key_file: file };
+    local = { public_key: r.json.public_key, fingerprint: fingerprint(r.json.public_key) };
+  }
+  const health = await engineCall("GET", "/api/health");
+  if (isErr(health)) return health;
+  let enrolled: any = null;
+  let problems: any[] = [];
+  if (health.project) {
+    const k = await engineCall("GET", "/api/owner/key");
+    if (isErr(k)) return k;
+    enrolled = k.enrolled ?? null;
+    problems = k.event_problems ?? [];
+  }
+  return {
+    helper_present: present,
+    key_file: file,
+    project_open: !!health.project,
+    local: local ? { fingerprint: local.fingerprint } : null,
+    enrolled: enrolled ? { fingerprint: enrolled.fingerprint, origin: enrolled.origin } : null,
+    event_problems: problems,
+    match: !!(local && enrolled && local.fingerprint === enrolled.fingerprint),
+  };
+}
+
+async function createOwnerKey(): Promise<any> {
+  const r = await runHelper(["create", "--key", keyFile()]);
+  if (!r.ok) return r.error;
+  return ownerKeyInfo();
+}
+
+async function localPublicKey(): Promise<{ key: string } | { error: any }> {
+  if (!fs.existsSync(keyFile())) return { error: { error: "no_local_key", message: "create the owner key first" } };
+  const r = await runHelper(["public", "--key", keyFile()]);
+  return r.ok ? { key: r.json.public_key } : { error: r.error };
+}
+
+// statement -> helper signs (Touch ID / password prompt is the helper's own) -> engine verifies.
+async function signStatement(body: unknown, reason: (sha: string) => string): Promise<{ statement: string; signature: string } | { error: any }> {
+  const st = await engineCall("POST", "/api/owner/statement", body);
+  if (isErr(st)) return { error: st };
+  const sg = await runHelper(["sign", "--key", keyFile(), "--reason", reason(st.sha256)], st.statement);
+  if (!sg.ok) return { error: sg.error };
+  return { statement: st.statement, signature: sg.json.signature };
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
@@ -137,42 +229,49 @@ async function approveDesign(a: ObaiApproveDesignArgs): Promise<any> {
   if (!a || !isStr(a.design) || !Number.isInteger(a.revision) || !isStr(a.digest)) {
     return { error: "invalid_request", message: "design, revision and digest are required" };
   }
-  const gate = await touchIdGate(`Approve design ${a.design} revision ${a.revision} (digest ${a.digest.slice(0, 8)})`);
-  if (gate) return gate;
-  return engineCall(
-    "POST",
-    "/api/owner/design/approve",
-    {
-      design: a.design,
-      revision: a.revision,
-      digest: a.digest,
-      expected_revision: a.expected_revision,
-      request_id: "ui-" + randomUUID(),
-    },
-    { "X-Obai-Owner-Proof": ownerSecret },
-  );
+  const s = await signStatement({ kind: "design", design: a.design, revision: a.revision, digest: a.digest }, () =>
+    `OntologyBuilder: approve design ${a.design}@${a.revision} (${a.digest.slice(0, 8)})`);
+  if ("error" in s) return s.error;
+  return engineCall("POST", "/api/owner/design/approve", {
+    design: a.design,
+    revision: a.revision,
+    digest: a.digest,
+    signature: s.signature,
+    expected_revision: a.expected_revision,
+    request_id: "ui-" + randomUUID(),
+  });
 }
 
 async function approveGroup(a: ObaiApproveGroupArgs): Promise<any> {
   if (!a || !isStr(a.group) || !Array.isArray(a.members) || a.members.length === 0 || !isStr(a.design_digest)) {
     return { error: "invalid_request", message: "group, members and design_digest are required" };
   }
-  const gate = await touchIdGate(
-    `Approve group ${a.group}: ${a.members.length} term(s), design digest ${a.design_digest.slice(0, 8)}`,
-  );
-  if (gate) return gate;
-  return engineCall(
-    "POST",
-    "/api/owner/review/approve",
-    {
-      group: a.group,
-      members: a.members, // exactly what the screen displayed; the engine rejects a stale view with 409
-      design_digest: a.design_digest,
-      expected_revision: a.expected_revision,
-      request_id: "ui-" + randomUUID(),
-    },
-    { "X-Obai-Owner-Proof": ownerSecret },
-  );
+  const s = await signStatement({ kind: "group", group: a.group, members: a.members, design_digest: a.design_digest }, (sha) =>
+    `OntologyBuilder: approve ${a.members.length} terms in ${a.group} (${sha.slice(0, 8)})`);
+  if ("error" in s) return s.error;
+  return engineCall("POST", "/api/owner/review/approve", {
+    group: a.group,
+    members: a.members, // exactly what the screen displayed; the engine rebuilds the statement and rejects a stale view
+    design_digest: a.design_digest,
+    signature: s.signature,
+    expected_revision: a.expected_revision,
+    request_id: "ui-" + randomUUID(),
+  });
+}
+
+async function enrollOwnerKey(): Promise<any> {
+  const pk = await localPublicKey();
+  if ("error" in pk) return pk.error;
+  const s = await signStatement({ kind: "enroll", public_key: pk.key }, (sha) =>
+    `OntologyBuilder: enrol this Mac's owner key (${sha.slice(0, 8)})`);
+  if ("error" in s) return s.error;
+  const r = await engineCall("POST", "/api/owner/enroll", {
+    public_key: pk.key,
+    signature: s.signature,
+    request_id: "ui-" + randomUUID(),
+  });
+  if (isErr(r)) return r;
+  return ownerKeyInfo();
 }
 
 // ---------------------------------------------------------------- IPC
@@ -186,10 +285,12 @@ function registerIpc(): void {
   });
   ipcMain.handle("obai:approve-design", (_e, a) => approveDesign(a));
   ipcMain.handle("obai:approve-group", (_e, a) => approveGroup(a));
+  ipcMain.handle("obai:owner-key-info", () => ownerKeyInfo());
+  ipcMain.handle("obai:create-owner-key", () => createOwnerKey());
+  ipcMain.handle("obai:enroll-owner-key", () => enrollOwnerKey());
   ipcMain.handle("obai:info", () => ({
     shellVersion: readVersion(),
     smoke: SMOKE,
-    canPromptTouchID: process.platform === "darwin" && systemPreferences.canPromptTouchID(),
   }));
   ipcMain.handle("obai:i18n", () => ({
     en: JSON.parse(fs.readFileSync(path.join(__dirname, "i18n", "en.json"), "utf8")),
@@ -240,10 +341,10 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
   const result = {
     engine_version: r.engine_version ?? null,
     ui_loaded: uiLoaded,
-    owner_capability: r.owner_capability ?? ownerCapability,
+    helper_present: helperPresent(),
+    owner_key_info_ok: r.owner_key_info_ok === true,
     example_opened: r.example_opened === true,
     review_items: r.review_items ?? 0,
-    can_prompt_touch_id: process.platform === "darwin" && systemPreferences.canPromptTouchID(),
     context_isolation: prefs.contextIsolation === true,
     sandbox: prefs.sandbox === true,
     renderer_has_node: r.renderer_has_node ?? null,
@@ -254,7 +355,8 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
   const ok =
     typeof result.engine_version === "string" &&
     result.ui_loaded &&
-    result.owner_capability === true &&
+    result.helper_present &&
+    result.owner_key_info_ok &&
     result.example_opened &&
     result.review_items === 4 &&
     result.context_isolation &&
@@ -285,6 +387,8 @@ app.whenReady().then(async () => {
 
   if (SMOKE) {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "obai-smoke-"));
+    // Never the real Application Support folder; the file deliberately does not exist.
+    smokeKeyFile = path.join(workspace, "no-such-dir", "owner-key.json");
     smokeTimer = setTimeout(() => {
       console.error("smoke timed out after 60 s");
       quit(2);

@@ -3,7 +3,7 @@ type Dict = Record<string, string>;
 let LANG: "en" | "fr" = "en";
 let STR: { en: Dict; fr: Dict } = { en: {}, fr: {} };
 let shellVersion = "";
-let canTouch = false;
+let ownerInfo: any = null;
 let proj: any = null;
 let designs: any[] = [];
 let review: any = null;
@@ -38,6 +38,8 @@ const short = (s: unknown, n = 8): string => String(s ?? "").slice(0, n);
 async function refresh(): Promise<void> {
   const h = await window.obai.api("GET", "/api/health");
   if (isErr(h)) return setError(h);
+  ownerInfo = await window.obai.ownerKeyInfo();
+  if (isErr(ownerInfo)) { setError(ownerInfo); ownerInfo = null; }
   if (!h.project) {
     proj = null; designs = []; review = null;
     return render();
@@ -87,6 +89,26 @@ function render(): void {
     p.append(ul, dl);
   } else p.append(el("p", { class: "muted" }, t("origin.none")));
 
+  // owner key
+  const ok = $("owner");
+  ok.replaceChildren(el("h2", {}, t("owner.title")));
+  if (ownerInfo) {
+    const oi = ownerInfo;
+    const matchTxt = oi.match ? t("owner.match.yes") : oi.local && oi.enrolled ? t("owner.match.no") : t("owner.match.na");
+    ok.append(el("dl", { class: "facts" },
+      el("dt", {}, t("owner.enrolled")), el("dd", {}, oi.enrolled ? oi.enrolled.fingerprint : t("owner.none")),
+      el("dt", {}, t("owner.local")), el("dd", {}, oi.local ? oi.local.fingerprint : t("owner.none")),
+      el("dt", {}, t("owner.match")), el("dd", { class: oi.match ? "ok" : oi.local && oi.enrolled ? "bad" : "muted" }, matchTxt)));
+    if (!oi.helper_present) ok.append(el("p", { class: "bad" }, t("owner.helper_missing")));
+    for (const pr of oi.event_problems ?? []) ok.append(el("p", { class: "warn" }, "⚠ " + t("owner.problem") + ": " + (typeof pr === "string" ? pr : JSON.stringify(pr))));
+    const row = el("div", { class: "actions" });
+    if (!oi.local) row.append(el("button", { type: "button", id: "btn-create-key", disabled: !oi.helper_present, onclick: createOwnerKey }, t("btn.create_key")));
+    if (oi.local && oi.project_open && !oi.enrolled) row.append(el("button", { type: "button", id: "btn-enrol", class: "primary", onclick: enrollOwnerKey }, t("btn.enrol_key")));
+    ok.append(row);
+  }
+  const canApprove = !!(ownerInfo && ownerInfo.match);
+  const hint = (): HTMLElement | null => canApprove ? null : el("p", { class: "muted", id: "approve-hint" }, t("owner.hint"));
+
   // design
   const dz = $("design");
   dz.replaceChildren(el("h2", {}, t("design.title")));
@@ -96,7 +118,7 @@ function render(): void {
       el("span", { class: "digest" }, short(latest.digest)), ` · ${t("design.status")} `,
       el("span", { class: "pill " + latest.status }, t("design.status." + latest.status))));
     if (latest.status === "in_review") {
-      dz.append(el("button", { type: "button", id: "btn-approve-design", class: "primary", onclick: () => approveDesign(latest) }, t("btn.approve_design")));
+      dz.append(el("button", { type: "button", id: "btn-approve-design", class: "primary", disabled: !canApprove, onclick: () => approveDesign(latest) }, t("btn.approve_design")), hint() ?? "");
     }
   } else dz.append(el("p", { class: "muted" }, t("design.none")));
 
@@ -111,7 +133,7 @@ function render(): void {
       el("td", { class: "mono" }, short(i.hash))));
     rv.append(el("table", {}, el("thead", {}, head), el("tbody", {}, ...body)));
     rv.append(el("p", {}, `${t("review.digest")}: `, el("span", { class: "digest" }, short(review.approval_digest))), " ");
-    rv.append(el("button", { type: "button", id: "btn-approve-group", class: "primary", onclick: approveGroup }, t("btn.approve_group")));
+    rv.append(el("button", { type: "button", id: "btn-approve-group", class: "primary", disabled: !canApprove, onclick: approveGroup }, t("btn.approve_group")), hint() ?? "");
   } else rv.append(el("p", { class: "muted" }, review ? t("review.none") : t("origin.none")));
 
   // pipeline
@@ -141,6 +163,20 @@ async function openExample(): Promise<void> {
   const r = await window.obai.api("POST", "/api/example/open", {});
   if (isErr(r)) return setError(r);
   pipelineJob = null; pipelineVerify = null;
+  await refresh();
+}
+
+async function createOwnerKey(): Promise<void> {
+  setError(null);
+  const r = await window.obai.createOwnerKey();
+  if (isErr(r)) setError(r);
+  await refresh();
+}
+
+async function enrollOwnerKey(): Promise<void> {
+  setError(null);
+  const r = await window.obai.enrollOwnerKey();
+  if (isErr(r)) setError(r);
   await refresh();
 }
 
@@ -190,14 +226,16 @@ async function smoke(): Promise<void> {
   try {
     const h = await window.obai.api("GET", "/api/health");
     out.engine_version = h.version;
-    out.owner_capability = h.owner_capability;
     const ex = await window.obai.api("POST", "/api/example/open", {});
     out.example_opened = !isErr(ex) && ex.project !== undefined;
     const rv = await window.obai.api("GET", "/api/review/terms/core");
     out.review_items = isErr(rv) ? -1 : rv.items.length;
     out.renderer_has_node = typeof (window as any).require !== "undefined" || typeof (window as any).process !== "undefined";
     const refused = await window.obai.api("POST", "/api/owner/design/approve", {});
-    out.disallowed_path_refused = isErr(refused) && refused.error === "path_not_allowed";
+    const refused2 = await window.obai.api("POST", "/api/owner/enroll", {});
+    out.disallowed_path_refused = [refused, refused2].every((x) => isErr(x) && x.error === "path_not_allowed");
+    const oki = await window.obai.ownerKeyInfo();
+    out.owner_key_info_ok = !isErr(oki) && oki.local === null && oki.enrolled === null;
   } catch (e) {
     out.renderer_error = String(e);
   }
@@ -206,7 +244,7 @@ async function smoke(): Promise<void> {
 
 async function boot(): Promise<void> {
   const [info, strings] = await Promise.all([window.obai.info(), window.obai.i18n()]);
-  STR = strings; shellVersion = info.shellVersion; canTouch = info.canPromptTouchID;
+  STR = strings; shellVersion = info.shellVersion; 
   $("btn-open").addEventListener("click", openExample);
   $("btn-refresh").addEventListener("click", () => { setError(null); void refresh(); });
   $("lang-toggle").addEventListener("click", () => { LANG = LANG === "en" ? "fr" : "en"; if (lastError) setError(lastError); render(); });

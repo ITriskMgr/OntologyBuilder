@@ -14,12 +14,14 @@ interface ObaiApproveGroupArgs {
 interface ObaiInfo {
   shellVersion: string;
   smoke: boolean;
-  canPromptTouchID: boolean;
 }
 interface ObaiBridge {
   api(method: string, path: string, body?: unknown): Promise<any>;
   approveDesign(args: ObaiApproveDesignArgs): Promise<any>;
   approveGroup(args: ObaiApproveGroupArgs): Promise<any>;
+  ownerKeyInfo(): Promise<any>;
+  createOwnerKey(): Promise<any>;
+  enrollOwnerKey(): Promise<any>;
   info(): Promise<ObaiInfo>;
   i18n(): Promise<{ en: Record<string, string>; fr: Record<string, string> }>;
   smokeReport(result: unknown): Promise<void>;

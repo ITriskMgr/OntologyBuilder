@@ -56,5 +56,18 @@
   "touchid.approved": "Approved.",
   "error.label": "Error",
   "error.engine": "The engine is not reachable.",
-  "msg.loading": "Loading…"
+  "msg.loading": "Loading…",
+  "owner.title": "Owner key",
+  "owner.enrolled": "Enrolled in project",
+  "owner.local": "This Mac's key",
+  "owner.match": "Match",
+  "owner.match.yes": "yes — approvals possible",
+  "owner.match.no": "NO — this Mac's key is not the enrolled one",
+  "owner.match.na": "not yet",
+  "owner.none": "none",
+  "owner.helper_missing": "The owner-key helper is missing: run scripts/setup.sh",
+  "owner.problem": "Event log problem",
+  "owner.hint": "Approvals need an enrolled owner key that matches this Mac's key: create it, then enrol it (Touch ID).",
+  "btn.create_key": "Create owner key",
+  "btn.enrol_key": "Enrol this Mac's key"
 }

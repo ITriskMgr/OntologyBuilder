@@ -108,6 +108,8 @@ def ensure_index(svc) -> dict:
             "proposals": counts, "terms": terms, "sources": nsrc, "events": nev,
             "design": design, "orsd_findings": svc._orsd_findings(orsd or {}), "cq_coverage": cq_cov,
             "quality_ok": quality.get("ok") if quality else None, "releases": releases,
+            "owner_key": (lambda k: {"fingerprint": k["fingerprint"], "origin": k["origin"]} if k else None)(svc.owner_key()),
+            "event_problems": svc.event_problems(),
             "index": {"rebuilt": rebuilt, "inputs_digest": want}}
 
 

@@ -162,11 +162,13 @@ def test_agent_cannot_approve_through_the_cli(tmp_path, obai_cmd, clean_env):
     The group attempt runs on a project whose design IS approved, so it cannot fail for
     the unrelated reason of a missing design approval.
     """
-    from obai.authority import shell_owner
+    from softkey import SoftKey, enroll
     svc = build_demo(tmp_path / "p", approve=False, fixture=False)
+    key = SoftKey()
+    enroll(svc, key)
     d = svc.design_revisions()[-1]
-    svc.approve_design(d["design"], d["revision"], d["digest"], shell_owner("Project owner"), rationale="setup",
-                       request_id="setup-design")
+    svc.approve_design(d["design"], d["revision"], d["digest"], rationale="setup", request_id="setup-design",
+                       signature=key.sign(svc.design_statement(d["design"], d["revision"], d["digest"])))
     before, events_before = svc.store.revision(), len(svc.events())
     env = dict(clean_env, OBAI_OWNER="1", OBAI_OWNER_MODE="1", OBAI_REVIEWER="Project owner", USER="Project owner")
     for args in (["design", "approve", "ODS-001"], ["design", "approve", "ODS-001", "--rationale", "owner"],
@@ -216,7 +218,7 @@ pid, fd = pty.fork()
 if pid == 0:
     os.execv(cmd[0], cmd)
 buf = b""
-while b"to approve as" not in buf:
+while b"password follows" not in buf:
     try:
         chunk = os.read(fd, 4096)
     except OSError:
@@ -238,32 +240,104 @@ print(json.dumps({"code": os.waitstatus_to_exitcode(status), "out": buf.decode("
 """
 
 
-def _pty_approve(cmd, answer):
+def _pty_approve(cmd, answer, env=None):
     r = subprocess.run([sys.executable, "-c", TTY_SCRIPT, json.dumps(cmd), answer], capture_output=True, text=True,
-                       timeout=60)
+                       timeout=60, env=env)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
 
-def test_interactive_terminal_owner_with_typed_digest(tmp_path, obai_cmd):
-    """Simulated interactive owner: a pseudo-terminal plays the human typing the digest.
-
-    This proves the terminal path works; it is also the documented `script`/pty limitation.
-    """
+def test_interactive_terminal_owner_signs_with_the_owner_key(tmp_path, obai_cmd, clean_env):
+    """Simulated owner: a pseudo-terminal types the digest and a software key stands in for the
+    Secure Enclave helper (which would ask for Touch ID). Real parts: the CLI flow, the statement,
+    the signature check, the recorded authority and the bundle's signature verification."""
     svc = build_demo(tmp_path / "p", approve=False, fixture=False)
-    d = svc.design_revisions()[-1]
+    helper = tmp_path / "fake-helper"
+    helper.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{Path(__file__).parent / 'softkey.py'}' \"$@\"\n")
+    helper.chmod(0o755)
+    env = dict(clean_env, OBAI_OWNER_KEY_HELPER=str(helper), OBAI_OWNER_KEY_FILE=str(tmp_path / "key.pem"))
     base = obai_cmd + ["--project", str(svc.store.root)]
-    wrong = _pty_approve(base + ["design", "approve", "ODS-001"], "deadbeef")
+    assert subprocess.run(base + ["owner", "create-key"], env=env, capture_output=True).returncode == 0
+    show = json.loads(subprocess.run(base + ["owner", "show"], env=env, capture_output=True, text=True).stdout)
+    fp = show["local_fingerprint"].replace(":", "")
+    assert _pty_approve(base + ["owner", "enroll"], fp[:8], env)["code"] == 0
+    d = svc.design_revisions()[-1]
+    wrong = _pty_approve(base + ["design", "approve", "ODS-001"], "deadbeef", env)
     assert wrong["code"] == 2 and "policy_denied" in wrong["out"]
-    ok = _pty_approve(base + ["design", "approve", "ODS-001"], d["digest"][:8])
+    ok = _pty_approve(base + ["design", "approve", "ODS-001"], d["digest"][:8], env)
     assert ok["code"] == 0, ok["out"]
     v = ApplicationService(svc.store.root).group_view("terms/core")
-    ok2 = _pty_approve(base + ["review", "approve", "terms/core"], v["approval_digest"][:8])
+    ok2 = _pty_approve(base + ["review", "approve", "terms/core"], v["approval_digest"][:8], env)
     assert ok2["code"] == 0, ok2["out"]
     svc2 = ApplicationService(svc.store.root)
-    assert {e["reviewer"]["authority"] for e in svc2.events()} == {"cli-tty-typed-digest"}
-    rel = svc2.prepare_release()
-    assert json.loads(Path(rel["path"], "manifest.json").read_text())["approvals"]["notice"] is None
+    approvals = [e for e in svc2.events() if e["type"] != "owner.enroll"]
+    assert {e["reviewer"]["authority"] for e in approvals} == {"owner-key-signed"}
+    assert svc2.event_problems() == []
+    from obai.release import verify_bundle
+    rep = verify_bundle(svc2.prepare_release()["path"])
+    assert rep["ok"] and rep["signatures"] == {"checked": 2, "valid": 2,
+                                                "owner_key_fingerprint": show["local_fingerprint"]}
+
+
+def test_tampered_signed_event_stops_the_build(tmp_path):
+    from softkey import SoftKey, enroll
+    svc = build_demo(tmp_path / "p", approve=False, fixture=False)
+    key = SoftKey()
+    enroll(svc, key)
+    d = svc.design_revisions()[-1]
+    svc.approve_design(d["design"], d["revision"], d["digest"], rationale="t", request_id="d",
+                       signature=key.sign(svc.design_statement(d["design"], d["revision"], d["digest"])))
+    v = svc.group_view("terms/core")
+    svc.approve_group("terms/core", v["members"], v["design"]["digest"], rationale="t", request_id="g",
+                      signature=key.sign(svc.group_statement("terms/core", v["members"], v["design"]["digest"])))
+    svc.build()
+    ev = sorted(svc.store.path("reviews/events").glob("*.yaml"))[-1]
+    rec = yaml.safe_load(ev.read_text())
+    rec["members"] = rec["members"][:3]          # quietly drop a member from the signed record
+    ev.write_text(yaml.safe_dump(rec))
+    with pytest.raises(ObaiError) as e:
+        ApplicationService(svc.store.root).build()
+    assert e.value.code == "policy_denied"
+    assert "tampered" in json.dumps(e.value.details)
+
+
+def test_signature_from_another_project_is_refused(tmp_path):
+    from softkey import SoftKey, enroll
+    a = build_demo(tmp_path / "a", approve=False, fixture=False)
+    b = build_demo(tmp_path / "b", approve=False, fixture=False)
+    key = SoftKey()
+    enroll(a, key, "ea")
+    enroll(b, key, "eb")
+    d = a.design_revisions()[-1]
+    sig_for_a = key.sign(a.design_statement(d["design"], d["revision"], d["digest"]))
+    with pytest.raises(ObaiError) as e:
+        b.approve_design(d["design"], d["revision"], d["digest"], rationale="t", request_id="x", signature=sig_for_a)
+    assert e.value.code == "policy_denied"
+
+
+def test_unsigned_approval_refused_on_real_projects(tmp_path):
+    svc = build_demo(tmp_path / "p", approve=False, fixture=False)
+    d = svc.design_revisions()[-1]
+    with pytest.raises(ObaiError) as e:
+        svc.approve_design(d["design"], d["revision"], d["digest"], rationale="t", request_id="x")
+    assert e.value.code == "policy_denied"
+
+
+@pytest.mark.skipif(not (REPO / ".venv/bin/obai-owner-key").exists(), reason="helper not built (needs swiftc)")
+def test_secure_enclave_helper_creates_keys_and_refuses_misuse(tmp_path):
+    """Real Secure Enclave key creation (no prompt). Signing needs Touch ID: owner check, not automated."""
+    from obai import ownerkey
+    h = str(REPO / ".venv/bin/obai-owner-key")
+    k = tmp_path / "k" / "owner-key.json"
+    r = subprocess.run([h, "create", "--key", str(k)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    pub = json.loads(r.stdout)
+    assert pub["origin"] == "secure-enclave" and len(ownerkey.fingerprint(pub["public_key"])) == 29
+    ownerkey.load_public_key(pub["public_key"])  # a valid P-256 point
+    assert oct(k.stat().st_mode & 0o777) == "0o600"
+    assert subprocess.run([h, "create", "--key", str(k)], capture_output=True).returncode == 2  # never overwritten
+    assert json.loads(subprocess.run([h, "public", "--key", str(k)], capture_output=True, text=True).stdout) == pub
+    assert subprocess.run([h, "sign", "--key", str(k)], input=b"x", capture_output=True).returncode == 2  # no reason
 
 
 # ---------------------------------------------------------------- build determinism (BLD-01)

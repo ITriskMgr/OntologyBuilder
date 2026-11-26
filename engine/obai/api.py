@@ -1,11 +1,13 @@
 """Local HTTP API on 127.0.0.1 over the shared ApplicationService.
 
-Every request needs `Authorization: Bearer <session token>`.
-Owner endpoints (/api/owner/...) additionally need `X-Obai-Owner-Proof: <owner secret>`.
-The owner secret exists only when the Electron shell started the engine and wrote
-{"session_token": ..., "owner_secret": ...} as one JSON line on the engine's stdin.
-Started any other way (`obai serve` by an agent), the engine has no owner capability:
-owner endpoints always answer 403 policy_denied.
+Every request needs `Authorization: Bearer <session token>`. The desktop shell starts the
+engine with --session-from-stdin and writes {"session_token": ...} on its stdin; started any
+other way the engine prints a token for its caller.
+
+Owner routes (/api/owner/...approve, /api/owner/enroll) carry the owner's signature over the
+statement returned by POST /api/owner/statement. The engine verifies it against the project's
+enrolled owner key, so possessing a session token, starting an engine, or any header or flag
+gives no owner authority.
 """
 from __future__ import annotations
 
@@ -23,7 +25,6 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from . import __version__
-from .authority import shell_owner
 from .util import ObaiError
 
 STATUS = {"policy_denied": 403, "stale_revision": 409, "conflict": 409, "not_found": 404, "schema_validation": 422,
@@ -32,11 +33,10 @@ STATUS = {"policy_denied": 403, "stale_revision": 409, "conflict": 409, "not_fou
 
 
 class EngineState:
-    def __init__(self, workspace: Path, project: Path | None, session_token: str, owner_secret: str | None):
+    def __init__(self, workspace: Path, project: Path | None, session_token: str):
         self.workspace = Path(workspace).resolve()
         self.project = Path(project).resolve() if project else None
         self.session_token = session_token
-        self.owner_secret = owner_secret
         self.jobs: dict[str, dict] = {}
         self.lock = threading.Lock()
 
@@ -61,16 +61,9 @@ def create_app(state: EngineState) -> FastAPI:
     async def obai_error(_request, exc: ObaiError):
         return JSONResponse(exc.to_dict(), STATUS.get(exc.code, 400))
 
-    def owner(request: Request):
-        proof = request.headers.get("x-obai-owner-proof", "")
-        if state.owner_secret is None or not hmac.compare_digest(proof.encode(), state.owner_secret.encode()):
-            raise ObaiError("policy_denied", "owner approval is available only through the interactive desktop shell")
-        return shell_owner(state.svc().config()["owner"]["name"])
-
     @app.get("/api/health")
     def health():
-        return {"version": __version__, "project": str(state.project) if state.project else None,
-                "owner_capability": state.owner_secret is not None}
+        return {"version": __version__, "project": str(state.project) if state.project else None}
 
     @app.post("/api/example/open")
     def example_open():
@@ -105,20 +98,45 @@ def create_app(state: EngineState) -> FastAPI:
         return state.svc().revise_proposal(pid, b["changes"], by="api", request_id=b["request_id"],
                                            expected_revision=b.get("expected_revision"))
 
+    @app.get("/api/owner/key")
+    def owner_key():
+        svc = state.svc()
+        return {"enrolled": svc.owner_key(), "event_problems": svc.event_problems()}
+
+    @app.post("/api/owner/statement")
+    async def owner_statement(request: Request):
+        """The exact bytes to sign (UTF-8 JSON text) for an approval or enrollment."""
+        b = await request.json()
+        svc = state.svc()
+        if b.get("kind") == "design":
+            msg = svc.design_statement(b["design"], int(b["revision"]), b["digest"])
+        elif b.get("kind") == "group":
+            msg = svc.group_statement(b["group"], b["members"], b["design_digest"])
+        elif b.get("kind") == "enroll":
+            msg = svc.enroll_statement(b["public_key"])
+        else:
+            raise ObaiError("invalid_request", "kind must be design, group or enroll")
+        return {"statement": msg.decode("utf-8"), "sha256": __import__("hashlib").sha256(msg).hexdigest()}
+
+    @app.post("/api/owner/enroll")
+    async def enroll(request: Request):
+        b = await request.json()
+        return state.svc().enroll_owner_key(b["public_key"], b["signature"],
+                                            origin=b.get("origin", "secure-enclave (declared by shell)"),
+                                            request_id=b["request_id"], expected_revision=b.get("expected_revision"))
+
     @app.post("/api/owner/design/approve")
     async def approve_design(request: Request):
-        auth_ = owner(request)
         b = await request.json()
-        return state.svc().approve_design(b["design"], int(b["revision"]), b["digest"], auth_,
-                                          rationale=b.get("rationale", "Approved in the desktop app after Touch ID."),
+        return state.svc().approve_design(b["design"], int(b["revision"]), b["digest"], signature=b.get("signature"),
+                                          rationale=b.get("rationale", "Approved in the desktop app with the owner key."),
                                           request_id=b["request_id"], expected_revision=b.get("expected_revision"))
 
     @app.post("/api/owner/review/approve")
     async def approve_group(request: Request):
-        auth_ = owner(request)
         b = await request.json()
-        return state.svc().approve_group(b["group"], b["members"], b["design_digest"], auth_,
-                                         rationale=b.get("rationale", "Approved in the desktop app after Touch ID."),
+        return state.svc().approve_group(b["group"], b["members"], b["design_digest"], signature=b.get("signature"),
+                                         rationale=b.get("rationale", "Approved in the desktop app with the owner key."),
                                          request_id=b["request_id"], expected_revision=b.get("expected_revision"))
 
     @app.post("/api/jobs/pipeline")
@@ -172,18 +190,16 @@ def _free_port() -> int:
 
 def serve(workspace: str, project: str | None = None, port: int = 0, session_from_stdin: bool = False) -> None:
     import uvicorn
-    owner_secret = None
     if session_from_stdin:
-        cfg = json.loads(sys.stdin.readline())
-        token, owner_secret = cfg["session_token"], cfg.get("owner_secret")
+        token = json.loads(sys.stdin.readline())["session_token"]
     else:
         token = secrets.token_hex(24)
     Path(workspace).mkdir(parents=True, exist_ok=True)
-    state = EngineState(Path(workspace), Path(project) if project else None, token, owner_secret)
+    state = EngineState(Path(workspace), Path(project) if project else None, token)
     port = port or _free_port()
-    ready = {"port": port, "owner_capability": owner_secret is not None}
+    ready = {"port": port}
     if not session_from_stdin:
-        ready["token"] = token  # caller-chosen engine: read/propose token only
+        ready["token"] = token  # the session token gives read/propose access, never owner authority
     server = uvicorn.Server(uvicorn.Config(create_app(state), host="127.0.0.1", port=port, log_level="warning"))
 
     def announce():  # print READY only once the socket is accepting connections

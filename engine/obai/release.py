@@ -48,5 +48,20 @@ def verify_bundle(folder: str | Path) -> dict:
                 problems.append(f"{cid}/{sc['scenario']}: expected {sc['expect_status']}, got {res['status']}")
             scenarios.append({"cq": cid, "scenario": sc["scenario"], "status": res["status"],
                               "expected_status": sc["expect_status"], "rows": res["rows"], "ok": ok})
-    return {"ok": not problems, "release": manifest["release"], "graph_digest": manifest["graph_digest"],
+    approvals_file = root / "approvals" / "approvals.json"
+    signatures = {"checked": 0, "valid": 0}
+    if approvals_file.exists():
+        from .ownerkey import verify
+        appr = json.loads(approvals_file.read_text(encoding="utf-8"))
+        for a in appr["signed_approvals"]:
+            signatures["checked"] += 1
+            if appr["owner_key"] and verify(appr["owner_key"]["public_key"], a["statement"].encode("utf-8"),
+                                             a["signature"]):
+                signatures["valid"] += 1
+            else:
+                problems.append(f"approval signature invalid: {a['event']}")
+        signatures["owner_key_fingerprint"] = (appr["owner_key"] or {}).get("fingerprint")
+    else:
+        problems.append("approvals/approvals.json missing")
+    return {"ok": not problems, "release": manifest["release"], "signatures": signatures, "graph_digest": manifest["graph_digest"],
             "approvals_notice": manifest["approvals"].get("notice"), "problems": problems, "scenarios": scenarios}

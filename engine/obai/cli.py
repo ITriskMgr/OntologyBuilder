@@ -1,7 +1,9 @@
 """obai — command-line interface over the shared ApplicationService.
 
-Owner actions (design approve, review approve) need an interactive terminal and the
-typed first 8 characters of the digest; non-interactive callers are refused whatever they pass.
+Owner actions (design approve, review approve, owner enroll) are signed by the owner's
+Secure Enclave key, which asks for Touch ID or the login password. Before that prompt the
+CLI asks for the first 8 characters of the digest on the controlling terminal, so
+non-interactive callers are refused without raising a dialog.
 """
 from __future__ import annotations
 
@@ -14,7 +16,8 @@ from pathlib import Path
 import yaml
 
 from . import __version__
-from .authority import cli_tty_owner
+from . import ownerkey
+from .authority import confirm_on_terminal
 from .util import ObaiError
 
 
@@ -83,9 +86,11 @@ def cmd_design(args):
     d = revs[-1] if args.revision is None else next(x for x in revs if x["revision"] == args.revision)
     owner_name = svc.config()["owner"]["name"]
     summary = f"Approve design {d['design']}@{d['revision']} (status {d['status']})\n  digest {d['digest']}"
-    owner = cli_tty_owner(owner_name, summary, d["digest"])
-    return svc.approve_design(d["design"], d["revision"], d["digest"], owner,
-                              rationale=args.rationale or "Approved interactively in the terminal.", **_w(args, svc))
+    confirm_on_terminal(summary, d["digest"], owner_name)
+    sig = ownerkey.sign_with_local_key(svc.design_statement(d["design"], d["revision"], d["digest"]),
+                                       f"approve design {d['design']}@{d['revision']} ({d['digest'][:8]})")
+    return svc.approve_design(d["design"], d["revision"], d["digest"], signature=sig,
+                              rationale=args.rationale or "Approved in the terminal with the owner key.", **_w(args, svc))
 
 
 def cmd_extract(args):
@@ -125,11 +130,40 @@ def cmd_review(args):
         lines.append(f"  {m['proposal']}@{m['revision']}  {s['kind']:<16} {s['name']:<20} "
                      f"en={s['labels'].get('en', '')!r} fr={s['labels'].get('fr', '')!r}  {m['hash'][:12]}")
     lines.append(f"  approval digest {view['approval_digest']}")
-    owner = cli_tty_owner(svc.config()["owner"]["name"], "\n".join(lines), view["approval_digest"])
+    confirm_on_terminal("\n".join(lines), view["approval_digest"], svc.config()["owner"]["name"])
     if view["design"] is None:
         raise ObaiError("missing_dependency", "approve a design revision first")
-    return svc.approve_group(args.group, view["members"], view["design"]["digest"], owner,
-                             rationale=args.rationale or "Approved interactively in the terminal.", **_w(args, svc))
+    sig = ownerkey.sign_with_local_key(
+        svc.group_statement(args.group, view["members"], view["design"]["digest"]),
+        f"approve {len(view['members'])} terms in {args.group} ({view['approval_digest'][:8]})")
+    return svc.approve_group(args.group, view["members"], view["design"]["digest"], signature=sig,
+                             rationale=args.rationale or "Approved in the terminal with the owner key.", **_w(args, svc))
+
+
+def cmd_owner(args):
+    if args.action == "create-key":
+        return ownerkey.create_local_key()
+    local = ownerkey.local_public_key()
+    if args.action == "show":
+        out = {"local_key_file": str(ownerkey.local_key_path()),
+               "local_fingerprint": ownerkey.fingerprint(local["public_key"]) if local else None}
+        if Path(args.project, "project.yaml").exists():
+            svc = _svc(args)
+            enrolled = svc.owner_key()
+            out["enrolled_fingerprint"] = enrolled["fingerprint"] if enrolled else None
+            out["matches_this_mac"] = bool(enrolled and local and enrolled["public_key"] == local["public_key"])
+            out["event_problems"] = svc.event_problems()
+        return out
+    # enroll
+    if local is None:
+        raise ObaiError("not_found", "no owner key on this Mac; run `obai owner create-key` first")
+    svc = _svc(args)
+    fp = ownerkey.fingerprint(local["public_key"])
+    confirm_on_terminal(f"Enroll this Mac's owner key for project {svc.config()['name']}\n  fingerprint {fp}",
+                        fp.replace(":", ""), svc.config()["owner"]["name"])
+    sig = ownerkey.sign_with_local_key(svc.enroll_statement(local["public_key"]),
+                                       f"enroll your owner key for {svc.config()['name']}")
+    return svc.enroll_owner_key(local["public_key"], sig, origin="secure-enclave (declared by helper)", **_w(args, svc))
 
 
 def cmd_build(args):
@@ -233,6 +267,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rationale")
     p.set_defaults(fn=cmd_review)
 
+    p = sub.add_parser("owner", help="the owner's Secure Enclave key: create-key (no prompt), enroll, show")
+    p.add_argument("action", choices=["create-key", "enroll", "show"])
+    p.set_defaults(fn=cmd_owner)
+
     sub.add_parser("build").set_defaults(fn=cmd_build)
     sub.add_parser("check").set_defaults(fn=cmd_check)
 
@@ -251,7 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project-dir")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--session-from-stdin", action="store_true",
-                   help="read session token and owner secret as one JSON line from stdin (Electron only)")
+                   help="read the session token as one JSON line from stdin (used by the desktop shell)")
     p.set_defaults(fn=cmd_serve)
     return ap
 

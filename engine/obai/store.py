@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator
 
 from .util import ObaiError, canonical_json, dump_yaml, load_yaml, pretty_json
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: project_id and owner-key signatures
 JOURNAL_DIR = "meta/txn"
 REQUESTS_DIR = "meta/requests"
 
