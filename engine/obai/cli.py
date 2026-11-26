@@ -67,8 +67,105 @@ def _decide(args, svc, kind: str, summary: str, confirm: str, reason: str, **par
         plan = {"plan_digest": params["plan_digest"], "budget_usd": params["budget_usd"],
                 "provider": {"provider": params["provider"], "model": params["model"]}}
         return svc.authorize_run(plan, signature=sig, prev=st["prev"], **w)
+    if kind == "reject":
+        return svc.reject_proposals(params["members"], params["reason"], signature=sig, prev=st["prev"], **w)
+    if kind == "deprecate":
+        return svc.deprecate_term(params["term"], params["note"], params.get("replacement"), signature=sig,
+                                  prev=st["prev"], **w)
+    if kind == "apply":
+        return svc.apply_import(params["import"], params.get("rows"), signature=sig, prev=st["prev"],
+                                rationale=why, **w)
     return svc.approve_group(params["group"], params["members"], params["design_digest"], signature=sig,
                              prev=st["prev"], rationale=why, **w)
+
+
+# ---------------------------------------------------------------- increment D: review
+def _members_of(svc, pids):
+    states = {s["proposal"]: s for s in svc.proposal_states()}
+    out = []
+    for p in pids:
+        if p not in states:
+            raise ObaiError("not_found", f"no proposal {p}")
+        out.append({"proposal": p, "revision": states[p]["latest_revision"], "hash": states[p]["latest_hash"]})
+    return out
+
+
+def cmd_curate(args):
+    svc = _svc(args)
+    a = args.action
+    if a == "inbox":
+        return svc.inbox(status=args.status, group=args.group, q=args.q, offset=args.offset, limit=args.limit)
+    if a == "note":
+        return svc.add_note(args.ids[0], args.type, reviewer=args.reviewer, text=args.text or "",
+                            value=args.value or "", **_w(args, svc))
+    if a == "notes":
+        return {"notes": svc.notes(args.ids[0] if args.ids else None)}
+    if a == "split":
+        parts = json.loads(Path(args.parts).read_text(encoding="utf-8"))
+        return svc.split_proposal(args.ids[0], parts, reviewer=args.reviewer, rationale=args.text or "",
+                                  **_w(args, svc))
+    if a == "merge":
+        return svc.merge_proposals(args.ids[:-1], args.ids[-1], reviewer=args.reviewer, rationale=args.text or "",
+                                   **_w(args, svc))
+    if a == "diff":
+        return svc.revision_diff(args.ids[0]) if args.ids else svc.pending_diff()
+    if a == "reject":
+        if not args.text:
+            raise ObaiError("schema_validation", "give the reason with --text")
+        members = _members_of(svc, args.ids)
+        summary = "Reject:\n" + "\n".join(f"  {m['proposal']}@{m['revision']}" for m in members) + \
+                  f"\n  reason: {args.text}"
+        st = svc.statement_for("reject", members=members, reason=args.text)
+        return _decide(args, svc, "reject", summary, st["sha256"], f"reject {len(members)} proposal(s)",
+                       members=members, reason=args.text)
+    if a == "deprecate":
+        term = args.ids[0]
+        replacement = args.ids[1] if len(args.ids) > 1 else None
+        summary = f"Deprecate {term}" + (f", replaced by {replacement}" if replacement else "") + f"\n  note: {args.text}"
+        st = svc.statement_for("deprecate", term=term, replacement=replacement, note=args.text or "")
+        return _decide(args, svc, "deprecate", summary, st["sha256"], f"deprecate {term}", term=term,
+                       replacement=replacement, note=args.text or "")
+    raise ObaiError("invalid_request", f"unknown review action {a}")
+
+
+def cmd_workbook(args):
+    svc = _svc(args)
+    if args.action == "export":
+        return svc.export_workbook(args.file, group=args.group, audience=args.audience, **_w(args, svc))
+    if args.action == "import":
+        return svc.import_workbook(args.file, **_w(args, svc))
+    if args.action == "report":
+        return svc.import_report(args.file)
+    if args.action == "apply":
+        rows = [int(x) for x in args.rows.split(",")] if args.rows else None
+        body = svc.apply_body(args.file, rows)
+        summary = f"Apply {args.file}: {len(body['rows'])} row(s)\n" + "\n".join(
+            f"  row {r['row']}: {r['action']} {r['proposal']}@{r['revision']}" for r in body["rows"])
+        st = svc.statement_for("apply", **{"import": args.file, "rows": rows})
+        return _decide(args, svc, "apply", summary, st["sha256"], f"apply workbook import {args.file}",
+                       **{"import": args.file, "rows": rows})
+    raise ObaiError("invalid_request", "export, import, report or apply")
+
+
+def cmd_reconcile(args):
+    svc = _svc(args)
+    return svc.reconcile(**_w(args, svc)) if args.accept else svc.reconcile_preview()
+
+
+def cmd_backup(args):
+    from .service import ApplicationService
+    if args.action == "create":
+        return _svc(args).backup(args.file, include_private=args.include_private)
+    return ApplicationService.restore(args.file, args.dest)
+
+
+def cmd_view(args):
+    svc = _svc(args)
+    if args.what == "graph":
+        return svc.graph(scope=args.scope)
+    if args.what == "tree":
+        return svc.tree(scope=args.scope)
+    return svc.release_diff(args.release)
 
 
 def _pick(revs: list[dict], revision: int | None, what: str) -> dict:
@@ -453,6 +550,47 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fixture", action="store_true", help="mark as a test fixture project (visible in releases)")
     p.add_argument("--data-origin")
     p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("curate", help="inbox, reviewer notes, split/merge, diffs; reject or deprecate (owner)")
+    p.add_argument("action", choices=["inbox", "note", "notes", "split", "merge", "diff", "reject", "deprecate"])
+    p.add_argument("ids", nargs="*", help="proposal IDs (merge: sources then target; deprecate: TERM [REPLACEMENT])")
+    p.add_argument("--type", choices=["comment", "grade", "request_changes", "recommend"])
+    p.add_argument("--value", help="grade or recommendation")
+    p.add_argument("--text", help="comment, change request, rationale, rejection reason or deprecation note")
+    p.add_argument("--reviewer", help="your name (reviewer actions are named, unsigned)")
+    p.add_argument("--parts", help="JSON file with the split parts")
+    p.add_argument("--status")
+    p.add_argument("--group")
+    p.add_argument("--q")
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--limit", type=int, default=50)
+    p.set_defaults(fn=cmd_curate)
+
+    p = sub.add_parser("workbook", help="export an XLSX review pack, import it (staged), report, apply (owner)")
+    p.add_argument("action", choices=["export", "import", "report", "apply"])
+    p.add_argument("file", help="xlsx path (export/import) or import ID (report/apply)")
+    p.add_argument("--group")
+    p.add_argument("--audience", choices=["internal", "external"], default="internal")
+    p.add_argument("--rows", help="apply only these sheet rows, comma-separated")
+    p.add_argument("--rationale")
+    p.set_defaults(fn=cmd_workbook)
+
+    p = sub.add_parser("reconcile", help="show files changed outside OntologyBuilder; --accept records them")
+    p.add_argument("--accept", action="store_true")
+    p.set_defaults(fn=cmd_reconcile)
+
+    p = sub.add_parser("backup", help="create a backup zip, or restore one into an empty folder")
+    p.add_argument("action", choices=["create", "restore"])
+    p.add_argument("file")
+    p.add_argument("dest", nargs="?")
+    p.add_argument("--include-private", action="store_true", help="add retained private evidence")
+    p.set_defaults(fn=cmd_backup)
+
+    p = sub.add_parser("view", help="graph, tree, or diff against a release")
+    p.add_argument("what", choices=["graph", "tree", "release-diff"])
+    p.add_argument("--scope", choices=["approved", "preview"], default="preview")
+    p.add_argument("--release")
+    p.set_defaults(fn=cmd_view)
 
     p = sub.add_parser("orsd", help="save a draft revision, show, or accept a revision (owner)")
     p.add_argument("action", choices=["save", "show", "accept"])

@@ -15,17 +15,44 @@ INPUT_DIRS = ["requirements", "design/revisions", "sources", "src", "reviews/eve
 
 
 def inputs_digest(svc) -> str:
-    st = svc.store
-    entries = []
+    """Fingerprint of the index inputs from file names, sizes and modification times (cheap enough to run on
+    every inbox page with 50,000 proposals). Content integrity is the store's job (external-edit hashes)."""
+    import hashlib
+    import os
+    h = hashlib.sha256()
+    root = svc.store.root
     for d in INPUT_DIRS:
-        for p in sorted(st.path(d).rglob("*")) if st.path(d).is_dir() else []:
-            if p.is_file():
-                entries.append([str(p.relative_to(st.root)), sha256_bytes(p.read_bytes())])
-    entries.append(["project.yaml", sha256_bytes(st.read_bytes("project.yaml"))])
-    return digest(entries)
+        base = root / d
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames.sort()
+            for f in sorted(filenames):
+                st = os.stat(os.path.join(dirpath, f))
+                h.update(f"{dirpath}/{f}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+    h.update(sha256_bytes(svc.store.read_bytes("project.yaml")).encode())
+    return h.hexdigest()
 
 
-def rebuild(svc) -> dict:
+def fresh_index(svc) -> bool:
+    """Rebuild the index if its inputs changed; returns True when it rebuilt."""
+    path = svc.store.path(INDEX)
+    want = inputs_digest(svc)
+    if path.exists():
+        con = sqlite3.connect(path)
+        try:
+            have = con.execute("SELECT value FROM meta WHERE key='inputs_digest'").fetchone()
+            cols = {r[1] for r in con.execute("PRAGMA table_info(proposals)")}
+        except sqlite3.DatabaseError:
+            have, cols = None, set()
+        con.close()
+        if have and have[0] == want and "label_en" in cols:
+            return False
+    rebuild(svc, want)
+    return True
+
+
+def rebuild(svc, want: str | None = None) -> dict:
     path = svc.store.path(INDEX)
     path.parent.mkdir(exist_ok=True)
     tmp = path.with_name("index.sqlite.tmp")
@@ -35,21 +62,26 @@ def rebuild(svc) -> dict:
     con.executescript("""
         CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE proposals(id TEXT PRIMARY KEY, grp TEXT, name TEXT, kind TEXT, status TEXT,
-                               latest_revision INT, approved_revision INT, term_id TEXT);
+                               latest_revision INT, approved_revision INT, term_id TEXT, label_en TEXT,
+                               label_fr TEXT, notes INT, changes_requested INT, recommended TEXT);
+        CREATE INDEX proposals_status ON proposals(status, id);
+        CREATE INDEX proposals_grp ON proposals(grp, id);
+        CREATE INDEX proposals_name ON proposals(name COLLATE NOCASE);
         CREATE TABLE sources(id TEXT PRIMARY KEY, revision INT, rights TEXT, confidential TEXT);
         CREATE TABLE events(id TEXT PRIMARY KEY, type TEXT, reviewer TEXT, authority TEXT);
     """)
     for s in svc.proposal_states():
-        con.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (s["proposal"], s["group"], s["name"], s["kind"], s["status"], s["latest_revision"],
-                     s["approved_revision"], s["term_id"]))
+                     s["approved_revision"], s["term_id"], s["labels"].get("en", ""), s["labels"].get("fr", ""),
+                     s.get("notes", 0), int(bool(s.get("changes_requested"))), ",".join(s.get("recommended", []))))
     for r in svc.sources():
         con.execute("INSERT INTO sources VALUES (?,?,?,?)", (r["source_id"], int(r["revision"]), r["rights"],
                                                              r["confidential"]))
     for e in svc.events():
         con.execute("INSERT INTO events VALUES (?,?,?,?)", (e["id"], e["type"], e["reviewer"]["name"],
                                                             e["reviewer"]["authority"]))
-    con.execute("INSERT INTO meta VALUES ('inputs_digest', ?)", (inputs_digest(svc),))
+    con.execute("INSERT INTO meta VALUES ('inputs_digest', ?)", (want or inputs_digest(svc),))
     con.commit()
     con.close()
     tmp.replace(path)
@@ -58,21 +90,8 @@ def rebuild(svc) -> dict:
 
 def ensure_index(svc) -> dict:
     path = svc.store.path(INDEX)
+    rebuilt = fresh_index(svc)
     want = inputs_digest(svc)
-    rebuilt = False
-    if path.exists():
-        con = sqlite3.connect(path)
-        try:
-            have = con.execute("SELECT value FROM meta WHERE key='inputs_digest'").fetchone()
-        except sqlite3.DatabaseError:
-            have = None
-        con.close()
-        if not have or have[0] != want:
-            rebuild(svc)
-            rebuilt = True
-    else:
-        rebuild(svc)
-        rebuilt = True
     con = sqlite3.connect(path)
     counts = dict(con.execute("SELECT status, COUNT(*) FROM proposals GROUP BY status").fetchall())
     terms = [r[0] for r in con.execute("SELECT term_id FROM proposals WHERE term_id IS NOT NULL ORDER BY term_id")]

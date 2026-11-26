@@ -267,7 +267,109 @@ def create_app(state: EngineState) -> FastAPI:
             plan = {"plan_digest": b["plan_digest"], "budget_usd": b["budget_usd"],
                     "provider": {"provider": b["provider"], "model": b["model"]}}
             return svc.authorize_run(plan, signature=sig, prev=prev, **common)
-        raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design or group")
+        if kind == "reject":
+            return svc.reject_proposals(b["members"], b["reason"], signature=sig, prev=prev, **common)
+        if kind == "deprecate":
+            return svc.deprecate_term(b["term"], b["note"], b.get("replacement"), signature=sig, prev=prev, **common)
+        if kind == "apply":
+            return svc.apply_import(b["import"], b.get("rows"), signature=sig, prev=prev, rationale=why, **common)
+        raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, deprecate "
+                                           "or apply")
+
+    # ---------------------------------------------------------------- review (increment D)
+    def _common(b):
+        return {"request_id": b["request_id"], "expected_revision": b.get("expected_revision")}
+
+    @app.get("/api/inbox")
+    def inbox(status: str | None = None, group: str | None = None, kind: str | None = None, q: str | None = None,
+              changes_requested: bool | None = None, sort: str = "id", offset: int = 0, limit: int = 50):
+        return state.svc().inbox(status=status, group=group, kind=kind, q=q, changes_requested=changes_requested,
+                                 sort=sort, offset=offset, limit=limit)
+
+    @app.get("/api/proposals/{pid}/notes")
+    def notes_list(pid: str):
+        return {"notes": state.svc().notes(pid)}
+
+    @app.post("/api/proposals/{pid}/notes")
+    async def notes_add(pid: str, request: Request):
+        b = await request.json()
+        return state.svc().add_note(pid, b["type"], reviewer=b.get("reviewer", ""), text=b.get("text", ""),
+                                    value=b.get("value", ""), **_common(b))
+
+    @app.post("/api/proposals/{pid}/split")
+    async def split(pid: str, request: Request):
+        b = await request.json()
+        return state.svc().split_proposal(pid, b["parts"], reviewer=b.get("reviewer", ""),
+                                          rationale=b.get("rationale", ""), **_common(b))
+
+    @app.post("/api/proposals/merge")
+    async def merge(request: Request):
+        b = await request.json()
+        return state.svc().merge_proposals(b["pids"], b["into"], reviewer=b.get("reviewer", ""),
+                                           rationale=b.get("rationale", ""), **_common(b))
+
+    @app.get("/api/proposals/{pid}/diff")
+    def revision_diff(pid: str, a: int | None = None, b: int | None = None):
+        return state.svc().revision_diff(pid, a, b)
+
+    @app.get("/api/diff/pending")
+    def pending_diff():
+        return state.svc().pending_diff()
+
+    @app.get("/api/diff/release")
+    def release_diff(release: str | None = None):
+        return state.svc().release_diff(release)
+
+    @app.get("/api/graph")
+    def graph(scope: str = "preview", group: str | None = None):
+        return state.svc().graph(scope=scope, group=group)
+
+    @app.get("/api/tree")
+    def tree(scope: str = "preview"):
+        return state.svc().tree(scope=scope)
+
+    @app.post("/api/workbooks/export")
+    async def workbook_export(request: Request):
+        """Path chosen by the owner in the main process's save dialog (not forwarded from the renderer)."""
+        b = await request.json()
+        return state.svc().export_workbook(b["path"], group=b.get("group"), audience=b.get("audience", "internal"),
+                                           **_common(b))
+
+    @app.post("/api/workbooks/import")
+    async def workbook_import(request: Request):
+        b = await request.json()
+        return state.svc().import_workbook(b["path"], **_common(b))
+
+    @app.get("/api/workbooks/imports")
+    def workbook_imports():
+        svc = state.svc()
+        return {"imports": [{k: v for k, v in svc.import_report(i["id"]).items() if k != "rows"}
+                            for i in svc.imports()]}
+
+    @app.get("/api/workbooks/imports/{imp}")
+    def workbook_import_report(imp: str):
+        return state.svc().import_report(imp)
+
+    @app.get("/api/reconcile")
+    def reconcile_preview():
+        return state.svc().reconcile_preview()
+
+    @app.post("/api/reconcile")
+    async def reconcile(request: Request):
+        b = await request.json()
+        return state.svc().reconcile(**_common(b))
+
+    @app.post("/api/backup")
+    async def backup(request: Request):
+        b = await request.json()
+        return state.svc().backup(b["path"], include_private=bool(b.get("include_private")))
+
+    @app.post("/api/restore")
+    async def restore(request: Request):
+        """Zip and empty target folder chosen by the owner in the main process's dialogs."""
+        from .service import ApplicationService
+        b = await request.json()
+        return ApplicationService.restore(b["zip"], b["dest"])
 
     # ---------------------------------------------------------------- providers and runs
     def _prov(b):

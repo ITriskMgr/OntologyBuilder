@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.23 — 2026-11-26 — Increment D, items 4–5: views, inbox performance, interfaces
+- Views (`views.py`): paged, filtered inbox from the SQLite index (status, group, kind, text, change requests, sort); graph (approved or preview scope; rejected and superseded left out; external parents shown); class and property tree with cycle reporting; field-level revision diff with evidence changes; pending changes against what is approved; asserted diff against a release.
+- Index: label, note and change-request columns with indexes; freshness from file names, sizes and times (content integrity stays with the store); C YAML loader.
+- Performance on the reference Mac (Mac17,11, 128 GB, macOS 27.2.1): 50,000 synthetic proposals, 30 runs × 6 query types, overall p95 139 ms (target 500 ms); first index build 6.1 s. `scripts/perf_inbox.py`, report in `workspace/perf/report.json`.
+- CLI: `obai curate inbox|note|notes|split|merge|diff|reject|deprecate`, `obai workbook export|import|report|apply`, `obai reconcile [--accept]`, `obai backup create|restore`, `obai view graph|tree|release-diff`; owner decisions use the typed digest then Touch ID or password.
+- API: inbox, notes, split, merge, diffs, graph, tree, workbook export/import/imports, reconcile, backup, restore; owner decision kinds reject, deprecate, apply. MCP: read-only inbox, graph, pending changes and review notes (no agent tool adds notes or decides).
+- Tests: `tests/test_views.py` (3), `tests/test_api_review.py` (2).
+
 ## 0.1.22 — 2026-11-26 — Increment D, items 1–3: review actions, workbooks, conflict recovery, backup
 - Review (`review.py`): named, unsigned reviewer notes (comment, grade, request changes, recommend); split and merge of not-yet-approved proposals with explicit identity records; owner-signed `proposal.reject` (an unchanged suggestion stays rejected) and `term.deprecate` (flagged with `owl:deprecated`, note, version and `dcterms:isReplacedBy`; IRI kept). New statuses: rejected, superseded, deprecated; change requests attach to the revision they were made on. `src/approvals.tsv` is regenerated from the event log after every owner decision.
 - Workbooks (`workbooks.py`): XLSX export (hidden identity columns, drop-downs, internal or external audience; external packs quote only quotable and redistributable, non-confidential sources); import stages rows as valid, stale, duplicate, invalid or no-action without changing anything; re-importing a file is a no-op; owner-signed `workbook.apply` over the chosen valid rows turns edits into revisions, rejections into owner rejections and the rest into reviewer notes; every record names the workbook row.

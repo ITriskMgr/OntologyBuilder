@@ -51,9 +51,12 @@ def dump_yaml(obj: Any) -> bytes:
     return yaml.safe_dump(obj, sort_keys=True, allow_unicode=True, default_flow_style=False).encode("utf-8")
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def load_yaml(path: Path) -> Any:
     with open(path, "r", encoding="utf-8") as fh:
-        return yaml.safe_load(fh)
+        return yaml.load(fh, Loader=_YAML_LOADER)  # noqa: S506 - a safe loader (C version when available)
 
 
 def pretty_json(obj: Any) -> bytes:

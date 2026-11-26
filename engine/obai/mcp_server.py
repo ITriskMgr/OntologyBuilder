@@ -83,6 +83,19 @@ def _tools(svc) -> dict[str, tuple[str, dict, Callable[[dict], Any], str]]:
                 "event_problems": svc.event_problems(),
                 "note": "Preview only. Preparing a release and every approval stay with the owner."}
 
+    def inbox(a):
+        return svc.inbox(status=a.get("status"), group=a.get("group"), q=a.get("query"),
+                         offset=a.get("offset", 0), limit=a.get("limit", 50))
+
+    def graph(a):
+        return svc.graph(scope=a.get("scope", "approved"))
+
+    def pending_changes(_a):
+        return svc.pending_diff()
+
+    def review_notes(a):
+        return {"notes": svc.notes(a["proposal"])}
+
     obj = lambda props, req=(): {"type": "object", "properties": props, "required": list(req),  # noqa: E731
                                  "additionalProperties": False}
     return {
@@ -108,6 +121,16 @@ def _tools(svc) -> dict[str, tuple[str, dict, Callable[[dict], Any], str]]:
         "inspect_import": ("Read-only inventory of a locked import or baseline (IRIs, counts, unsupported constructs, "
                            "downstream queries).", obj({"import_id": {"type": "string"}}, ["import_id"]), inspect_import,
                            "read"),
+        "inbox": ("Paged proposal inbox with filters (status, group, text).",
+                  obj({"status": {"type": "string"}, "group": {"type": "string"}, "query": {"type": "string"},
+                       "offset": {"type": "integer"}, "limit": {"type": "integer"}}), inbox, "read"),
+        "graph": ("Nodes and edges of the approved ontology (scope approved) or with pending proposals (preview).",
+                  obj({"scope": {"type": "string", "enum": ["approved", "preview"]}}), graph, "read"),
+        "pending_changes": ("Every pending change against what is approved, field by field.", obj({}),
+                            pending_changes, "read"),
+        "review_notes": ("Named reviewer notes on a proposal (comments, grades, change requests). Agents can read "
+                         "them; adding notes, rejecting, deprecating and applying workbooks are not agent tools.",
+                         obj({"proposal": {"type": "string"}}, ["proposal"]), review_notes, "read"),
         "run_checks": ("Rebuild the approved ontology and run every competency-question scenario.",
                        obj({}), run_checks, "validate"),
         "preview_release": ("What a release would contain now (no files are written to releases/).",

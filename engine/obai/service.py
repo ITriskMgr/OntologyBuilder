@@ -30,6 +30,7 @@ from .runs import RunsMixin
 from .review import ReviewMixin
 from .workbooks import WorkbooksMixin
 from .ops import OpsMixin
+from .views import ViewsMixin
 from .imports import ImportsMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
@@ -82,7 +83,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 
 class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin, RunsMixin, ReviewMixin,
-                         WorkbooksMixin, OpsMixin):
+                         WorkbooksMixin, OpsMixin, ViewsMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
