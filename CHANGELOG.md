@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.11 — 2026-11-26 — Increment B round 2, item 4: oracle kinds, releases 2–3, compatibility
+- CQ oracle kinds: unordered or ordered rows, ASK (boolean), count with an explicit numeric tolerance; a wrong query kind is an execution error.
+- `obai version set`; each release records its parent and ships `compatibility.json`: terms removed or logically changed (type, domain, range, superclass/superproperty) and changed answers to the parent's own consumer queries are breaking; new terms additive; labels, definitions, translation and governance annotations editorial.
+- A breaking release needs `docs/migrations/<version>.md` (shipped as MIGRATION.md). Proposal revisions may now change domain, range and parent.
+- `scripts/demo-releases.sh`: part 7's second release (French label, same IRI, translation decision recorded: editorial) and third (range broadened: breaking, blocked until a migration note exists).
+- Store fix: a transaction that edits project.yaml keeps its edit when the revision is bumped.
+
 ## 0.1.10 — 2026-11-26 — Increment B round 2, item 3: import lock
 - `obai import add|list`, `/api/imports`: an import is copied into `imports/` and pinned in `imports/lock.yaml` (ontology and version IRI, SHA-256, licence, role); the original is read once and never modified; an import namespace may not overlap the project's.
 - A submitted design snapshots the lock; its approval binds the checksums. Build stops with the dependency named on a missing or changed file, or when lock and approved design disagree (QA-IMPORT-01).

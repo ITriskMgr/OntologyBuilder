@@ -24,3 +24,4 @@ Findings and deferred work. Numbered; never renumber.
 | 18 | An agent can write the migration-note file that unblocks a breaking release (assumption: the note is documentation, not an owner decision). | Increment B round 2 | assumption |
 | 19 | Hand-written SHACL shapes (`shapes/*.ttl`) are plain files: an agent could weaken or delete one and a release would pass. Bind them to an owner decision (e.g. part of the accepted design or a signed shapes revision). | Increment B round 2 | open |
 | 20 | The frozen engine in the packaged app has no robot.jar or JRE, so its reasoner and profile checks report not_run until increment D bundles them. | Increment B round 2 | open (D) |
+| 21 | Compatibility analysis covers asserted changes and consumer queries only; inferred changes (reasoner diff) and tighter shapes are not analysed yet. | Increment B round 2 | open |

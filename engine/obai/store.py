@@ -166,7 +166,7 @@ class ProjectStore:
                                 {"expected": expected_revision, "current": current})
             tx = Transaction(self, command, request_id, current)
             tx.result = fn(tx)
-            cfg = self.project()
+            cfg = tx.read_yaml("project.yaml")  # staged edits to project.yaml win
             cfg["revision"] = current + 1
             tx.write("project.yaml", dump_yaml(cfg))
             record = {"command": command, "request_id": request_id, "revision": current + 1, "result": tx.result}

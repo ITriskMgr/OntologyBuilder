@@ -148,6 +148,13 @@ def cmd_import(args):
                           **_w(args, svc))
 
 
+def cmd_version(args):
+    svc = _svc(args)
+    if args.action == "show":
+        return {"version": svc.config()["version"], "releases": svc.releases()}
+    return svc.set_version(args.value, **_w(args, svc))
+
+
 def cmd_extract(args):
     from .provider import RecordedProvider
     svc = _svc(args)
@@ -163,10 +170,13 @@ def cmd_proposals(args):
 def cmd_proposal(args):
     svc = _svc(args)
     changes: dict = {}
-    for flag, key in ((args.label, "labels"), (args.definition, "definitions")):
+    for flag, key in ((args.label, "labels"), (args.definition, "definitions"), (args.translation, "translation")):
         for item in flag or []:
             lang, _, text = item.partition("=")
             changes.setdefault(key, {})[lang] = text
+    for key in ("domain", "range", "parent"):
+        if getattr(args, key):
+            changes[key] = getattr(args, key)
     return svc.revise_proposal(args.id, changes, by="cli", **_w(args, svc))
 
 
@@ -319,6 +329,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--role", default="import", choices=["import", "baseline"])
     p.set_defaults(fn=cmd_import)
 
+    p = sub.add_parser("version", help="show, or set the version of the next release")
+    p.add_argument("action", choices=["show", "set"])
+    p.add_argument("value", nargs="?")
+    p.set_defaults(fn=cmd_version)
+
     p = sub.add_parser("extract", help="run term extraction with a provider")
     p.add_argument("--provider", default="recorded")
     p.add_argument("--recording", required=True)
@@ -332,6 +347,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id")
     p.add_argument("--label", action="append", metavar="LANG=TEXT")
     p.add_argument("--definition", action="append", metavar="LANG=TEXT")
+    p.add_argument("--translation", action="append", metavar="LANG=STATUS")
+    p.add_argument("--domain", help="proposal ID or locked external IRI")
+    p.add_argument("--range", help="proposal ID or locked external IRI")
+    p.add_argument("--parent", help="proposal ID or locked external IRI")
     p.set_defaults(fn=cmd_proposal)
 
     p = sub.add_parser("review")

@@ -42,7 +42,7 @@ def verify_bundle(folder: str | Path) -> dict:
                 res = {"status": "blocked_missing_data", "rows": None, "detail": sc.get("note", "")}
             else:
                 res = run_oracle(ontology, (root / sc["fixture"]).read_text(encoding="utf-8"), query,
-                                 exp["oracle"], sc["expected_rows"])
+                                 exp["oracle"], sc.get("expect", sc.get("expected_rows")))
             ok = res["status"] == sc["expect_status"]
             if not ok:
                 problems.append(f"{cid}/{sc['scenario']}: expected {sc['expect_status']}, got {res['status']}")

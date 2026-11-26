@@ -373,7 +373,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
     def revise_proposal(self, pid: str, changes: dict, *, by: str = "caller", request_id: str,
                         expected_revision: int | None = None) -> dict:
         """Propose a new revision (any caller may propose; only the owner approves)."""
-        allowed = {"labels", "definitions", "translation"}
+        allowed = {"labels", "definitions", "translation", "domain", "range", "parent"}
         if not set(changes) <= allowed:
             raise ObaiError("unsupported_construct", f"increment A can revise only {sorted(allowed)}")
         prop = self.store.read_yaml(f"src/proposals/{pid}.yaml")
@@ -384,7 +384,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
             last = prop["revisions"][-1]
             payload = json.loads(json.dumps(last["payload"]))
             for k, v in changes.items():
-                payload[k] = {**payload.get(k, {}), **v}
+                payload[k] = {**payload.get(k, {}), **v} if isinstance(v, dict) else v
             if self._rev_hash(payload, last["evidence"]) == last["hash"]:
                 return {"proposal": pid, "revision": last["revision"], "status": "unchanged"}
             self._add_revision(prop, payload, last["evidence"], {"edit": by})
@@ -635,7 +635,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
                                      f"establish zero dependencies"}
                 else:
                     fx = self.materialize(content["fixtures"][sc["fixture"]], b)
-                    res = run_oracle(ontology, fx, query, cq["oracle"], sc["expect"]["rows"])
+                    res = run_oracle(ontology, fx, query, cq["oracle"], sc["expect"])
                 ok = res["status"] == sc.get("expect_status", "passed")
                 results.append({"scenario": sc["id"], "role": sc.get("role", "positive"),
                                 "expected_status": sc.get("expect_status", "passed"), **res, "check_ok": ok})
@@ -660,6 +660,21 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
     # ======================================================================
     # release bundle
     # ======================================================================
+    def set_version(self, version: str, *, request_id: str, expected_revision: int | None = None) -> dict:
+        """Set the version the next release will carry (must be newer than every existing release)."""
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ObaiError("schema_validation", "version must look like 1.2.3")
+        if any(_version_key(v) >= _version_key(version) for v in self.releases()):
+            raise ObaiError("conflict", f"version {version} is not newer than every existing release")
+
+        def fn(tx):
+            cfg = tx.read_yaml("project.yaml")
+            old = cfg["version"]
+            cfg["version"] = version
+            tx.write_yaml("project.yaml", cfg)
+            return {"version": version, "previous": old}
+        return self.mutate("version.set", request_id, expected_revision, fn)
+
     def releases(self) -> list[str]:
         d = self.store.path("releases")
         vers = [p.name for p in d.iterdir() if p.is_dir() and (p / "manifest.json").exists()] if d.is_dir() else []
@@ -709,7 +724,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
             scen = []
             for sc in cq["scenarios"]:
                 entry = {"scenario": sc["id"], "role": sc.get("role", "positive"),
-                         "expect_status": sc.get("expect_status", "passed"), "expected_rows": sc["expect"]["rows"],
+                         "expect_status": sc.get("expect_status", "passed"), "expect": sc["expect"],
                          "question": cq["question"]}
                 if sc.get("simulate_missing_sources"):
                     entry["fixture"] = None
@@ -720,6 +735,18 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
                 scen.append(entry)
             expected[cid] = {"oracle": cq["oracle"], "scenarios": scen}
             files[f"expected/{cid}.json"] = pretty_json(expected[cid])
+        compat = None
+        if parent:
+            from .compat import compare
+            compat = compare(self.store.path(f"releases/{parent}"), files["ontology/core.ttl"].decode("utf-8"),
+                             cfg["base_iri"])
+            files["compatibility.json"] = pretty_json(compat)
+            note = self.store.path(f"docs/migrations/{version}.md")
+            if compat["classification"] == "breaking":
+                if not note.exists():
+                    raise ObaiError("conflict", f"breaking changes since {parent}: write a consumer migration note in "
+                                                f"docs/migrations/{version}.md before releasing", compat)
+                files["MIGRATION.md"] = note.read_bytes()
         events = [e for e in self.events() if e["type"] != "owner.enroll"]
         authorities = sorted({e["reviewer"]["authority"] for e in events})
         key = self.owner_key()
@@ -740,6 +767,8 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
             "orsd": {"revision": orsd["revision"], "digest": digest(orsd)},
             "cqs": [{"id": c["id"], "revision": c["revision"], "digest": c["digest"]} for c in accepted_cqs],
             "event_chain": self.chain_head(),
+            "compatibility": {"parent": parent, "classification": compat["classification"] if compat else "initial",
+                              "changes": len(compat["changes"]) if compat else 0},
             "design": {"id": design["design"], "revision": design["revision"], "digest": design["digest"]},
             "graph_digest": build["graph_digest"], "parent_release": parent,
             "dependency_lock": {"imports": [{k: e[k] for k in ("id", "version", "role", "ontology_iri", "version_iri",
@@ -832,18 +861,43 @@ def _tree_digest(root: Path) -> str:
     return digest(sorted([str(p.relative_to(root)), sha256_file(p)] for p in Path(root).rglob("*") if p.is_file()))
 
 
-def run_oracle(ontology_ttl: str, fixture_ttl: str, query: str, oracle: dict, expected_rows: list[list[str]]) -> dict:
-    """Evaluate a CQ in pyoxigraph and compare the exact row set with the expected rows."""
+def run_oracle(ontology_ttl: str, fixture_ttl: str, query: str, oracle: dict, expect) -> dict:
+    """Evaluate a CQ in pyoxigraph and compare with the exact expected answer.
+
+    oracle.kind: rows (unordered set, or ordered when oracle.ordered), ask (boolean) or count
+    (one numeric value, |actual - expected| <= expect.tolerance, default 0). For backward
+    compatibility `expect` may be a bare row list.
+    """
     import pyoxigraph as ox
+    if isinstance(expect, list):
+        expect = {"rows": expect}
+    kind = oracle.get("kind", "rows")
     try:
         store = ox.Store()
         store.load(ontology_ttl.encode("utf-8"), ox.RdfFormat.TURTLE)
         store.load(fixture_ttl.encode("utf-8"), ox.RdfFormat.TURTLE)
-        sols = store.query(query)
+        res = store.query(query)
+        if kind == "ask":
+            if not isinstance(res, ox.QueryBoolean):
+                raise ValueError("an ASK oracle needs an ASK query")
+            got = bool(res)
+            same = got is bool(expect["boolean"])
+            return {"status": "passed" if same else "failed", "rows": [[got]],
+                    "detail": "exact match" if same else f"expected {expect['boolean']}, got {got}"}
         cols = oracle["columns"]
-        rows = [[sol[c].value if sol[c] is not None else None for c in cols] for sol in sols]
+        rows = [[sol[c].value if sol[c] is not None else None for c in cols] for sol in res]
     except Exception as exc:  # noqa: BLE001 - reported as an execution error, never as pass/fail
         return {"status": "error", "rows": None, "detail": str(exc)}
+    if kind == "count":
+        try:
+            got = float(rows[0][0]) if rows and rows[0][0] is not None else None
+        except (TypeError, ValueError):
+            return {"status": "error", "rows": rows, "detail": "count oracle: the value is not numeric"}
+        tol = float(expect.get("tolerance", 0))
+        same = got is not None and abs(got - float(expect["count"])) <= tol
+        return {"status": "passed" if same else "failed", "rows": rows,
+                "detail": "within tolerance" if same else f"expected {expect['count']}±{tol:g}, got {got}"}
+    expected_rows = expect["rows"]
     if oracle.get("ordered"):
         same = rows == expected_rows
     else:
