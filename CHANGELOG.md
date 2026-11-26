@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.7 — 2026-11-26
+- Recorded the owner's `obai owner self-test` result (`ok: true`): real Secure Enclave signing, verified by the engine, on the reference Mac. Handoff and BACKLOG 13 updated.
+
 ## 0.1.6 — 2026-11-26 — Checkpoint 1 review fixes
 - `obai owner self-test`: throw-away Secure Enclave key, one Touch ID/password prompt, engine verification (the owner's first check).
 - Shell smoke can run its own approval chain end to end with a software stand-in signer (`OBAI_SMOKE_APPROVALS=1`, `tools/testing/soft-owner-key`); `check.sh` runs it. Smoke workspaces are removed afterwards.
