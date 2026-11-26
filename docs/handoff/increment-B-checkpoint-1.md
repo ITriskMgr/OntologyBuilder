@@ -1,8 +1,14 @@
 # Increment B — checkpoint 1 (owner key, packaging spike, MCP)
 
-**Version 0.1.5 · 2026-11-26 · local commits only (nothing pushed, no tag, no paid model run)**
+**Version 0.1.6 · 2026-11-26 · local commits only (nothing pushed, no tag, no paid model run)**
 
 Scope agreed on 2026-11-26: the owner-key fix for BACKLOG 9 (Secure Enclave key, user presence = Touch ID or login password), the packaging spike, and a read/propose-only MCP server, then stop for this checkpoint. The rest of B (reasoner/SHACL via Java, ORSD and design editing, import locks, extension mode) waits for a short decision round.
+
+## 0. Read first: what has not been proven
+- **No real Secure Enclave signature has been made yet.** Signing needs your Touch ID or password, so no automated run could do it. Every passing approval test signs with a software key that speaks the same helper protocol. Refusals and signature checks are real. A real Secure Enclave signature, and its verification by the engine, are not yet proven.
+- **First owner check, one command:** `.venv/bin/obai owner self-test`. It creates a throw-away Secure Enclave key, asks once for Touch ID or your password, signs a random nonce, verifies it with the engine and also checks that a tampered message is rejected. Expect `"ok": true`. Your real owner key is not touched.
+- **Enrolment is trust-on-first-use (BACKLOG 11).** On a project with no enrolled key, an agent can enrol a key it controls and approve. Enrol your key as soon as a project exists, and check the fingerprint.
+- **The event log is not chained (BACKLOG 16).** Replaying a copied, validly signed older approval silently rolls an approval back. Both limits are asserted by `tests/test_known_limits.py`.
 
 ## 1. What changed
 | Item | Version | Result |
@@ -33,8 +39,11 @@ scripts/demo.sh --interactive    # full journey with your key: typed digest, the
 | A tampered signed event (a member silently dropped) stops the build | `test_tampered_signed_event_stops_the_build` | real |
 | Non-interactive CLI approval is refused with `policy_denied` | `test_agent_cannot_approve_through_the_cli` | real |
 | CLI owner path: create key, enrol, approve the design and the group, then release verify shows 2 of 2 signatures valid | `test_interactive_terminal_owner_signs_with_the_owner_key`: a pty types the digest, and a **software key stands in for the Secure Enclave** through the same helper protocol | **simulated** (signer) |
+| `scripts/demo.sh --interactive` end to end: 3 prompts (enrol, design, group), then a release with 2 of 2 valid signatures | `test_interactive_demo_end_to_end` (pty plus the software stand-in signer) | **simulated** (signer, typing) |
+| The desktop app's own approval code runs end to end: create key, enrol, approve design, approve group, pipeline, 2 of 2 signatures | `check.sh` approvals smoke (`OBAI_SMOKE_APPROVALS=1` with `tools/testing/soft-owner-key`) | **simulated** (signer); the button clicks are not exercised |
+| A rebuilt helper binary still loads an existing key, so `setup.sh` rebuilds don't strand it | manual check: key created, helper recompiled with a changed string, `public` on the old key succeeds | real (signing after a rebuild not tested) |
 | The Secure Enclave helper creates a key without a prompt, writes the file with mode 600, never overwrites it, and refuses to sign without a reason | `test_secure_enclave_helper_creates_keys_and_refuses_misuse` | real |
-| A Secure Enclave signature after Touch ID or password, and a cancel giving `owner_cancelled` | owner steps in §5 | **pending** |
+| A real Secure Enclave signature after Touch ID or password; a cancel giving `owner_cancelled`; clicking the buttons in a real window | `obai owner self-test` and the owner steps in §5 | **pending** |
 | MCP: the tool list has no owner decisions, an agent gets the coverage report and submits a proposal, requests for approve, enroll or release are refused, and preview writes no release | `tests/test_mcp.py` (4 tests, one over real stdio) | real |
 | The packaged app spawns the bundled engine (process path inside `Contents/Resources`) and passes its smoke test | `package-spike.sh` smoke; process listing | real |
 | The bundled engine serves the example with network denied and the repo's `.venv`, `engine/` and `examples/` unreadable | `sandbox-exec` run of `Resources/obai-engine` | real |
@@ -45,12 +54,14 @@ scripts/demo.sh --interactive    # full journey with your key: typed digest, the
 ## 4. Known limitations
 - **Trust-on-first-use enrolment** (BACKLOG 11): the engine cannot prove an enrolled key is a Secure Enclave key with a presence requirement. A same-user agent could enrol its own key on a project that has none yet. The fingerprint shows in status, in the app, in `obai owner show` (compared with this Mac's key) and in every release. Enrol your key as soon as you create a project.
 - **No key rotation or recovery** yet (BACKLOG 12).
-- **Direct file edits** by a same-user process are detected by signature re-verification at build, not prevented.
+- **Direct file edits** by a same-user process (BACKLOG 16): only edits that break a signature are caught, and build stops on them. A replayed older signed approval rolls an approval back silently. A forged earlier enrolment with a re-signed history shows only as a changed fingerprint.
+- **Key origin is self-declared.** Enrolment records the origin the helper reports, or `undeclared`. The engine cannot verify it.
+- **`workspace/probe/dependency-example`** still contains the agent-made approval from the 0.1.2 loophole demonstration (schema 1). It is git-ignored scratch; delete it when convenient.
 - **Packaging**: the app has an ad-hoc signature, is not notarised and is arm64 only. Gatekeeper behaviour on a downloaded copy is untested. No JRE is bundled. All of this is in increment D.
 - **Old projects**: projects from 0.1.0–0.1.2 (schema 1, no `project_id`) cannot use owner keys. Recreate them; only demo workspaces exist.
 
 ## 5. Owner checks (pending)
-1. Run `scripts/setup.sh` once; it builds `.venv/bin/obai-owner-key`.
+1. Run `scripts/setup.sh` once; it builds `.venv/bin/obai-owner-key`. Then run `.venv/bin/obai owner self-test`; expect `"ok": true`.
 2. Run `cd app && npm start`. Then:
    1. Click **Open example**.
    2. Click **Create owner key** (no prompt).
@@ -67,4 +78,4 @@ scripts/demo.sh --interactive    # full journey with your key: typed digest, the
 3. Import lock with checksum verification and a tiny original starter vocabulary.
 4. More CQ oracle kinds (ASK, count, ordered), the compatibility report and the part 7 second and third releases.
 5. Baseline and extension mode on a fixture ontology.
-6. Owner-key rotation and recovery (BACKLOG 12), and term TSV tables (BACKLOG 4).
+6. Event-log hash chain (BACKLOG 16), owner-key rotation and recovery (BACKLOG 12), and term TSV tables (BACKLOG 4).

@@ -102,3 +102,24 @@ def local_public_key(path: Path | None = None) -> dict | None:
 def sign_with_local_key(message: bytes, reason: str, path: Path | None = None) -> str:
     """Ask the Secure Enclave to sign; macOS shows `reason` and asks for Touch ID or the password."""
     return _helper(["sign", "--key", str(path or local_key_path()), "--reason", reason], stdin=message)["signature"]
+
+
+def self_test() -> dict:
+    """End-to-end check of real Secure Enclave signing on this Mac with a throw-away key:
+    create (no prompt) → sign a random nonce (Touch ID or password) → verify in the engine."""
+    import secrets
+    import shutil
+    import tempfile
+    d = Path(tempfile.mkdtemp(prefix="obai-selftest-"))
+    try:
+        key = d / "scratch-key.json"
+        pub = create_local_key(key)
+        nonce = canonical_json({"self_test": secrets.token_hex(16)})
+        sig = sign_with_local_key(nonce, "OntologyBuilder self-test: confirm once to check Secure Enclave signing", key)
+        ok = verify(pub["public_key"], nonce, sig)
+        tampered = verify(pub["public_key"], nonce + b" ", sig)
+        return {"ok": ok and not tampered, "origin": pub.get("origin"), "signature_verified": ok,
+                "tampered_message_rejected": not tampered, "helper": str(helper_path()),
+                "note": "scratch key deleted; your owner key was not used or changed"}
+    finally:
+        shutil.rmtree(d, ignore_errors=True)

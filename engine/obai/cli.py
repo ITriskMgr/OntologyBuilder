@@ -143,6 +143,8 @@ def cmd_review(args):
 def cmd_owner(args):
     if args.action == "create-key":
         return ownerkey.create_local_key()
+    if args.action == "self-test":
+        return ownerkey.self_test()
     local = ownerkey.local_public_key()
     if args.action == "show":
         out = {"local_key_file": str(ownerkey.local_key_path()),
@@ -163,7 +165,8 @@ def cmd_owner(args):
                         fp.replace(":", ""), svc.config()["owner"]["name"])
     sig = ownerkey.sign_with_local_key(svc.enroll_statement(local["public_key"]),
                                        f"enroll your owner key for {svc.config()['name']}")
-    return svc.enroll_owner_key(local["public_key"], sig, origin="secure-enclave (declared by helper)", **_w(args, svc))
+    return svc.enroll_owner_key(local["public_key"], sig, origin=f"{local.get('origin', 'undeclared')} (reported by helper)",
+                                **_w(args, svc))
 
 
 def cmd_build(args):
@@ -273,8 +276,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rationale")
     p.set_defaults(fn=cmd_review)
 
-    p = sub.add_parser("owner", help="the owner's Secure Enclave key: create-key (no prompt), enroll, show")
-    p.add_argument("action", choices=["create-key", "enroll", "show"])
+    p = sub.add_parser("owner", help="the owner's Secure Enclave key: create-key (no prompt), enroll, show, "
+                                     "self-test (scratch key, one Touch ID/password prompt)")
+    p.add_argument("action", choices=["create-key", "enroll", "show", "self-test"])
     p.set_defaults(fn=cmd_owner)
 
     sub.add_parser("build").set_defaults(fn=cmd_build)

@@ -453,7 +453,7 @@ class ApplicationService:
                         "event": e["id"]}
         return None
 
-    def enroll_owner_key(self, public_key: str, signature: str, *, origin: str = "secure-enclave (declared)",
+    def enroll_owner_key(self, public_key: str, signature: str, *, origin: str = "undeclared",
                          request_id: str, expected_revision: int | None = None) -> dict:
         """Trust on first use: the first enrolled key becomes the project's owner key.
         The signature proves possession (and, for a Secure Enclave key, presence)."""

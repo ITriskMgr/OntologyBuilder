@@ -86,6 +86,9 @@ Demo output: `workspace/demo-project/` (bundle in `releases/0.1.0/`). Check outp
 7. The example opened from the desktop app is a normal (non-fixture) project, so you approve it yourself with Touch ID. `scripts/demo.sh` uses a fixture project and the scripted owner.
 
 ## 7. Known limitations and owner steps
+
+> **Superseded in part (0.1.3):** owner approvals are now owner-key signatures (Touch ID or password). The self-started-engine loophole below is closed, and the Touch ID steps below are replaced by `docs/handoff/increment-B-checkpoint-1.md` §5.
+
 - **Self-started engine can approve (BACKLOG 9) — the most important gap.** `obai serve --session-from-stdin` is a public flag, and whoever starts the engine supplies the owner secret. A same-user agent can therefore start its own engine and approve over HTTP; this was reproduced on a scratch project. The Electron shell's Touch ID gate protects only the engine the shell itself started. The recorded authority now says Touch ID was not verified. Closing this needs an owner decision at the start of B, for example a Keychain item with user-presence access control usable only by the signed shell, or approvals signed by a Secure Enclave key after Touch ID.
 - **Same-user agents** (BACKLOG 3): a process running as you can fake a terminal with `script` or a pty (the simulated test above does exactly that), spawn its own engine with its own secret, or edit project files directly. The controls stop impersonation by name, flag or env var, and stop accidental approval; they are not a sandbox against a hostile same-user process.
 - **Electron first run** downloads the Electron binary once, so it needs the network.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.6 — 2026-11-26 — Checkpoint 1 review fixes
+- `obai owner self-test`: throw-away Secure Enclave key, one Touch ID/password prompt, engine verification (the owner's first check).
+- Shell smoke can run its own approval chain end to end with a software stand-in signer (`OBAI_SMOKE_APPROVALS=1`, `tools/testing/soft-owner-key`); `check.sh` runs it. Smoke workspaces are removed afterwards.
+- `scripts/demo.sh --interactive` is tested end to end through a pseudo-terminal with the stand-in signer.
+- Enrolment origin defaults to `undeclared`; the CLI and shell record what the helper reports.
+- Known limits asserted by tests: trust-on-first-use enrolment (BACKLOG 11), event-log replay (BACKLOG 16, new).
+- Opening an example created before owner keys gives a clear error instead of failing at approval.
+- Docs: increment A §7 marked superseded; README quick start covers the owner key and MCP; authority docstring states only signature-breaking edits are caught.
+
 ## 0.1.5 — 2026-11-26 — Increment B, item 2: packaging spike (BACKLOG 1)
 - `scripts/package-spike.sh`: freezes the engine with PyInstaller 6.22.3 (onedir, 59 MB) and packages an unsigned arm64 `OntologyBuilder.app` (319 MB, ad-hoc signature) with @electron/packager 20.3.0; bundles the engine, the owner-key helper and the example in Resources; ends with a smoke test of the packaged app and an orphan-process check.
 - Shell resolves the engine, helper, example and workspace (`~/Library/Application Support/<app>/workspace`) from Resources when packaged.

@@ -22,6 +22,12 @@ ORIGIN = ("Synthetic fixture: original EN/FR text written for OntologyBuilder AI
 def open_example(workspace: Path | str, owner: str = "Project owner") -> Path:
     root = Path(workspace).resolve() / "dependency-example"
     if (root / "project.yaml").exists():
+        cfg = yaml.safe_load((root / "project.yaml").read_text(encoding="utf-8"))
+        if not cfg.get("project_id"):
+            from .util import ObaiError
+            raise ObaiError("unsupported_construct",
+                            f"the example at {root} was created by OntologyBuilder 0.1.0–0.1.2, before owner keys; "
+                            "rename or remove that folder to open a fresh example")
         return root
     ApplicationService.init_project(root, "Agent skill dependency example", "https://example.org/ob/",
                                     owner=owner, fixture=False, data_origin=ORIGIN)

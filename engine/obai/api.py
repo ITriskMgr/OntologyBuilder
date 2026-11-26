@@ -122,7 +122,7 @@ def create_app(state: EngineState) -> FastAPI:
     async def enroll(request: Request):
         b = await request.json()
         return state.svc().enroll_owner_key(b["public_key"], b["signature"],
-                                            origin=b.get("origin", "secure-enclave (declared by shell)"),
+                                            origin=b.get("origin", "undeclared"),
                                             request_id=b["request_id"], expected_revision=b.get("expected_revision"))
 
     @app.post("/api/owner/design/approve")

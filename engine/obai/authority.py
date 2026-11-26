@@ -11,10 +11,14 @@ Owner decisions (design approval, term-group approval) are accepted only with
 
 No name, flag, environment variable or engine start-up option grants owner authority.
 
-Remaining limits (BACKLOG 3, 11): enrollment is trust-on-first-use, because the engine
-cannot prove that an enrolled public key is a Secure Enclave key with a presence
-requirement; and a same-user process can still edit project files directly (build then
-rejects any event whose signature fails, and status/releases show the key fingerprint).
+Remaining limits:
+* BACKLOG 11 - enrollment is trust-on-first-use: the engine cannot prove an enrolled public
+  key is a Secure Enclave key with a presence requirement, so on a project with no enrolled
+  key any process can enrol a key it controls and then approve.
+* BACKLOG 16 - direct file edits by a same-user process: only edits that break a signature
+  are caught (build stops). A copied, validly signed older approval replayed after a newer
+  one rolls the approved revision back silently, and a forged earlier enrolment plus a
+  re-signed history is visible only as a changed key fingerprint.
 """
 from __future__ import annotations
 

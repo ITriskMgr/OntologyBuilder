@@ -10,8 +10,11 @@ scripts/setup.sh                 # venv + pinned deps; npm ci for the shell (net
 scripts/demo.sh                  # part 7 dependency demo, offline, scripted fixture owner
 scripts/demo.sh --interactive    # same, but you approve in the terminal by typing the digest
 scripts/check.sh                 # all checks: tests, sandboxed offline demo, verify, Electron smoke
-cd app && npm start              # desktop shell: open the example, approve with Touch ID, build/check/release
+cd app && npm start              # desktop shell: open the example, create/enrol your owner key, approve, build/check/release
+.venv/bin/obai owner self-test   # one Touch ID/password prompt: checks real Secure Enclave signing on this Mac
 ```
+
+Owner decisions (design and term approvals) are signatures by your Secure Enclave owner key; each one asks for Touch ID or your password. Agents can use the MCP server (`obai --project DIR mcp`) to read, propose, validate and preview, never to approve.
 
 The demo data is **synthetic** (original EN/FR text in `examples/dependency-demo/`) and extraction uses a **recorded provider** (hand-authored responses, not a language model). Both are labelled in every project, run record and release manifest.
 

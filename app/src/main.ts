@@ -11,7 +11,12 @@ const SMOKE = process.env.OBAI_SMOKE === "1";
 // From source: the repo's .venv and examples/.
 const PACKAGED = app.isPackaged;
 const RES = process.resourcesPath;
-const HELPER = PACKAGED ? path.join(RES, "obai-owner-key") : path.join(REPO, ".venv", "bin", "obai-owner-key");
+// Smoke approvals only: a stand-in signer (software key, same protocol) replaces the Secure Enclave
+// helper so the shell's approval chain can run without Touch ID. It grants nothing: the engine
+// accepts only signatures that verify against the key enrolled in the project.
+const SMOKE_APPROVALS = SMOKE && process.env.OBAI_SMOKE_APPROVALS === "1" && !!process.env.OBAI_OWNER_KEY_HELPER;
+const HELPER = SMOKE_APPROVALS ? process.env.OBAI_OWNER_KEY_HELPER!
+  : PACKAGED ? path.join(RES, "obai-owner-key") : path.join(REPO, ".venv", "bin", "obai-owner-key");
 
 let engine: ChildProcess | null = null;
 let enginePort = 0;
@@ -218,10 +223,10 @@ async function createOwnerKey(): Promise<any> {
   return ownerKeyInfo();
 }
 
-async function localPublicKey(): Promise<{ key: string } | { error: any }> {
+async function localPublicKey(): Promise<{ key: string; origin: string } | { error: any }> {
   if (!fs.existsSync(keyFile())) return { error: { error: "no_local_key", message: "create the owner key first" } };
   const r = await runHelper(["public", "--key", keyFile()]);
-  return r.ok ? { key: r.json.public_key } : { error: r.error };
+  return r.ok ? { key: r.json.public_key, origin: String(r.json.origin ?? "undeclared") } : { error: r.error };
 }
 
 // statement -> helper signs (Touch ID / password prompt is the helper's own) -> engine verifies.
@@ -278,6 +283,7 @@ async function enrollOwnerKey(): Promise<any> {
   const r = await engineCall("POST", "/api/owner/enroll", {
     public_key: pk.key,
     signature: s.signature,
+    origin: `${pk.origin} (reported by helper)`,
     request_id: "ui-" + randomUUID(),
   });
   if (isErr(r)) return r;
@@ -344,9 +350,35 @@ function createWindow(): BrowserWindow {
 let smokeDone = false;
 let uiLoaded = false;
 
+// Drives the shell's own approval functions (the same ones the buttons call) end to end.
+async function smokeApprovalChain(): Promise<Record<string, any>> {
+  const out: Record<string, any> = { ran: true };
+  const step = (k: string, v: any) => { out[k] = isErr(v) ? v : true; return !isErr(v); };
+  if (!step("key_created", await createOwnerKey())) return out;
+  if (!step("enrolled", await enrollOwnerKey())) return out;
+  const designs = await engineCall("GET", "/api/design");
+  const d = designs[designs.length - 1];
+  if (!step("design_approved", await approveDesign({ design: d.design, revision: d.revision, digest: d.digest }))) return out;
+  const v = await engineCall("GET", "/api/review/terms/core");
+  if (!step("group_approved", await approveGroup({ group: "terms/core", members: v.members, design_digest: v.design.digest }))) return out;
+  const job = await engineCall("POST", "/api/jobs/pipeline");
+  let j: any = null;
+  for (let i = 0; i < 100; i++) {
+    j = await engineCall("GET", `/api/jobs/${job.job}`);
+    if (j.state !== "running") break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  const verify = j?.steps?.[3]?.result;
+  out.pipeline_state = j?.state;
+  out.signatures = verify?.signatures ?? null;
+  out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 2 && verify?.signatures?.checked === 2;
+  return out;
+}
+
 async function finishSmoke(r: Record<string, any>): Promise<void> {
   if (smokeDone) return;
   smokeDone = true;
+  const approvals = SMOKE_APPROVALS ? await smokeApprovalChain() : { ran: false };
   const prefs = win ? (win.webContents as any).getLastWebPreferences?.() ?? {} : {};
   const result = {
     engine_version: r.engine_version ?? null,
@@ -361,6 +393,7 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     disallowed_path_refused: r.disallowed_path_refused === true,
     workspace,
     renderer_error: r.renderer_error ?? null,
+    approvals,
   };
   const ok =
     typeof result.engine_version === "string" &&
@@ -372,7 +405,8 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     result.context_isolation &&
     result.sandbox &&
     result.renderer_has_node === false &&
-    result.disallowed_path_refused;
+    result.disallowed_path_refused &&
+    (!SMOKE_APPROVALS || approvals.ok === true);
   const out = process.env.OBAI_SMOKE_OUT || path.join(__dirname, "..", "out", "smoke.json");
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify({ ...result, ok }, null, 2) + "\n");
@@ -383,6 +417,13 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
 function quit(code: number): void {
   if (smokeTimer) clearTimeout(smokeTimer);
   stopEngine();
+  if (SMOKE && workspace) {
+    try {
+      fs.rmSync(workspace, { recursive: true, force: true }); // temp smoke workspace only
+    } catch {
+      /* best effort */
+    }
+  }
   app.exit(code);
 }
 
@@ -398,7 +439,7 @@ app.whenReady().then(async () => {
   if (SMOKE) {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "obai-smoke-"));
     // Never the real Application Support folder; the file deliberately does not exist.
-    smokeKeyFile = path.join(workspace, "no-such-dir", "owner-key.json");
+    smokeKeyFile = path.join(workspace, SMOKE_APPROVALS ? "keys" : "no-such-dir", "owner-key.json");
     smokeTimer = setTimeout(() => {
       console.error("smoke timed out after 60 s");
       quit(2);

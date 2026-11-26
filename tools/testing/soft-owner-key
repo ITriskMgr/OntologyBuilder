@@ -1,0 +1,6 @@
+#!/bin/sh
+# TEST TOOL: software stand-in for obai-owner-key (same protocol, no Secure Enclave, no Touch ID).
+# Used only by smoke/approval tests. It grants nothing: the engine accepts a signature only if it
+# verifies against the key enrolled in that project.
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+exec "$ROOT/.venv/bin/python" "$ROOT/engine/tests/softkey.py" "$@"

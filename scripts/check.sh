@@ -35,6 +35,11 @@ if [[ -f app/package.json ]]; then
   (cd app && npm run -s i18n-check && npx tsc --noEmit && OBAI_SMOKE_OUT="$ROOT/workspace/check/smoke.json" npm run -s smoke) \
     || fail "electron smoke"
   echo "   smoke report: workspace/check/smoke.json"
+  # The shell's approval chain end to end, with the software stand-in signer instead of Touch ID.
+  (cd app && OBAI_SMOKE=1 OBAI_SMOKE_APPROVALS=1 OBAI_OWNER_KEY_HELPER="$ROOT/tools/testing/soft-owner-key" \
+    OBAI_SMOKE_OUT="$ROOT/workspace/check/smoke-approvals.json" npx --no-install electron . >/dev/null 2>&1) \
+    || fail "electron smoke with approvals (stand-in signer)"
+  echo "   approvals smoke (stand-in signer): workspace/check/smoke-approvals.json"
 else
   echo "   skipped: app/ not present"
 fi
