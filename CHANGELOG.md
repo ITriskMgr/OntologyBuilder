@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 — 2026-11-26
+- Engine prints `OBAI_READY` only once the HTTP socket accepts connections (startup race).
+- Desktop-shell approvals are recorded as `desktop-shell-session-touchid-unverified`: the engine cannot see Touch ID, and whoever starts `obai serve --session-from-stdin` chooses the owner secret (BACKLOG 9, asserted by a test).
+- Source coverage counts only registered sources whose file is present and unchanged; a removed manifest makes CQ results unknown and blocks the release (real test added).
+- Agent-approval CLI test asserts `policy_denied` only and covers group approval on a design-approved project.
+- Docs and app README corrected (no fixture badge on the app's example project).
+
 ## 0.1.1 — 2026-11-26
 - Increment A handoff (`docs/handoff/increment-A.md`): commands, actual results, real/simulated/pending evidence, requirement clauses demonstrated, assumptions, limitations, proposed increment B.
 

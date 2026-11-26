@@ -184,5 +184,14 @@ def serve(workspace: str, project: str | None = None, port: int = 0, session_fro
     ready = {"port": port, "owner_capability": owner_secret is not None}
     if not session_from_stdin:
         ready["token"] = token  # caller-chosen engine: read/propose token only
-    print("OBAI_READY " + json.dumps(ready), flush=True)
-    uvicorn.run(create_app(state), host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uvicorn.Config(create_app(state), host="127.0.0.1", port=port, log_level="warning"))
+
+    def announce():  # print READY only once the socket is accepting connections
+        import time
+        while not server.started:
+            if server.should_exit:
+                return
+            time.sleep(0.02)
+        print("OBAI_READY " + json.dumps(ready), flush=True)
+    threading.Thread(target=announce, daemon=True).start()
+    server.run()

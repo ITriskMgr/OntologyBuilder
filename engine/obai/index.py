@@ -86,7 +86,7 @@ def ensure_index(svc) -> dict:
     quality = svc.store.read_yaml("reports/quality.json")
     releases = sorted(p.name for p in svc.store.path("releases").iterdir()) if svc.store.path("releases").is_dir() else []
     cq_cov = []
-    registered = {r["source_id"] for r in svc.sources()}
+    registered = svc.available_sources()
     for cq in svc.cqs():
         need = cq.get("requires_sources", [])
         cq_cov.append({"cq": cq["id"], "requires_sources": need,

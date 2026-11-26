@@ -62,10 +62,30 @@ def test_wrong_but_valid_query_fails(demo):
 
 
 def test_missing_manifest_is_unknown_not_zero(demo):
+    """Declared absent-data scenario (simulate_missing_sources): simulated by declaration."""
     demo.build()
     s = scen(demo.check(), "absent-manifest")
     assert s["status"] == "blocked_missing_data" and s["rows"] is None
     assert "unknown" in s["detail"]
+
+
+def test_manifest_file_really_missing_makes_coverage_unknown(tmp_path):
+    """Real case: the registered manifest file disappears after approval."""
+    src = tmp_path / "sources"
+    shutil.copytree(DEMO / "sources", src)
+    svc = build_demo(tmp_path / "p", src_dir=src)
+    svc.build()
+    assert scen(svc.check(), "positive")["status"] == "passed"
+    (src / "agent-a-manifest.md").unlink()
+    rep = svc.check()
+    for name in ("positive", "mention-only", "reversed"):
+        s = scen(rep, name)
+        assert s["status"] == "blocked_missing_data" and s["rows"] is None, s
+    assert rep["ok"] is False  # a release is blocked, not silently answered with zero rows
+    cov = svc.status()["cq_coverage"][0]["source_coverage"]
+    assert cov.startswith("unknown") and "SRC-001" in cov
+    with pytest.raises(ObaiError):
+        svc.prepare_release()
 
 
 def test_cq_is_a_stub_before_terms_are_approved(tmp_path):
@@ -137,17 +157,26 @@ def _no_tty_run(cmd, args, env, project):
 
 
 def test_agent_cannot_approve_through_the_cli(tmp_path, obai_cmd, clean_env):
-    """Name, flag, env var, non-interactive call: all refused, and nothing changes."""
+    """Name, flag, env var, non-interactive call: all refused with policy_denied, nothing changes.
+
+    The group attempt runs on a project whose design IS approved, so it cannot fail for
+    the unrelated reason of a missing design approval.
+    """
+    from obai.authority import shell_owner
     svc = build_demo(tmp_path / "p", approve=False, fixture=False)
-    before = svc.store.revision()
+    d = svc.design_revisions()[-1]
+    svc.approve_design(d["design"], d["revision"], d["digest"], shell_owner("Project owner"), rationale="setup",
+                       request_id="setup-design")
+    before, events_before = svc.store.revision(), len(svc.events())
     env = dict(clean_env, OBAI_OWNER="1", OBAI_OWNER_MODE="1", OBAI_REVIEWER="Project owner", USER="Project owner")
     for args in (["design", "approve", "ODS-001"], ["design", "approve", "ODS-001", "--rationale", "owner"],
-                 ["review", "approve", "terms/core"]):
+                 ["review", "approve", "terms/core"], ["review", "approve", "terms/core", "--rationale", "owner"]):
         r = _no_tty_run(obai_cmd, args, env, svc.store.root)
         assert r.returncode == 2, (args, r.stdout, r.stderr)
-        assert json.loads(r.stderr)["error"] in ("policy_denied", "missing_dependency")
-    assert ApplicationService(svc.store.root).store.revision() == before
-    assert ApplicationService(svc.store.root).events() == []
+        assert json.loads(r.stderr)["error"] == "policy_denied", (args, r.stderr)
+    after = ApplicationService(svc.store.root)
+    assert after.store.revision() == before and len(after.events()) == events_before
+    assert all(s["status"] == "proposed" for s in after.proposal_states())
     help_text = subprocess.run(obai_cmd + ["--help"], capture_output=True, text=True).stdout
     assert "owner-mode" not in help_text and "--approver" not in help_text
 

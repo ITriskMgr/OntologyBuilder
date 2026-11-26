@@ -11,4 +11,6 @@ Findings and deferred work. Numbered; never renumber.
 | 5 | Only Markdown sources are normalized; SRC-01 formats (PDF, DOCX, HTML, CSV/XLSX, URLs) arrive in C. | Increment A | open |
 | 6 | Reasoner, SHACL, profile checks and the OOPS-style pitfall scan are not run; increment A's quality gate is the CQ oracle plus governance/leak checks. | Increment A | open (B) |
 | 7 | The CLI request ID defaults to a random value, so `meta/requests/` differs between runs (content and bundles do not). | Increment A | open |
-| 8 | The tool licence must be chosen before anything is pushed to the public GitHub repo. | Spec §9 | owner decision |
+| 8 | The tool licence must be chosen before anything is pushed to the public GitHub repo. `docs/spec/` (committed) names the owner and private projects: decide whether it is published. | Spec §9 | owner decision |
+| 9 | **`obai serve --session-from-stdin` lets whoever starts the engine choose the owner secret**, so a same-user agent can approve through its own engine (recorded as `desktop-shell-session-touchid-unverified`). First decision of increment B: e.g. a Keychain item with user-presence access control that only the signed shell can use, or approvals signed by a Secure Enclave key after Touch ID. | Increment A review | open — first in B |
+| 10 | `OBAI_READY` was printed before uvicorn listened (fixed in 0.1.2); the shell smoke test did not catch it. | Increment A review | fixed |

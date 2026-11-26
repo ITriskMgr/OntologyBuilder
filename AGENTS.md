@@ -13,7 +13,7 @@ OntologyBuilder AI: a local macOS app (Electron shell + Python engine) that turn
 - `workspace/` — generated demo/check projects (git-ignored).
 
 ## Rules
-1. **Approvals are the owner's.** Never add a flag, environment variable, name check or API route that grants owner authority. Owner paths: interactive terminal + typed digest (`obai design approve`, `obai review approve`) or the Electron shell's Touch ID path. `obai.testing` (scripted fixture owner) works only on `fixture: true` projects and is test-fixture behavior.
+1. **Approvals are the owner's.** Never add a flag, environment variable, name check or API route that grants owner authority. Known gap (BACKLOG 9): `obai serve --session-from-stdin` lets whoever starts the engine choose the owner secret; do not widen it, and close it in increment B. Owner paths: interactive terminal + typed digest (`obai design approve`, `obai review approve`) or the Electron shell's Touch ID path. `obai.testing` (scripted fixture owner) works only on `fixture: true` projects and is test-fixture behavior.
 2. **Deterministic build.** `obai build` never calls a model, fetches a dependency or allocates IDs. Same inputs → byte-identical `ontology/core.ttl` and release bundle.
 3. **Every write** goes through `ProjectStore.mutate` with a request ID and expected revision. Nothing authoritative lives in `.obai/` (index and lock only).
 4. **Sources are registered in place and never modified.** Restricted sources (identifiers-only, private, confidential) never reach a public projection; the release leak scan must stay.

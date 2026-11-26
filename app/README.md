@@ -33,7 +33,7 @@ The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --s
 
 ## Not verified by automation
 The real Touch ID prompt and the approval click (owner only). Manual check:
-1. `npm start`, click "Open example" (or it is already open); the fixture warning should show.
+1. `npm start`, click "Open example". The data-origin banner shows; no fixture badge (the example opened from the app is a normal project that you approve yourself).
 2. Click "Approve design (Touch ID)": the macOS Touch ID sheet names ODS-001 and the first 8 digest chars.
    Cancel once (an error `touch_id_denied` appears, nothing changes), then approve (status becomes "approved").
 3. Click "Approve group (Touch ID)"; after Touch ID the table empties (members approved).

@@ -59,12 +59,12 @@ def test_wrong_owner_proof_denied_right_proof_approves(tmp_path):
     assert r.status_code == 200, r.text
     ev = r.json()
     assert [m["id"] for m in ev["minted"]] == ["OB_0000001", "OB_0000002", "OB_0000003", "OB_0000004"]
-    # the event records the shell's authority, asserted by the shell
+    # the event records a shell session whose Touch ID the engine could not verify
     import yaml
     from pathlib import Path
     proj = Path(c.get("/api/health").json()["project"])
     rec = yaml.safe_load((proj / "reviews/events" / f"{ev['event']}.yaml").read_text())
-    assert rec["reviewer"]["authority"] == "electron-touchid-asserted-by-shell"
+    assert rec["reviewer"]["authority"] == "desktop-shell-session-touchid-unverified"
 
 
 def test_pipeline_job_builds_checks_and_releases(tmp_path):
@@ -87,3 +87,20 @@ def test_pipeline_job_builds_checks_and_releases(tmp_path):
     assert job["state"] == "done", job
     assert job["steps"][-1]["result"]["ok"] is True
     assert job["steps"][-1]["result"]["approvals_notice"] is None  # a shell approval is not a fixture approval
+
+
+def test_known_limitation_self_started_engine_can_approve(tmp_path):
+    """KNOWN LIMITATION (BACKLOG 9), asserted so it cannot be forgotten: whoever starts
+    the engine with --session-from-stdin chooses the owner secret, so a same-user agent can
+    approve through it. The record must then say Touch ID was not verified."""
+    c = client(tmp_path, owner_secret="chosen-by-whoever-started-the-engine")
+    c.post("/api/example/open")
+    d = c.get("/api/design").json()[-1]
+    r = c.post("/api/owner/design/approve", headers={"X-Obai-Owner-Proof": "chosen-by-whoever-started-the-engine"},
+               json={"design": d["design"], "revision": d["revision"], "digest": d["digest"], "request_id": "k"})
+    assert r.status_code == 200
+    import yaml
+    from pathlib import Path
+    proj = Path(c.get("/api/health").json()["project"])
+    rec = yaml.safe_load((proj / "reviews/events/EV-0001.yaml").read_text())
+    assert rec["reviewer"]["authority"].endswith("touchid-unverified")

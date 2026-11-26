@@ -1,7 +1,7 @@
 """obai — command-line interface over the shared ApplicationService.
 
 Owner actions (design approve, review approve) need an interactive terminal and the
-typed first 8 characters of the digest. No flag, name or environment variable grants them.
+typed first 8 characters of the digest; non-interactive callers are refused whatever they pass.
 """
 from __future__ import annotations
 

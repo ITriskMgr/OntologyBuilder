@@ -200,6 +200,15 @@ class ApplicationService:
             raise ObaiError("missing_dependency", f"normalized passages for {sid}@{rev} are missing")
         return data["blocks"]
 
+    def available_sources(self) -> set[str]:
+        """Registered sources whose file is present and unchanged (coverage is unknown otherwise)."""
+        ok = set()
+        for r in self.sources():
+            p = Path(r["origin"])
+            if p.is_file() and sha256_file(p) == r["sha256"]:
+                ok.add(r["source_id"])
+        return ok
+
     def corpus_digest(self) -> str:
         return digest([[r["source_id"], r["revision"], r["sha256"]] for r in self.sources()])
 
@@ -618,7 +627,7 @@ class ApplicationService:
         if not ttl.exists():
             raise ObaiError("missing_dependency", "run obai build first")
         ontology = ttl.read_text(encoding="utf-8")
-        registered = {r["source_id"] for r in self.sources()}
+        registered = self.available_sources()
         report = {"cqs": [], "ok": True, "orsd_findings": self._orsd_findings(self.orsd() or {})}
         for cq in self.cqs():
             cid = cq["id"]
@@ -632,7 +641,7 @@ class ApplicationService:
                     res = {"status": "draft_stub", "rows": None, "detail": "a bound term is not approved yet"}
                 elif missing:
                     res = {"status": "blocked_missing_data", "rows": None,
-                           "detail": f"source coverage unknown: {', '.join(missing)} unavailable; zero rows would not "
+                           "detail": f"source coverage unknown: {', '.join(missing)} unavailable or changed; zero rows would not "
                                      f"establish zero dependencies"}
                 else:
                     fx = self.materialize(self.store.read_bytes(f"tests/fixtures/{cid}/{sc['fixture']}").decode("utf-8"), b)

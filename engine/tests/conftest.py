@@ -15,7 +15,7 @@ def read(p):
     return yaml.safe_load((DEMO / p).read_text(encoding="utf-8"))
 
 
-def build_demo(root: Path, *, approve: bool = True, fixture: bool = True):
+def build_demo(root: Path, *, approve: bool = True, fixture: bool = True, src_dir: Path | None = None):
     """The part 7 journey through the ApplicationService with the scripted fixture owner."""
     from obai.provider import RecordedProvider
     from obai.service import ApplicationService
@@ -28,9 +28,10 @@ def build_demo(root: Path, *, approve: bool = True, fixture: bool = True):
     svc.add_cq(read("inputs/CQ-001.yaml"), (DEMO / "inputs/CQ-001.rq").read_text(encoding="utf-8"),
                {p.name: p.read_text(encoding="utf-8") for p in sorted((DEMO / "fixtures").glob("*.ttl"))},
                request_id="t-cq")
-    svc.register_source(str(DEMO / "sources/agent-a-manifest.md"), title="Agent A manifest", rights="reusable",
+    src = src_dir or DEMO / "sources"
+    svc.register_source(str(src / "agent-a-manifest.md"), title="Agent A manifest", rights="reusable",
                         confidential=False, authority="primary", request_id="t-src1")
-    svc.register_source(str(DEMO / "sources/background-note.md"), title="Background note", rights="identifiers-only",
+    svc.register_source(str(src / "background-note.md"), title="Background note", rights="identifiers-only",
                         confidential=True, authority="internal", request_id="t-src2")
     svc.submit_design(read("inputs/design.yaml"), request_id="t-design")
     svc.run_extraction(RecordedProvider(DEMO / "recordings/term-extraction@1.json"), request_id="t-extract")

@@ -4,18 +4,21 @@ Approval and design acceptance require an OwnerAuthority. Three constructors exi
 
 * cli_tty_owner     - interactive terminal (/dev/tty) and the typed first 8 characters
                       of the approval digest. Non-interactive callers are refused.
-* shell_owner       - the Electron shell, which passes a per-session owner secret to
-                      `obai serve` over the spawn pipe (stdin) after a Touch ID prompt.
-                      The engine cannot itself observe Touch ID, so the authority is
-                      recorded as "asserted by shell".
+* shell_owner       - the engine was started with --session-from-stdin and the caller
+                      presented the owner secret it supplied on stdin. The Electron shell
+                      does this after a Touch ID prompt, but the engine cannot observe Touch
+                      ID, so the authority is recorded as "touchid-unverified".
 * obai.testing.fixture_owner - scripted test-fixture owner, valid only on projects whose
                       project.yaml says fixture: true. Not reachable from any obai
                       subcommand, flag or environment variable.
 
-No constructor reads a reviewer name, flag or environment variable to grant owner rights.
-Known limitation: a same-user process can fake a terminal (e.g. `script`) or spawn its own
-engine with its own secret. These checks stop impersonation by name/flag/env and accidental
-agent approval; they are not a defence against a hostile process running as the owner.
+What is proven: the approve commands refuse non-interactive callers whatever name, flag
+or environment variable they pass, and the HTTP owner routes refuse callers without the
+secret of the engine they talk to. What is NOT prevented (BACKLOG 3 and 9): a same-user
+process can fake a terminal (`script`, a pty), or start its own `obai serve
+--session-from-stdin` with a secret it chose and approve through it. These controls stop
+impersonation and accidental agent approval; they are not a defence against a hostile
+process running as the owner.
 """
 from __future__ import annotations
 
@@ -27,7 +30,7 @@ from .util import ObaiError
 _SEAL = object()
 
 AUTHORITY_TTY = "cli-tty-typed-digest"
-AUTHORITY_SHELL = "electron-touchid-asserted-by-shell"
+AUTHORITY_SHELL = "desktop-shell-session-touchid-unverified"
 AUTHORITY_FIXTURE = "fixture-scripted"
 
 
