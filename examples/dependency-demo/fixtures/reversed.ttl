@@ -1,0 +1,6 @@
+@prefix f: <https://example.org/fixture/> .
+# Synthetic, hand-authored instance fixture for CQ-001 (not part of the ontology).
+
+f:agentA_revision1 a {{AgentRevision}} .
+f:skillS_release2 a {{SkillRelease}} ;
+    {{declaresDependency}} f:agentA_revision1 .

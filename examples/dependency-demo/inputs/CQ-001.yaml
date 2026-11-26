@@ -1,0 +1,37 @@
+id: CQ-001
+revision: 1
+question:
+  en: Which skill release does agent A revision 1 declare?
+  fr: Quelle version de compétence la révision 1 de l'agent A déclare-t-elle ?
+owner: project owner
+use_cases: [UC-001]
+requirements: [R-001]
+graph: asserted fixture graph (ontology + scenario fixture)
+regime: asserted
+requires_sources: [SRC-001]
+bindings:
+  AgentRevision: P-0001
+  SkillRelease: P-0002
+  declaresDependency: P-0003
+  mentionsResource: P-0004
+oracle: {kind: rows, columns: [release], ordered: false}
+scenarios:
+  - id: positive
+    fixture: positive.ttl
+    expect: {rows: [["https://example.org/fixture/skillS_release2"]]}
+  - id: positive-plus-mention
+    fixture: positive-plus-mention.ttl
+    expect: {rows: [["https://example.org/fixture/skillS_release2"]]}
+  - id: mention-only
+    fixture: mention-only.ttl
+    expect: {rows: []}
+  - id: reversed
+    role: counterexample
+    fixture: reversed.ttl
+    expect: {rows: [["https://example.org/fixture/skillS_release2"]]}
+    expect_status: failed
+  - id: absent-manifest
+    role: absent-data
+    simulate_missing_sources: [SRC-001]
+    expect: {rows: [["https://example.org/fixture/skillS_release2"]]}
+    expect_status: blocked_missing_data

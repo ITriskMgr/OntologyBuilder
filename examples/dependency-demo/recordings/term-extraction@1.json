@@ -1,0 +1,150 @@
+{
+  "entries": [
+    {
+      "request_key": "cf65183031291051adf20e1824519a9a43c2ba72a67c3f00611f7fdc7df5606b",
+      "response": {
+        "candidates": [],
+        "reason": "Editorial note about the fixture; no domain content.",
+        "unresolved": []
+      },
+      "source_hint": "agent-a-manifest.md#2"
+    },
+    {
+      "request_key": "c5e3bc6c4da5df4f4590e7274faa5cb3ccdc98532e4c4cbb5b3153a49f6782b6",
+      "response": {
+        "candidates": [
+          {
+            "confidence": "high",
+            "definitions": {
+              "en": "A specific revision of an agent definition.",
+              "fr": "Une révision précise d'une définition d'agent."
+            },
+            "kind": "class",
+            "labels": {
+              "en": "agent revision",
+              "fr": "révision d'agent"
+            },
+            "name": "AgentRevision",
+            "rationale": "The passage identifies \"Agent A revision 1\" as a revision of an agent.",
+            "relation": "supports",
+            "translation": {
+              "fr": "attested-in-source"
+            }
+          }
+        ],
+        "unresolved": []
+      },
+      "source_hint": "agent-a-manifest.md#4"
+    },
+    {
+      "request_key": "7c3465539427e63e6ba610b6b1f1d4453bfce4fba7ffb89400d084c5682e4bd2",
+      "response": {
+        "candidates": [],
+        "reason": "French parallel of the previous passage; labels already proposed.",
+        "unresolved": []
+      },
+      "source_hint": "agent-a-manifest.md#5"
+    },
+    {
+      "request_key": "ca6439f11aa46b8a471cd9b9a46a36680ff1ddbdc8377fd499ba34107a60bc30",
+      "response": {
+        "candidates": [
+          {
+            "confidence": "high",
+            "definitions": {
+              "en": "A specific published release of a skill.",
+              "fr": "Une version publiée précise d'une compétence."
+            },
+            "kind": "class",
+            "labels": {
+              "en": "skill release",
+              "fr": "version de compétence"
+            },
+            "name": "SkillRelease",
+            "rationale": "The passage names \"skill S release 2\" as a specific release.",
+            "relation": "supports",
+            "translation": {
+              "fr": "attested-in-source"
+            }
+          },
+          {
+            "confidence": "high",
+            "definitions": {
+              "en": "Relates an agent revision to a skill release that the agent revision declares it requires.",
+              "fr": "Relie une révision d'agent à une version de compétence que la révision déclare requérir."
+            },
+            "domain": "AgentRevision",
+            "kind": "object_property",
+            "labels": {
+              "en": "declares dependency",
+              "fr": "déclare une dépendance"
+            },
+            "name": "declaresDependency",
+            "range": "SkillRelease",
+            "rationale": "The passage states the declaration explicitly and in one direction (agent revision to skill release).",
+            "relation": "supports",
+            "translation": {
+              "fr": "attested-in-source"
+            }
+          }
+        ],
+        "unresolved": []
+      },
+      "source_hint": "agent-a-manifest.md#7"
+    },
+    {
+      "request_key": "34138367b7c43ca1537fd242fc8e589ca4a7e5f08bfb19965b53e72a681fa6d8",
+      "response": {
+        "candidates": [],
+        "reason": "French parallel of the previous passage; labels already proposed.",
+        "unresolved": []
+      },
+      "source_hint": "agent-a-manifest.md#8"
+    },
+    {
+      "request_key": "5365616843e452cb2c512399abfdd0db1e38ad13dd1aa43897b6ab9336a8f743",
+      "response": {
+        "candidates": [
+          {
+            "confidence": "medium",
+            "definitions": {
+              "en": "Relates something to a resource it refers to, without asserting any dependency on it.",
+              "fr": "Relie une chose à une ressource à laquelle elle fait référence, sans affirmer de dépendance."
+            },
+            "kind": "object_property",
+            "labels": {
+              "en": "mentions resource",
+              "fr": "mentionne une ressource"
+            },
+            "name": "mentionsResource",
+            "rationale": "The note refers to a skill release as background reading only.",
+            "relation": "context",
+            "translation": {
+              "fr": "proposed"
+            }
+          }
+        ],
+        "unresolved": [
+          {
+            "reason": "Mentioned as background reading only; no dependency relation is asserted.",
+            "text": "skill S release 1"
+          }
+        ]
+      },
+      "source_hint": "background-note.md#3"
+    },
+    {
+      "request_key": "ba8020f9e2da11e02b613b59cd2951f121852f82feda6ee22b0ea42ad6703a98",
+      "response": {
+        "candidates": [],
+        "reason": "French parallel of the previous passage.",
+        "unresolved": []
+      },
+      "source_hint": "background-note.md#4"
+    }
+  ],
+  "label": "RECORDED FIXTURE — hand-authored synthetic responses, not language-model output",
+  "origin": "examples/dependency-demo/recordings/responses.yaml via scripts/make_recording.py",
+  "prompt_version": "term-extraction@1",
+  "provider": "recorded"
+}

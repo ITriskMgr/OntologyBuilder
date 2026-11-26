@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "obai"
+dynamic = ["version"]
+description = "OntologyBuilder AI engine (increment A walking skeleton)"
+requires-python = ">=3.12,<3.13"
+dependencies = ["rdflib==7.6.0", "pyoxigraph==0.5.13", "PyYAML==6.0.4", "fastapi==0.165.0", "uvicorn==0.54.0"]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0", "httpx==0.29.0"]
+
+[project.scripts]
+obai = "obai.cli:main"
+
+[tool.setuptools]
+packages = ["obai"]
+
+[tool.setuptools.dynamic]
+version = {attr = "obai.__version__"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

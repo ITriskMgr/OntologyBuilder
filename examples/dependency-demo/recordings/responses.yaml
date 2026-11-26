@@ -1,0 +1,72 @@
+# Hand-authored responses for the recorded provider (NOT language-model output).
+# scripts/make_recording.py turns this file into term-extraction@1.json, keyed by
+# prompt version and the SHA-256 of each exact passage text.
+prompt_version: term-extraction@1
+passages:
+  - source: agent-a-manifest.md
+    starts_with: "Synthetic fixture text"
+    response: {candidates: [], unresolved: [], reason: Editorial note about the fixture; no domain content.}
+  - source: agent-a-manifest.md
+    starts_with: "Agent A revision 1 is"
+    response:
+      candidates:
+        - name: AgentRevision
+          kind: class
+          labels: {en: agent revision, fr: révision d'agent}
+          definitions: {en: A specific revision of an agent definition., fr: Une révision précise d'une définition d'agent.}
+          translation: {fr: attested-in-source}
+          relation: supports
+          confidence: high
+          rationale: The passage identifies "Agent A revision 1" as a revision of an agent.
+      unresolved: []
+  - source: agent-a-manifest.md
+    starts_with: "L'agent A, révision 1, est"
+    response: {candidates: [], unresolved: [], reason: French parallel of the previous passage; labels already proposed.}
+  - source: agent-a-manifest.md
+    starts_with: "Agent A revision 1 declares"
+    response:
+      candidates:
+        - name: SkillRelease
+          kind: class
+          labels: {en: skill release, fr: version de compétence}
+          definitions: {en: A specific published release of a skill., fr: Une version publiée précise d'une compétence.}
+          translation: {fr: attested-in-source}
+          relation: supports
+          confidence: high
+          rationale: The passage names "skill S release 2" as a specific release.
+        - name: declaresDependency
+          kind: object_property
+          labels: {en: declares dependency, fr: déclare une dépendance}
+          definitions:
+            en: Relates an agent revision to a skill release that the agent revision declares it requires.
+            fr: Relie une révision d'agent à une version de compétence que la révision déclare requérir.
+          translation: {fr: attested-in-source}
+          domain: AgentRevision
+          range: SkillRelease
+          relation: supports
+          confidence: high
+          rationale: The passage states the declaration explicitly and in one direction (agent revision to skill release).
+      unresolved: []
+  - source: agent-a-manifest.md
+    starts_with: "L'agent A, révision 1, déclare"
+    response: {candidates: [], unresolved: [], reason: French parallel of the previous passage; labels already proposed.}
+  - source: background-note.md
+    starts_with: "While preparing agent A"
+    response:
+      candidates:
+        - name: mentionsResource
+          kind: object_property
+          labels: {en: mentions resource, fr: mentionne une ressource}
+          definitions:
+            en: Relates something to a resource it refers to, without asserting any dependency on it.
+            fr: Relie une chose à une ressource à laquelle elle fait référence, sans affirmer de dépendance.
+          translation: {fr: proposed}
+          relation: context
+          confidence: medium
+          rationale: The note refers to a skill release as background reading only.
+      unresolved:
+        - text: skill S release 1
+          reason: Mentioned as background reading only; no dependency relation is asserted.
+  - source: background-note.md
+    starts_with: "En préparant l'agent A"
+    response: {candidates: [], unresolved: [], reason: French parallel of the previous passage.}

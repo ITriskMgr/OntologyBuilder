@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OntologyBuilder AI</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <h1 id="app-title">OntologyBuilder AI</h1>
+      <span id="app-version" class="ver"></span>
+    </div>
+    <button id="lang-toggle" class="ghost" type="button"></button>
+  </header>
+  <div id="origin-banner" class="origin" role="status"></div>
+  <div id="fixture-badge" class="fixture" role="alert" hidden></div>
+  <div id="error-box" class="errorbox" role="alert" hidden></div>
+
+  <main>
+    <section class="actions" aria-label="actions">
+      <button id="btn-open" type="button" class="primary"></button>
+      <button id="btn-refresh" type="button" class="ghost"></button>
+    </section>
+
+    <section id="progress" class="card"></section>
+    <section id="design" class="card"></section>
+    <section id="review" class="card"></section>
+    <section id="pipeline" class="card"></section>
+  </main>
+  <script src="renderer.js"></script>
+</body>
+</html>

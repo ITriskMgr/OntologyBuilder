@@ -1,0 +1,65 @@
+"""Scripted fixture owner: TEST-FIXTURE BEHAVIOR, NOT A HUMAN DECISION.
+
+Used by tests and by scripts/demo.sh to play the owner on fixture projects only
+(project.yaml fixture: true). It is not reachable from the obai CLI, from any
+flag or from any environment variable. Every event it writes is recorded with
+authority "fixture-scripted", the build refuses such events on non-fixture
+projects, and release manifests carry a visible notice.
+
+    python -m obai.testing --project DIR approve-design ODS-001
+    python -m obai.testing --project DIR approve-group terms/core
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .authority import OwnerAuthority, _fixture
+from .service import ApplicationService
+from .util import ObaiError
+
+BANNER = "[scripted fixture owner — test-fixture behavior, not a human decision]"
+
+
+def fixture_owner(svc: ApplicationService) -> OwnerAuthority:
+    cfg = svc.config()
+    if not cfg.get("fixture"):
+        raise ObaiError("policy_denied", "the scripted fixture owner works only on projects created as fixtures")
+    return _fixture(f"{cfg['owner']['name']} (scripted fixture)")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m obai.testing", description=BANNER)
+    ap.add_argument("--project", required=True)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("approve-design")
+    d.add_argument("design")
+    g = sub.add_parser("approve-group")
+    g.add_argument("group")
+    args = ap.parse_args(argv)
+    svc = ApplicationService(args.project)
+    try:
+        owner = fixture_owner(svc)
+        if args.cmd == "approve-design":
+            cur = [x for x in svc.design_revisions() if x["design"] == args.design][-1]
+            res = svc.approve_design(cur["design"], cur["revision"], cur["digest"], owner,
+                                     rationale="Scripted fixture approval for the offline demo.",
+                                     request_id=f"fixture-approve-{cur['design']}@{cur['revision']}",
+                                     expected_revision=svc.store.revision())
+        else:
+            view = svc.group_view(args.group)
+            res = svc.approve_group(args.group, view["members"], view["design"]["digest"], owner,
+                                    rationale="Scripted fixture approval for the offline demo.",
+                                    request_id=f"fixture-approve-{args.group.replace('/', '.')}-{view['approval_digest'][:12]}",
+                                    expected_revision=svc.store.revision())
+    except ObaiError as e:
+        print(json.dumps(e.to_dict(), ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(BANNER)
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,75 @@
+"""Small deterministic helpers shared by the engine."""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+class ObaiError(Exception):
+    """Structured error returned by every interface.
+
+    code is one of: policy_denied, schema_validation, stale_revision,
+    unsupported_construct, missing_dependency, unavailable_provider,
+    not_found, conflict, invalid_request, leak_detected.
+    """
+
+    def __init__(self, code: str, message: str, details: Any = None):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+        self.details = details
+
+    def to_dict(self) -> dict:
+        out = {"error": self.code, "message": self.message}
+        if self.details is not None:
+            out["details"] = self.details
+        return out
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    return sha256_bytes(Path(path).read_bytes())
+
+
+def canonical_json(obj: Any) -> bytes:
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def digest(obj: Any) -> str:
+    return sha256_bytes(canonical_json(obj))
+
+
+def dump_yaml(obj: Any) -> bytes:
+    return yaml.safe_dump(obj, sort_keys=True, allow_unicode=True, default_flow_style=False).encode("utf-8")
+
+
+def load_yaml(path: Path) -> Any:
+    with open(path, "r", encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+def pretty_json(obj: Any) -> bytes:
+    return (json.dumps(obj, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+class Clock:
+    """Wall clock. Fixture projects use FixedClock so the demo is reproducible."""
+
+    def now(self) -> str:
+        return datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class FixedClock(Clock):
+    def __init__(self, value: str = "2026-11-26T12:00:00Z"):
+        self.value = value
+
+    def now(self) -> str:
+        return self.value

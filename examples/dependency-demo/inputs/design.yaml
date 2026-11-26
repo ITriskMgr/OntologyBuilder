@@ -1,0 +1,47 @@
+# Ontology design specification, revision proposed for owner review (synthetic demo).
+id: ODS-001
+title: {en: Agent skill dependency core, fr: Noyau des dépendances de compétences d'agents}
+sections:
+  purpose_and_scope:
+    en: Support UC-001 for the fictional platform designer. Runtime observation is excluded.
+    fr: Soutenir UC-001 pour le concepteur fictif. L'observation à l'exécution est exclue.
+  conceptual_model:
+    glossary:
+      - {name: AgentRevision, en: A specific revision of an agent definition., fr: Une révision précise d'une définition d'agent.}
+      - {name: SkillRelease, en: A specific published release of a skill., fr: Une version publiée précise d'une compétence.}
+      - {name: declaresDependency, en: Directional - an agent revision declares that it requires a skill release., fr: "Orientée : une révision d'agent déclare qu'elle requiert une version de compétence."}
+      - {name: mentionsResource, en: A reference to a resource that asserts no dependency., fr: Une référence à une ressource qui n'affirme aucune dépendance.}
+    counterexamples:
+      - en: A background note that mentions skill S release 1 does not declare a dependency on it.
+        fr: Une note de contexte qui mentionne la version 1 de S ne déclare pas de dépendance envers elle.
+  formal_design:
+    namespace: opaque project IRIs minted on approval (OB_nnnnnnn)
+    modules: [core]
+    signatures:
+      - {name: AgentRevision, kind: class}
+      - {name: SkillRelease, kind: class}
+      - {name: declaresDependency, kind: object_property, domain: AgentRevision, range: SkillRelease, direction: agent revision -> skill release}
+      - {name: mentionsResource, kind: object_property, note: no domain or range; carries no dependency meaning}
+    expressivity: OWL 2 DL; no inverse properties; no disjointness in increment A
+  reuse_and_alignment:
+    en: No external vocabulary is imported in increment A.
+    fr: Aucun vocabulaire externe n'est importé dans l'incrément A.
+  evidence_and_review:
+    en: Documented evidence from registered sources; restricted sources are cited by private pointer only.
+    fr: Preuves documentées tirées des sources enregistrées; les sources restreintes ne sont citées que par pointeur privé.
+  constraint_and_query_catalog:
+    - cq: CQ-001
+      graph: asserted fixture graph
+      regime: asserted
+      answer: exact unordered one-column row set
+      missing_data: a missing manifest gives unknown coverage, not zero dependencies
+  publication_and_maintenance:
+    en: Local release bundle only; remote publication needs a separate owner decision.
+    fr: Paquet de version local seulement; la publication distante exige une décision distincte du propriétaire.
+decisions:
+  - id: DEC-001
+    text:
+      en: Model AgentRevision, SkillRelease and a directional declaresDependency; keep mentionsResource distinct.
+      fr: Modéliser AgentRevision, SkillRelease et une propriété orientée declaresDependency; garder mentionsResource distincte.
+trace:
+  - {requirement: R-001, decision: DEC-001, cq: CQ-001}

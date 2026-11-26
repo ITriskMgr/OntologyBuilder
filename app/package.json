@@ -1,0 +1,18 @@
+{
+  "name": "ontologybuilder-ai-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop shell for OntologyBuilder AI (increment A, offline walking skeleton)",
+  "main": "out/main.js",
+  "scripts": {
+    "build": "tsc && node scripts/copy-assets.js",
+    "start": "npm run build && electron .",
+    "smoke": "npm run build && OBAI_SMOKE=1 electron .",
+    "i18n-check": "node scripts/i18n-check.js"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "electron": "45.5.0",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run every increment A check from a clean checkout:
+#   engine tests, the offline demo inside a network-denying sandbox with an empty
+#   environment, bundle verification, source-folder integrity and the Electron smoke test.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+[[ -x .venv/bin/obai ]] || scripts/setup.sh
+[[ -d app/node_modules || ! -f app/package-lock.json ]] || scripts/setup.sh
+fail() { echo "CHECK FAILED: $*" >&2; exit 1; }
+src_snapshot() { find examples/dependency-demo -type f -print0 | sort -z | xargs -0 stat -f '%N %m %z' | shasum -a 256; }
+mkdir -p "$ROOT/workspace/check"
+BEFORE="$(src_snapshot)"
+
+echo "== 1/5 engine tests (pytest)"
+(cd engine && ../.venv/bin/pytest -q -p no:cacheprovider) || fail "engine tests"
+
+echo "== 2/5 offline demo: sandbox-exec (network denied) + env -i (no credentials)"
+OUT="$ROOT/workspace/check/demo-project"
+/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+  /usr/bin/env -i PATH=/usr/bin:/bin HOME="$HOME" OBAI_DEMO_DIR="$OUT" /bin/bash scripts/demo.sh \
+  > "$ROOT/workspace/check/demo.log" 2>&1 || { tail -30 "$ROOT/workspace/check/demo.log"; fail "sandboxed demo"; }
+echo "   demo log: workspace/check/demo.log"
+
+echo "== 3/5 consumer verification of the bundle"
+.venv/bin/obai --json release verify "$OUT/releases/0.1.0" > "$ROOT/workspace/check/verify.json" || fail "bundle verify"
+if grep -rq -e "CANARY-OBAI" -e "/Users/" "$OUT/releases/0.1.0"; then fail "restricted text or local path in bundle"; fi
+echo "   verify report: workspace/check/verify.json"
+
+echo "== 4/5 example sources untouched"
+[[ "$(src_snapshot)" == "$BEFORE" ]] || fail "example sources changed"
+
+echo "== 5/5 Electron shell smoke test"
+if [[ -f app/package.json ]]; then
+  (cd app && npm run -s i18n-check && npx tsc --noEmit && OBAI_SMOKE_OUT="$ROOT/workspace/check/smoke.json" npm run -s smoke) \
+    || fail "electron smoke"
+  echo "   smoke report: workspace/check/smoke.json"
+else
+  echo "   skipped: app/ not present"
+fi
+echo "ALL CHECKS PASSED"

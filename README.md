@@ -1,0 +1,22 @@
+# OntologyBuilder AI
+
+Local macOS tool that turns registered sources into an owner-approved OWL ontology, with competency questions executed as exact-answer SPARQL tests and a release bundle a consumer can verify. Electron shell + Python engine; the engine is also usable headless (`obai`).
+
+**Status: increment A, offline walking skeleton (0.1.x).** Not released. Licence not chosen yet. Do not use for real ontologies.
+
+## Quick start (macOS, Python 3.12, Node)
+```bash
+scripts/setup.sh                 # venv + pinned deps; npm ci for the shell (network needed once)
+scripts/demo.sh                  # part 7 dependency demo, offline, scripted fixture owner
+scripts/demo.sh --interactive    # same, but you approve in the terminal by typing the digest
+scripts/check.sh                 # all checks: tests, sandboxed offline demo, verify, Electron smoke
+cd app && npm start              # desktop shell: open the example, approve with Touch ID, build/check/release
+```
+
+The demo data is **synthetic** (original EN/FR text in `examples/dependency-demo/`) and extraction uses a **recorded provider** (hand-authored responses, not a language model). Both are labelled in every project, run record and release manifest.
+
+## Documents
+- `AGENTS.md` — rules for anyone (human or agent) changing the code.
+- `docs/spec/` — product specification (rev 0.2) with the owner's 0.1 baseline.
+- `docs/handoff/increment-A.md` — what increment A delivers, evidence, limits and the proposed increment B.
+- `CHANGELOG.md`, `BACKLOG.md`.

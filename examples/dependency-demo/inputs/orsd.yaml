@@ -1,0 +1,38 @@
+# ORSD for the synthetic dependency demo (original fixture content).
+id: ORSD
+decision:
+  en: Decide which exact skill release each agent revision depends on before deploying it.
+  fr: Décider de quelle version exacte d'une compétence dépend chaque révision d'agent avant son déploiement.
+consumer:
+  id: CONS-001
+  name:
+    en: Agent platform designer (fictional role) checking declared dependencies
+    fr: Concepteur de plateforme d'agents (rôle fictif) qui vérifie les dépendances déclarées
+use_cases:
+  - id: UC-001
+    rank: 1
+    consumer: CONS-001
+    text:
+      en: The designer can list the exact skill release declared by an agent revision.
+      fr: Le concepteur peut lister la version exacte de compétence déclarée par une révision d'agent.
+    requirements: [R-001]
+    cqs: [CQ-001]
+    answer_type: unordered set of skill release IRIs
+requirements:
+  - id: R-001
+    priority: must
+    status: accepted
+    acceptance: test:CQ-001
+    text:
+      en: A declared dependency must be distinguishable from a mere mention of a skill release.
+      fr: Une dépendance déclarée doit se distinguer d'une simple mention d'une version de compétence.
+nonfunctional:
+  - id: NFR-001
+    text: {en: Labels and definitions in English and French., fr: Libellés et définitions en anglais et en français.}
+languages: [en, fr]
+excluded_questions:
+  - en: Whether an agent actually loaded a skill at run time (observed runs are out of scope).
+    fr: Si un agent a réellement chargé une compétence à l'exécution (les exécutions observées sont hors portée).
+governance:
+  approval: single owner approves by group
+  identifiers: opaque, minted on approval

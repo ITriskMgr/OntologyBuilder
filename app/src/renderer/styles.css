@@ -1,0 +1,86 @@
+:root {
+  --paper: #f4efe3;
+  --paper-2: #ebe4d2;
+  --ink: #1d2a2a;
+  --ink-soft: #52605e;
+  --rule: #c9bfa6;
+  --teal: #0f5c5a;
+  --teal-dark: #0a3f3e;
+  --amber: #b4570a;
+  --amber-bg: #fbe9c9;
+  --red: #9b1c1c;
+  --red-bg: #f8dcd6;
+  --green: #2d6a3a;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font: 15px/1.5 var(--serif);
+  background-image: repeating-linear-gradient(0deg, transparent 0 31px, rgba(0,0,0,.03) 31px 32px);
+}
+.masthead {
+  display: flex; justify-content: space-between; align-items: flex-end;
+  padding: 18px 32px 10px; border-bottom: 3px double var(--ink);
+}
+.brand { display: flex; align-items: baseline; gap: 14px; }
+h1 { margin: 0; font-size: 30px; letter-spacing: .02em; font-weight: 700; }
+.ver { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); border: 1px solid var(--rule); padding: 1px 7px; }
+.origin {
+  background: var(--ink); color: var(--paper); padding: 6px 32px;
+  font-family: var(--mono); font-size: 12px; letter-spacing: .04em;
+}
+.origin b { color: #f2c46d; font-weight: 600; text-transform: uppercase; margin-right: 8px; }
+.fixture {
+  background: var(--amber-bg); color: var(--amber); border-bottom: 2px solid var(--amber);
+  padding: 8px 32px; font-weight: 700;
+}
+.errorbox {
+  background: var(--red-bg); color: var(--red); border-bottom: 2px solid var(--red);
+  padding: 8px 32px; font-family: var(--mono); font-size: 13px;
+}
+main { max-width: 1040px; margin: 0 auto; padding: 20px 32px 60px; }
+.actions { display: flex; gap: 10px; margin-bottom: 18px; }
+.card {
+  background: rgba(255,255,255,.45); border: 1px solid var(--rule); border-left: 6px solid var(--teal);
+  padding: 14px 20px 16px; margin-bottom: 18px;
+}
+.card h2 {
+  margin: 0 0 10px; font-size: 13px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .14em; color: var(--teal-dark);
+}
+button {
+  font: 600 14px var(--serif); padding: 7px 16px; cursor: pointer;
+  border: 2px solid var(--ink); background: var(--paper-2); color: var(--ink);
+}
+button.primary { background: var(--teal); border-color: var(--teal-dark); color: #fff; }
+button.ghost { background: transparent; }
+button:hover:not(:disabled) { box-shadow: 3px 3px 0 var(--ink); transform: translate(-1px, -1px); }
+button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.checklist { list-style: none; padding: 0; margin: 0 0 10px; columns: 2; }
+.checklist li { padding: 2px 0; }
+.checklist li::before { content: "☐"; margin-right: 8px; color: var(--ink-soft); font-family: var(--mono); }
+.checklist li.done::before { content: "☑"; color: var(--green); }
+.checklist li.done { color: var(--ink); }
+.checklist li:not(.done) { color: var(--ink-soft); }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; margin: 0; }
+dl.facts dt { color: var(--ink-soft); }
+dl.facts dd { margin: 0; font-family: var(--mono); font-size: 13px; }
+.digest { font-family: var(--mono); background: var(--paper-2); padding: 1px 6px; border: 1px solid var(--rule); }
+.pill { font-size: 12px; font-weight: 700; padding: 1px 8px; border: 1px solid; text-transform: uppercase; letter-spacing: .06em; }
+.pill.approved { color: var(--green); border-color: var(--green); }
+.pill.in_review { color: var(--amber); border-color: var(--amber); }
+table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 14px; }
+th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--ink-soft); border-bottom: 2px solid var(--ink); padding: 4px 8px; }
+td { padding: 4px 8px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+td.mono { font-family: var(--mono); font-size: 12px; }
+.ok { color: var(--green); font-weight: 700; }
+.bad { color: var(--red); font-weight: 700; }
+.steps { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.step { border: 1px solid var(--rule); padding: 3px 12px; font-family: var(--mono); font-size: 12px; }
+.step.running { border-color: var(--amber); color: var(--amber); }
+.step.done { border-color: var(--green); color: var(--green); }
+.step.failed { border-color: var(--red); color: var(--red); }
+.muted { color: var(--ink-soft); }
