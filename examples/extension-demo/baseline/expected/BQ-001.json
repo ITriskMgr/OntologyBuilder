@@ -1,0 +1,5 @@
+{
+  "question": "Which skill is skill S release 2 a release of?",
+  "oracle": {"kind": "rows", "columns": ["skill"], "ordered": false},
+  "expect": {"rows": [["https://example.org/fixture/skillS"]]}
+}

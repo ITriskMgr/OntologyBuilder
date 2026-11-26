@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.12 — 2026-11-26 — Increment B round 2, item 5: extension mode (B exit criterion)
+- `obai baseline add|inspect`: a baseline is a pinned, read-only dependency (role `baseline`) with its own queries, fixtures and expected answers pinned beside it; the inventory lists IRIs, counts, import closure, constructs the table model cannot round-trip (they make it an unowned module that is never regenerated) and downstream queries.
+- QA-BASELINE-01: the baseline's own queries are rerun against baseline + extension; a changed answer fails only this check.
+- `propose_term` (`obai proposal add`, `POST /api/proposals`, MCP `propose_term`): author a proposal directly with source-block evidence; it stays proposed until the owner approves. MCP also gets `inspect_import`.
+- Extension terms reuse baseline IRIs (here `skillcat:SC_0000002`); reusing an undeclared IRI, minting in the baseline namespace or a changed baseline companion are refused.
+- `scripts/demo-extension.sh` (synthetic skill-catalogue baseline in `examples/extension-demo/`); `check.sh` now runs the releases and extension demos in the offline sandbox and verifies all five bundles.
+
 ## 0.1.11 — 2026-11-26 — Increment B round 2, item 4: oracle kinds, releases 2–3, compatibility
 - CQ oracle kinds: unordered or ordered rows, ASK (boolean), count with an explicit numeric tolerance; a wrong query kind is an execution error.
 - `obai version set`; each release records its parent and ships `compatibility.json`: terms removed or logically changed (type, domain, range, superclass/superproperty) and changed answers to the parent's own consumer queries are breaking; new terms additive; labels, definitions, translation and governance annotations editorial.

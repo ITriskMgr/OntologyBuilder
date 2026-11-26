@@ -27,7 +27,8 @@ def fired(rep):
     return {c["id"]: c["status"] for c in rep["gate"]["checks"] if c["status"] != "pass"}
 
 
-BASE = {"QA-SHACL-03": "not_applicable"}  # the demo has no hand-written shapes
+BASE = {"QA-SHACL-03": "not_applicable",  # the demo has no hand-written shapes
+        "QA-BASELINE-01": "not_applicable"}  # and no baseline (extension mode is tested in test_extension.py)
 
 
 def test_clean_demo_passes_every_check(built):
@@ -90,7 +91,7 @@ def test_hand_written_shape_on_fixtures(built):
         "<https://example.org/shape/AgentNeedsLabel-p> sh:path <http://www.w3.org/2000/01/rdf-schema#label> ;"
         " sh:minCount 1 .\n")
     rep = built.check()
-    assert fired(rep) == {"QA-SHACL-03": "fail"}
+    assert fired(rep) == {"QA-SHACL-03": "fail", "QA-BASELINE-01": "not_applicable"}
 
 
 def test_wrong_accepted_oracle_fails_cq_check(built):

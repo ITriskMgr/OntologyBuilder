@@ -1,0 +1,19 @@
+id: ODS-001
+title: {en: Agent dependency extension of the skill catalogue, fr: Extension des dépendances d'agents du catalogue de compétences}
+sections:
+  purpose_and_scope:
+    en: Additive module beside the unchanged skill catalogue 1.0.0 (pinned baseline).
+    fr: Module additif à côté du catalogue de compétences 1.0.0 inchangé (référence épinglée).
+  formal_design:
+    namespace: https://example.org/agentdep/ (the baseline namespace is never used for new IDs)
+    modules: [core]
+    reuse: sc:SC_0000002 (skill release) is reused as the range of declaresDependency
+  reuse_and_alignment:
+    en: The skill catalogue is a read-only pinned dependency; its restriction axioms are preserved as is.
+    fr: Le catalogue est une dépendance épinglée en lecture seule; ses axiomes de restriction sont conservés tels quels.
+decisions:
+  - id: DEC-001
+    text: {en: Reuse the baseline skill release class instead of minting one., fr: Réutiliser la classe de version du catalogue au lieu d'en créer une.}
+trace:
+  - {requirement: R-001, decision: DEC-001, cq: CQ-001}
+  - {requirement: R-002, decision: DEC-001, cq: QA-BASELINE-01}

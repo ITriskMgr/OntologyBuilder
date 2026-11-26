@@ -1,0 +1,30 @@
+# Skill catalogue 1.0.0: original synthetic baseline ontology for OntologyBuilder AI tests. CC0-1.0.
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix sc: <https://example.org/skillcat/> .
+
+<https://example.org/skillcat/ontology> a owl:Ontology ;
+    owl:versionIRI <https://example.org/skillcat/1.0.0/ontology> ;
+    owl:versionInfo "1.0.0" ;
+    rdfs:label "Skill catalogue"@en , "Catalogue de compétences"@fr .
+
+skos:definition a owl:AnnotationProperty .
+
+sc:SC_0000001 a owl:Class ;
+    rdfs:label "skill"@en , "compétence"@fr ;
+    skos:definition "A reusable capability that agents can use."@en ,
+        "Capacité réutilisable que des agents peuvent employer."@fr .
+
+sc:SC_0000002 a owl:Class ;
+    rdfs:label "skill release"@en , "version de compétence"@fr ;
+    skos:definition "A published, immutable release of a skill."@en ,
+        "Version publiée et immuable d'une compétence."@fr ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty sc:SC_0000003 ; owl:someValuesFrom sc:SC_0000001 ] .
+
+sc:SC_0000003 a owl:ObjectProperty ;
+    rdfs:label "release of"@en , "version de"@fr ;
+    skos:definition "Relates a skill release to the skill it releases."@en ,
+        "Relie une version de compétence à la compétence qu'elle publie."@fr ;
+    rdfs:domain sc:SC_0000002 ;
+    rdfs:range sc:SC_0000001 .

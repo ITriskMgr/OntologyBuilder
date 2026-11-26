@@ -1,0 +1,4 @@
+@prefix sc: <https://example.org/skillcat/> .
+@prefix f: <https://example.org/fixture/> .
+f:skillS a sc:SC_0000001 .
+f:skillS_release2 a sc:SC_0000002 ; sc:SC_0000003 f:skillS .

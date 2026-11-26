@@ -1,0 +1,2 @@
+PREFIX f: <https://example.org/fixture/>
+SELECT DISTINCT ?release WHERE { f:agentA_revision1 {{declaresDependency}} ?release . }

@@ -1,0 +1,11 @@
+payload:
+  kind: object_property
+  name: declaresDependency
+  labels: {en: declares dependency, fr: "déclare une dépendance"}
+  definitions:
+    en: Relates an agent revision to a skill release it declares it requires.
+    fr: "Relie une révision d'agent à une version de compétence qu'elle déclare requérir."
+  domain: P-0001
+  range: https://example.org/skillcat/SC_0000002   # reused from the baseline, not minted
+evidence:
+  - {source: SRC-001, block: 4, relation: supports}

@@ -370,6 +370,48 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
     def _load_proposals(self) -> list[dict]:
         return [self.store.read_yaml(p) for p in self.store.list("src/proposals", ".yaml")]
 
+    def propose_term(self, payload: dict, *, evidence: list[dict] | None = None, group: str = "terms/core",
+                     by: str = "caller", request_id: str, expected_revision: int | None = None) -> dict:
+        """Author a proposal directly (owner, editor or agent). It stays proposed until the owner approves.
+
+        payload: kind (class|object_property), name, labels, definitions, optional translation, parent,
+        domain, range (proposal IDs or IRIs declared in a locked import).
+        evidence: [{"source": "SRC-001", "block": n, "relation": "supports|contradicts|context"}].
+        """
+        for k in ("kind", "name", "labels", "definitions"):
+            if k not in payload:
+                raise ObaiError("schema_validation", f"a proposal needs {k}")
+        if payload["kind"] not in ("class", "object_property"):
+            raise ObaiError("unsupported_construct", "increment B proposes classes and object properties only")
+        if not {"en"} <= set(payload["labels"]):
+            raise ObaiError("schema_validation", "labels need at least en")
+        rows = {r["source_id"]: r for r in self.sources()}
+        evs = []
+        for ev in evidence or []:
+            r = rows.get(ev["source"])
+            if r is None:
+                raise ObaiError("not_found", f"no source {ev['source']}")
+            block = next((b for b in self._blocks(r["source_id"], int(r["revision"])) if b["block"] == ev["block"]), None)
+            if block is None:
+                raise ObaiError("not_found", f"{ev['source']} has no block {ev['block']}")
+            evs.append({"anchor": S.anchor_for(r["source_id"], int(r["revision"]), r["sha256"], block),
+                        "relation": ev.get("relation", "supports"), "kind": "documented",
+                        "quote_policy": "private-pointer" if S.is_restricted(r) else "quote-internal"})
+        names = {p["revisions"][-1]["payload"]["name"] for p in self._load_proposals()}
+        if payload["name"] in names:
+            raise ObaiError("conflict", f"a proposal named {payload['name']} exists; revise it instead")
+
+        def fn(tx):
+            pid = _next_id([p["id"] for p in self._load_proposals()], "P")
+            prop = {"id": pid, "group": group, "revisions": []}
+            clean = {k: payload[k] for k in ("kind", "name", "labels", "definitions", "translation", "parent",
+                                             "domain", "range") if payload.get(k) is not None}
+            clean.setdefault("translation", {})
+            self._add_revision(prop, clean, evs, {"manual": by})
+            tx.write_yaml(f"src/proposals/{pid}.yaml", prop)
+            return {"proposal": pid, "revision": 1, "status": "proposed"}
+        return self.mutate("proposal.add", request_id, expected_revision, fn)
+
     def revise_proposal(self, pid: str, changes: dict, *, by: str = "caller", request_id: str,
                         expected_revision: int | None = None) -> dict:
         """Propose a new revision (any caller may propose; only the owner approves)."""
@@ -650,8 +692,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
                         sc.get("expect_status", "passed") == "passed" and None not in b.values():
                     fixtures.append(self.materialize(content["fixtures"][sc["fixture"]], b))
         terms = [self.config()["base_iri"] + r["id"] for r in self.ids()]
-        gate = quality.run_gate(self, self.release_graph(), terms, report, inject=inject, fixtures=fixtures,
-                                import_problems=self.import_problems())
+        graph = self.release_graph()
+        gate = quality.run_gate(self, graph, terms, report, inject=inject, fixtures=fixtures,
+                                import_problems=self.import_problems(),
+                                baseline_results=self.baseline_query_results(graph + "\n" + inject))
         report["gate"] = gate
         report["ok"] = bool(report["ok"] and gate["ok"])
         _atomic_write(self.store.path(QUALITY_OUT), pretty_json(report))
@@ -713,6 +757,8 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
                                    "ontology/shapes.ttl": self.store.read_bytes(SHAPES_OUT)}
         for e in self.lock():
             files[e["file"]] = self.store.read_bytes(e["file"])
+            for c in e.get("companions", []):
+                files[c["file"]] = self.store.read_bytes(c["file"])
         if self.lock():
             files["catalog-v001.xml"] = self.catalog_xml()
         expected = {}

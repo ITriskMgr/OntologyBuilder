@@ -1,0 +1,27 @@
+id: ORSD
+decision:
+  en: Record which skill-catalogue release each agent revision depends on, without changing the catalogue.
+  fr: Consigner de quelle version du catalogue de compétences dépend chaque révision d'agent, sans modifier le catalogue.
+consumer:
+  id: CONS-001
+  name: {en: Agent platform designer (fictional role), fr: Concepteur de plateforme d'agents (rôle fictif)}
+use_cases:
+  - id: UC-001
+    rank: 1
+    consumer: CONS-001
+    text: {en: List the skill releases an agent revision declares., fr: Lister les versions de compétences déclarées par une révision d'agent.}
+    requirements: [R-001, R-002]
+    cqs: [CQ-001]
+requirements:
+  - id: R-001
+    priority: must
+    status: accepted
+    acceptance: test:CQ-001
+    text: {en: Reuse the catalogue's skill release class; never mint a duplicate., fr: Réutiliser la classe de version du catalogue; ne jamais en créer de doublon.}
+  - id: R-002
+    priority: must
+    status: accepted
+    acceptance: test:QA-BASELINE-01
+    text: {en: The catalogue's own query answers stay unchanged., fr: Les réponses aux requêtes du catalogue restent inchangées.}
+languages: [en, fr]
+mode: extension

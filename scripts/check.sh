@@ -9,7 +9,7 @@ cd "$ROOT"
 [[ -f .tools/robot/$(sed -n 's/^version=//p' tools/robot.lock)/robot.jar ]] || scripts/setup.sh
 [[ -d app/node_modules || ! -f app/package-lock.json ]] || scripts/setup.sh
 fail() { echo "CHECK FAILED: $*" >&2; exit 1; }
-src_snapshot() { find examples/dependency-demo -type f -print0 | sort -z | xargs -0 stat -f '%N %m %z' | shasum -a 256; }
+src_snapshot() { find examples -type f -print0 | sort -z | xargs -0 stat -f '%N %m %z' | shasum -a 256; }
 mkdir -p "$ROOT/workspace/check"
 BEFORE="$(src_snapshot)"
 
@@ -23,10 +23,21 @@ OUT="$ROOT/workspace/check/demo-project"
   > "$ROOT/workspace/check/demo.log" 2>&1 || { tail -30 "$ROOT/workspace/check/demo.log"; fail "sandboxed demo"; }
 echo "   demo log: workspace/check/demo.log"
 
+for script in demo-releases demo-extension; do
+  /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+    /usr/bin/env -i PATH=/usr/bin:/bin HOME="$HOME" OBAI_DEMO_DIR="$OUT" OBAI_EXT_DIR="$ROOT/workspace/check/extension-project" \
+    /bin/bash "scripts/$script.sh" > "$ROOT/workspace/check/$script.log" 2>&1 \
+    || { tail -30 "$ROOT/workspace/check/$script.log"; fail "sandboxed $script"; }
+  echo "   $script log: workspace/check/$script.log"
+done
+
 echo "== 3/5 consumer verification of the bundle"
-.venv/bin/obai --json release verify "$OUT/releases/0.1.0" > "$ROOT/workspace/check/verify.json" || fail "bundle verify"
-if grep -rq -e "CANARY-OBAI" -e "/Users/" "$OUT/releases/0.1.0"; then fail "restricted text or local path in bundle"; fi
-echo "   verify report: workspace/check/verify.json"
+for v in 0.1.0 0.2.0 0.3.0; do
+  .venv/bin/obai --json release verify "$OUT/releases/$v" > "$ROOT/workspace/check/verify-$v.json" || fail "bundle verify $v"
+done
+.venv/bin/obai --json release verify "$ROOT/workspace/check/extension-project/releases/0.1.0" > "$ROOT/workspace/check/verify-extension.json" || fail "extension bundle verify"
+if grep -rq -e "CANARY-OBAI" -e "/Users/" "$OUT/releases" "$ROOT/workspace/check/extension-project/releases"; then fail "restricted text or local path in a bundle"; fi
+echo "   verify reports: workspace/check/verify-*.json"
 
 echo "== 4/5 example sources untouched"
 [[ "$(src_snapshot)" == "$BEFORE" ]] || fail "example sources changed"

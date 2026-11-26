@@ -58,6 +58,14 @@ def _tools(svc) -> dict[str, tuple[str, dict, Callable[[dict], Any], str]]:
                                    request_id=a.get("request_id") or f"mcp-{uuid.uuid4().hex[:12]}",
                                    expected_revision=a.get("expected_revision"))
 
+    def propose_term(a):
+        return svc.propose_term(a["payload"], evidence=a.get("evidence"), group=a.get("group", "terms/core"),
+                                by="mcp-agent", request_id=a.get("request_id") or f"mcp-{uuid.uuid4().hex[:12]}",
+                                expected_revision=a.get("expected_revision"))
+
+    def inspect_import(a):
+        return svc.inspect_import(a["import_id"])
+
     def run_checks(_a):
         build = svc.build()
         rep = svc.check()
@@ -92,6 +100,14 @@ def _tools(svc) -> dict[str, tuple[str, dict, Callable[[dict], Any], str]]:
                              obj({"proposal": {"type": "string"}, "labels": LANG, "definitions": LANG,
                                   "request_id": {"type": "string"}, "expected_revision": {"type": "integer"}},
                                  ["proposal"]), propose_revision, "propose"),
+        "propose_term": ("Propose a new class or object property (payload: kind, name, labels, definitions, optional "
+                         "parent/domain/range; evidence: source + block). It stays proposed until the owner approves.",
+                         obj({"payload": {"type": "object"}, "evidence": {"type": "array"}, "group": {"type": "string"},
+                              "request_id": {"type": "string"}, "expected_revision": {"type": "integer"}}, ["payload"]),
+                         propose_term, "propose"),
+        "inspect_import": ("Read-only inventory of a locked import or baseline (IRIs, counts, unsupported constructs, "
+                           "downstream queries).", obj({"import_id": {"type": "string"}}, ["import_id"]), inspect_import,
+                           "read"),
         "run_checks": ("Rebuild the approved ontology and run every competency-question scenario.",
                        obj({}), run_checks, "validate"),
         "preview_release": ("What a release would contain now (no files are written to releases/).",

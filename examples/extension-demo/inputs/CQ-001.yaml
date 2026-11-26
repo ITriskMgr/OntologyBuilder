@@ -1,0 +1,14 @@
+id: CQ-001
+question:
+  en: "Which skill releases does agent A revision 1 declare?"
+  fr: "Quelles versions de compétences la révision 1 de l'agent A déclare-t-elle ?"
+owner: project owner
+use_cases: [UC-001]
+requirements: [R-001]
+regime: asserted
+bindings: {AgentRevision: P-0001, declaresDependency: P-0002}
+oracle: {kind: rows, columns: [release], ordered: false}
+scenarios:
+  - id: positive
+    fixture: positive.ttl
+    expect: {rows: [["https://example.org/fixture/skillS_release2"]]}

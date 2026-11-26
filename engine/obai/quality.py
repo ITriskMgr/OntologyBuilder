@@ -10,6 +10,7 @@
     QA-SHACL-02   generated language shapes (label and definition in every project language)   error
     QA-SHACL-03   hand-written shapes (shapes/*.ttl) on every positive CQ fixture          error
     QA-IMPORT-01  import lock: each locked file matches its checksum and the design      error
+    QA-BASELINE-01 a baseline's own queries keep their answers beside the extension     error
 
 Status: pass | fail | not_run | inconclusive | not_applicable. A required (error) check that
 is not_run or inconclusive blocks a release just like a failure. A reasoner timeout is
@@ -55,6 +56,7 @@ CHECKS = {
     "QA-SHACL-02": ("Language shapes", "error"),
     "QA-SHACL-03": ("Hand-written shapes on CQ fixtures", "error"),
     "QA-IMPORT-01": ("Import lock checksums", "error"),
+    "QA-BASELINE-01": ("Baseline queries unchanged beside the extension", "error"),
 }
 
 
@@ -162,7 +164,8 @@ def _shacl(data: rdflib.Graph, shapes_ttl: str) -> list[str]:
 
 # ----------------------------------------------------------------------------- the gate
 def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inject: str = "",
-             fixtures: list[str] | None = None, import_problems: list[str] | None = None) -> dict:
+             fixtures: list[str] | None = None, import_problems: list[str] | None = None,
+             baseline_results: list[dict] | None = None) -> dict:
     """Run every check. `inject` (tests only) is extra Turtle merged into the release graph."""
     cfg = svc.config()
     gov = cfg["base_iri"] + "gov/"
@@ -249,6 +252,11 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
 
     imp = import_problems or []
     checks.append(result("QA-IMPORT-01", "fail" if imp else "pass", "", imp))
+    if not baseline_results:
+        checks.append(result("QA-BASELINE-01", "not_applicable", "no baseline in the import lock"))
+    else:
+        bad = [f"{b['query']}: {b['status']} ({b['detail']})" for b in baseline_results if b["status"] != "passed"]
+        checks.append(result("QA-BASELINE-01", "fail" if bad else "pass", "", bad))
 
     blocking = [c["id"] for c in checks if c["severity"] == "error" and c["status"] in ("fail", "not_run", "inconclusive")]
     return {"ok": not blocking, "blocking": blocking, "checks": checks, "robot": tc["version"] if tc["ok"] else None}

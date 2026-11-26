@@ -93,6 +93,16 @@ def create_app(state: EngineState) -> FastAPI:
         svc = state.svc()
         return {"lock": svc.lock(), "problems": svc.import_problems()}
 
+    @app.get("/api/imports/{import_id}/inventory")
+    def inventory(import_id: str):
+        return state.svc().inspect_import(import_id)
+
+    @app.post("/api/proposals")
+    async def propose(request: Request):
+        b = await request.json()
+        return state.svc().propose_term(b["payload"], evidence=b.get("evidence"), group=b.get("group", "terms/core"),
+                                        by="api", request_id=b["request_id"], expected_revision=b.get("expected_revision"))
+
     @app.get("/api/proposals")
     def proposals():
         return state.svc().proposal_states()

@@ -1,0 +1,9 @@
+payload:
+  kind: class
+  name: AgentRevision
+  labels: {en: agent revision, fr: "révision d'agent"}
+  definitions:
+    en: A specific revision of an agent definition.
+    fr: "Une révision précise d'une définition d'agent."
+evidence:
+  - {source: SRC-001, block: 4, relation: supports}

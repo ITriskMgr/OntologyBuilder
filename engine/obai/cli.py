@@ -155,6 +155,18 @@ def cmd_version(args):
     return svc.set_version(args.value, **_w(args, svc))
 
 
+def cmd_baseline(args):
+    svc = _svc(args)
+    if args.action == "inspect":
+        return svc.inspect_import(args.target)
+    d = Path(args.target)
+    onts = sorted(d.glob("*.ttl"))
+    if len(onts) != 1:
+        raise ObaiError("invalid_request", "the baseline folder must hold exactly one .ttl ontology at its top level")
+    return svc.add_import(str(onts[0]), import_id=args.id, version=args.version, license=args.license, role="baseline",
+                          companions_dir=str(d), **_w(args, svc))
+
+
 def cmd_extract(args):
     from .provider import RecordedProvider
     svc = _svc(args)
@@ -169,6 +181,10 @@ def cmd_proposals(args):
 
 def cmd_proposal(args):
     svc = _svc(args)
+    if args.action == "add":
+        spec = yaml.safe_load(Path(args.id).read_text(encoding="utf-8"))
+        return svc.propose_term(spec["payload"], evidence=spec.get("evidence"), group=spec.get("group", "terms/core"),
+                                by="cli", **_w(args, svc))
     changes: dict = {}
     for flag, key in ((args.label, "labels"), (args.definition, "definitions"), (args.translation, "translation")):
         for item in flag or []:
@@ -334,6 +350,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("value", nargs="?")
     p.set_defaults(fn=cmd_version)
 
+    p = sub.add_parser("baseline", help="extension mode: register a read-only baseline folder, or inspect it")
+    p.add_argument("action", choices=["add", "inspect"])
+    p.add_argument("target", help="baseline folder (add) or import ID (inspect)")
+    p.add_argument("--id")
+    p.add_argument("--version")
+    p.add_argument("--license", default="unknown")
+    p.set_defaults(fn=cmd_baseline)
+
     p = sub.add_parser("extract", help="run term extraction with a provider")
     p.add_argument("--provider", default="recorded")
     p.add_argument("--recording", required=True)
@@ -343,8 +367,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_proposals)
 
     p = sub.add_parser("proposal", help="propose a revision (any caller); approval stays with the owner")
-    p.add_argument("action", choices=["revise"])
-    p.add_argument("id")
+    p.add_argument("action", choices=["revise", "add"])
+    p.add_argument("id", help="proposal ID (revise) or YAML file with payload and evidence (add)")
     p.add_argument("--label", action="append", metavar="LANG=TEXT")
     p.add_argument("--definition", action="append", metavar="LANG=TEXT")
     p.add_argument("--translation", action="append", metavar="LANG=STATUS")

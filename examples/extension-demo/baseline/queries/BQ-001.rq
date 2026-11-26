@@ -1,0 +1,3 @@
+PREFIX sc: <https://example.org/skillcat/>
+PREFIX f: <https://example.org/fixture/>
+SELECT ?skill WHERE { f:skillS_release2 sc:SC_0000003 ?skill . }
