@@ -42,6 +42,8 @@ def validate_response(resp: dict) -> None:
                 bad(f"candidate missing {k}")
         if c["kind"] not in KINDS:
             bad(f"unsupported kind {c['kind']}")
+        if "parent" in c and not (isinstance(c["parent"], str) and c["parent"].startswith(("http://", "https://"))):
+            bad("parent must be an absolute IRI")
         if c["confidence"] not in CONFIDENCE or c["relation"] not in RELATIONS:
             bad("bad confidence or relation")
         for field in ("labels", "definitions"):

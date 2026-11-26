@@ -1,0 +1,32 @@
+# OntologyBuilder Example Upper Vocabulary 0.1.0: original synthetic vocabulary written for
+# OntologyBuilder AI tests. CC0-1.0. Not BFO, not CCO, not any real upper ontology.
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix obuv: <https://example.org/obuv/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+<https://example.org/obuv/ontology> a owl:Ontology ;
+    owl:versionIRI <https://example.org/obuv/0.1.0/ontology> ;
+    owl:versionInfo "0.1.0" ;
+    rdfs:label "Example upper vocabulary"@en , "Vocabulaire supérieur d'exemple"@fr ;
+    dcterms:license <https://creativecommons.org/publicdomain/zero/1.0/> .
+
+skos:definition a owl:AnnotationProperty .
+dcterms:license a owl:AnnotationProperty .
+
+obuv:Artifact a owl:Class ;
+    rdfs:label "artifact"@en , "artefact"@fr ;
+    skos:definition "Something made and maintained by people or software."@en ,
+        "Chose produite et entretenue par des personnes ou des logiciels."@fr .
+
+obuv:ArtifactRevision a owl:Class ;
+    rdfs:subClassOf obuv:Artifact ;
+    rdfs:label "artifact revision"@en , "révision d'artefact"@fr ;
+    skos:definition "An identified, fixed state of an artifact."@en ,
+        "État identifié et figé d'un artefact."@fr .
+
+obuv:relatesTo a owl:ObjectProperty ;
+    rdfs:label "relates to"@en , "est lié à"@fr ;
+    skos:definition "A general relation between two artifacts."@en ,
+        "Relation générale entre deux artefacts."@fr .

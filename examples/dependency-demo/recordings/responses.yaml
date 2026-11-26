@@ -12,6 +12,7 @@ passages:
       candidates:
         - name: AgentRevision
           kind: class
+          parent: https://example.org/obuv/ArtifactRevision
           labels: {en: agent revision, fr: révision d'agent}
           definitions: {en: A specific revision of an agent definition., fr: Une révision précise d'une définition d'agent.}
           translation: {fr: attested-in-source}
@@ -28,6 +29,7 @@ passages:
       candidates:
         - name: SkillRelease
           kind: class
+          parent: https://example.org/obuv/ArtifactRevision
           labels: {en: skill release, fr: version de compétence}
           definitions: {en: A specific published release of a skill., fr: Une version publiée précise d'une compétence.}
           translation: {fr: attested-in-source}

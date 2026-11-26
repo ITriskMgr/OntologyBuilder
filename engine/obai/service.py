@@ -24,6 +24,7 @@ from . import sources as S
 from . import ownerkey
 from .authority import AUTHORITY_FIXTURE, AUTHORITY_SIGNED
 from .governance import GovernanceMixin
+from .imports import ImportsMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
 from .util import (Clock, FixedClock, ObaiError, digest, dump_yaml, load_yaml, pretty_json, sha256_bytes,
@@ -73,7 +74,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-class ApplicationService(GovernanceMixin):
+class ApplicationService(GovernanceMixin, ImportsMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
@@ -210,7 +211,8 @@ class ApplicationService(GovernanceMixin):
             data = dict(design)
             data.update({"revision": rev, "parent": f"{did}@{rev - 1}" if rev > 1 else None,
                          "orsd": {"revision": orsd["revision"], "digest": digest(orsd)},
-                         "corpus": {"digest": self.corpus_digest()}, "profile": self.config()["profile"]})
+                         "corpus": {"digest": self.corpus_digest()}, "profile": self.config()["profile"],
+                         "imports": self.lock_snapshot()})
             tx.write_yaml(f"design/revisions/{did}@{rev}.yaml", data)
             tx.write(f"design/revisions/{did}@{rev}.md", self._render_design(data))
             return {"design": did, "revision": rev, "digest": digest(data), "status": "in_review"}
@@ -308,6 +310,8 @@ class ApplicationService(GovernanceMixin):
                         ev = {"anchor": anchor, "relation": c["relation"], "kind": "documented",
                               "quote_policy": "private-pointer" if S.is_restricted(r) else "quote-internal"}
                         payload = {k: c[k] for k in ("kind", "name", "labels", "definitions")}
+                        if c.get("parent"):
+                            payload["parent"] = c["parent"]
                         payload["translation"] = c.get("translation", {})
                         for ref in ("domain", "range"):
                             if c.get(ref):
@@ -445,11 +449,18 @@ class ApplicationService(GovernanceMixin):
         props = {p["id"]: p for p in self._load_proposals()}
         states = {s["proposal"]: s for s in self.proposal_states()}
         member_ids = {m["proposal"] for m in shown}
+        external = self.declared_external_iris()
         for m in shown:
             payload = props[m["proposal"]]["revisions"][m["revision"] - 1]["payload"]
-            for ref in ("domain", "range"):
+            for ref in ("domain", "range", "parent"):
                 t = payload.get(ref)
-                if t and not self._is_external_ref(t) and t not in member_ids and states[t]["approved_revision"] is None:
+                if not t:
+                    continue
+                if self._is_external_ref(t):
+                    if t not in external:
+                        raise ObaiError("missing_dependency", f"{m['proposal']} {ref} {t} is not declared in any "
+                                                              "locked import")
+                elif t not in member_ids and states[t]["approved_revision"] is None:
                     raise ObaiError("missing_dependency", f"{m['proposal']} {ref} {t} is not approved")
         body = {"group": group,
                 "design": {"id": design["design"], "revision": design["revision"], "digest": design["digest"]},
@@ -506,6 +517,9 @@ class ApplicationService(GovernanceMixin):
         design = self.approved_design()
         if design is None:
             raise ObaiError("missing_dependency", "no approved design revision")
+        imp = self.import_problems()
+        if imp:
+            raise ObaiError("missing_dependency", "import lock problem; build stopped", imp)
         base, ver = cfg["base_iri"], cfg["version"]
         gov = base + "gov/"
         onto = base + "ontology/core"
@@ -519,6 +533,8 @@ class ApplicationService(GovernanceMixin):
         add(onto, RDFS + "label", lit(f"{cfg['name']} — core", "en"))
         add(onto, RDFS + "label", lit(f"{cfg['name']} — noyau", "fr"))
         add(onto, gov + "designRevision", lit(f"{design['design']}@{design['revision']} sha256:{design['digest']}"))
+        for e in self.lock():
+            add(onto, OWL + "imports", iri(e["version_iri"] or e["ontology_iri"]))
         add(SKOS + "definition", RDF_TYPE, iri(OWL + "AnnotationProperty"))  # OWL 2 DL: declare it
         for gp in GOV_PROPS:
             add(gov + gp, RDF_TYPE, iri(OWL + "AnnotationProperty"))
@@ -531,11 +547,13 @@ class ApplicationService(GovernanceMixin):
                 add(s, RDFS + "label", lit(text, lang))
             for lang, text in pl["definitions"].items():
                 add(s, SKOS + "definition", lit(text, lang))
-            for ref, pred in (("domain", RDFS + "domain"), ("range", RDFS + "range")):
+            parent_pred = RDFS + ("subClassOf" if pl["kind"] == "class" else "subPropertyOf")
+            for ref, pred in (("domain", RDFS + "domain"), ("range", RDFS + "range"), ("parent", parent_pred)):
                 if pl.get(ref):
-                    if pl[ref] not in iri_of:
+                    target = pl[ref] if self._is_external_ref(pl[ref]) else iri_of.get(pl[ref])
+                    if target is None:
                         raise ObaiError("missing_dependency", f"{t['proposal']} {ref} is not approved")
-                    add(s, pred, iri(iri_of[pl[ref]]))
+                    add(s, pred, iri(target))
             add(s, gov + "governanceStatus", lit("approved"))
             add(s, gov + "approvedBy", lit(e["reviewer"]["name"]))
             add(s, gov + "approvalAuthority", lit(e["reviewer"]["authority"]))
@@ -585,12 +603,6 @@ class ApplicationService(GovernanceMixin):
         """The graph the gate checks and the release ships: the built module plus locked imports."""
         return self.store.read_bytes(ONTOLOGY_OUT).decode("utf-8") + "".join(
             "\n" + t for t in self.locked_import_texts())
-
-    def locked_import_texts(self) -> list[str]:
-        return []
-
-    def import_problems(self) -> list[str]:
-        return []
 
     def check(self, inject: str = "") -> dict:
         """Run the full quality gate. `inject` is extra Turtle for defect-injection tests only."""
@@ -684,6 +696,10 @@ class ApplicationService(GovernanceMixin):
         shutil.rmtree(staging, ignore_errors=True)
         files: dict[str, bytes] = {"ontology/core.ttl": self.store.read_bytes(ONTOLOGY_OUT),
                                    "ontology/shapes.ttl": self.store.read_bytes(SHAPES_OUT)}
+        for e in self.lock():
+            files[e["file"]] = self.store.read_bytes(e["file"])
+        if self.lock():
+            files["catalog-v001.xml"] = self.catalog_xml()
         expected = {}
         accepted_cqs = self.accepted_cqs()
         for content in accepted_cqs:
@@ -725,7 +741,9 @@ class ApplicationService(GovernanceMixin):
             "cqs": [{"id": c["id"], "revision": c["revision"], "digest": c["digest"]} for c in accepted_cqs],
             "event_chain": self.chain_head(),
             "design": {"id": design["design"], "revision": design["revision"], "digest": design["digest"]},
-            "graph_digest": build["graph_digest"], "parent_release": parent, "dependency_lock": {"imports": []},
+            "graph_digest": build["graph_digest"], "parent_release": parent,
+            "dependency_lock": {"imports": [{k: e[k] for k in ("id", "version", "role", "ontology_iri", "version_iri",
+                                                                "file", "sha256", "license")} for e in self.lock()]},
             "approvals": {"events": [e["id"] for e in events], "authorities": authorities,
                           "owner_key_fingerprint": key["fingerprint"] if key else None, "signed": len(signed),
                           "approved_terms": build["approved_terms"], "notice": fixture_notice},

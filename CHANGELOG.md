@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.10 — 2026-11-26 — Increment B round 2, item 3: import lock
+- `obai import add|list`, `/api/imports`: an import is copied into `imports/` and pinned in `imports/lock.yaml` (ontology and version IRI, SHA-256, licence, role); the original is read once and never modified; an import namespace may not overlap the project's.
+- A submitted design snapshots the lock; its approval binds the checksums. Build stops with the dependency named on a missing or changed file, or when lock and approved design disagree (QA-IMPORT-01).
+- Terms may sit under imported classes (`parent`); external IRIs must be declared in a locked import. Build emits `owl:imports` and `rdfs:subClassOf`; the gate checks ontology + imports.
+- Bundles ship the locked files and `catalog-v001.xml`; manifests list the dependency lock.
+- Example: an original synthetic upper vocabulary, `examples/dependency-demo/imports/obuv-0.1.0.ttl` (CC0).
+
 ## 0.1.9 — 2026-11-26 — Increment B round 2, item 2: quality gate
 - ROBOT 1.9.11 (BSD-3-Clause) pinned in `tools/robot.lock` with its SHA-256; `setup.sh` downloads it to `.tools/` and refuses a mismatch; runs on the installed Java 17 (JRE bundling in D).
 - `obai check` runs the gate (`engine/obai/quality.py`): QA-REQ-01, QA-CQ-01, QA-REASON-01/02 (HermiT), QA-ELK-01, QA-PROFILE-01 (OWL 2 DL), QA-SHACL-01/02 (generated governance and language shapes, pyshacl 0.40.2), QA-SHACL-03 (hand-written shapes on positive CQ fixtures), QA-IMPORT-01. Missing toolchain → not_run, timeout → inconclusive; both block a release.

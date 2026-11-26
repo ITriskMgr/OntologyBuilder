@@ -41,6 +41,8 @@ def open_example(workspace: Path | str, owner: str = "Project owner") -> Path:
                         confidential=False, authority="primary", request_id="example-src1")
     svc.register_source(str(DEMO / "sources/background-note.md"), title="Background note", rights="identifiers-only",
                         confidential=True, authority="internal", request_id="example-src2")
+    svc.add_import(str(DEMO / "imports/obuv-0.1.0.ttl"), import_id="obuv", version="0.1.0", license="CC0-1.0",
+                   request_id="example-import")
     svc.submit_design(rd("inputs/design.yaml"), request_id="example-design")
     svc.run_extraction(RecordedProvider(DEMO / "recordings/term-extraction@1.json"), request_id="example-extract")
     return root

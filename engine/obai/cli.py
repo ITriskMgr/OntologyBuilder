@@ -140,6 +140,14 @@ def cmd_design(args):
                    design=d["design"], revision=d["revision"], digest=d["digest"])
 
 
+def cmd_import(args):
+    svc = _svc(args)
+    if args.action == "list":
+        return {"lock": svc.lock(), "problems": svc.import_problems()}
+    return svc.add_import(args.file, import_id=args.id, version=args.version, license=args.license, role=args.role,
+                          **_w(args, svc))
+
+
 def cmd_extract(args):
     from .provider import RecordedProvider
     svc = _svc(args)
@@ -301,6 +309,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--revision", type=int)
     p.add_argument("--rationale")
     p.set_defaults(fn=lambda a: cmd_design(_alias(a, "file", "id")))
+
+    p = sub.add_parser("import", help="pin an external ontology in imports/lock.yaml (copy + checksum), or list")
+    p.add_argument("action", choices=["add", "list"])
+    p.add_argument("file", nargs="?")
+    p.add_argument("--id")
+    p.add_argument("--version")
+    p.add_argument("--license", default="unknown")
+    p.add_argument("--role", default="import", choices=["import", "baseline"])
+    p.set_defaults(fn=cmd_import)
 
     p = sub.add_parser("extract", help="run term extraction with a provider")
     p.add_argument("--provider", default="recorded")

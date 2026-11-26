@@ -45,7 +45,9 @@ fi
 step "3. Register sources in place (read-only)"
 ob --request-id demo-src1 source add "$DEMO/sources/agent-a-manifest.md" --title "Agent A manifest" --rights reusable --authority primary
 ob --request-id demo-src2 source add "$DEMO/sources/background-note.md" --title "Background note" --rights identifiers-only --confidential --authority internal
-step "4. Submit design revision ODS-001"
+step "3b. Pin the original upper vocabulary in the import lock (copy + checksum)"
+ob --request-id demo-import import add "$DEMO/imports/obuv-0.1.0.ttl" --id obuv --version 0.1.0 --license CC0-1.0
+step "4. Submit design revision ODS-001 (it snapshots the import lock)"
 ob --request-id demo-design design submit "$DEMO/inputs/design.yaml"
 step "5. Owner approves the design"
 if [[ $MODE == scripted ]]; then

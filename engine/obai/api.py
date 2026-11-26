@@ -88,6 +88,11 @@ def create_app(state: EngineState) -> FastAPI:
         status = {s["cq"]: s for s in svc.cq_status()}
         return [{"cq": cid, **status[cid], "revisions": svc.cq_revisions(cid)} for cid in svc.cq_ids()]
 
+    @app.get("/api/imports")
+    def imports():
+        svc = state.svc()
+        return {"lock": svc.lock(), "problems": svc.import_problems()}
+
     @app.get("/api/proposals")
     def proposals():
         return state.svc().proposal_states()

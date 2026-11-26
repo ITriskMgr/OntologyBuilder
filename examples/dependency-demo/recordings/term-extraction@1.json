@@ -25,6 +25,7 @@
               "fr": "révision d'agent"
             },
             "name": "AgentRevision",
+            "parent": "https://example.org/obuv/ArtifactRevision",
             "rationale": "The passage identifies \"Agent A revision 1\" as a revision of an agent.",
             "relation": "supports",
             "translation": {
@@ -61,6 +62,7 @@
               "fr": "version de compétence"
             },
             "name": "SkillRelease",
+            "parent": "https://example.org/obuv/ArtifactRevision",
             "rationale": "The passage names \"skill S release 2\" as a specific release.",
             "relation": "supports",
             "translation": {
