@@ -93,6 +93,12 @@ class GovernanceMixin:
             return {"group": e["group"], "design": e["design"]["digest"], "members": e["members"], "mint": e["minted"]}
         if etype == "run.authorize":
             return {"run_plan": e["run_plan"]}
+        if etype == "proposal.reject":
+            return {"members": e["members"], "reason": e["reason"]}
+        if etype == "term.deprecate":
+            return {"term": e["term"], "replacement": e["replacement"], "note": e["note"], "version": e["version"]}
+        if etype == "workbook.apply":
+            return {"import": e["import"], "rows": e["rows"]}
         raise ObaiError("unsupported_construct", f"unknown event type {etype}")
 
     def _event_statement(self, e: dict) -> bytes:
@@ -137,8 +143,17 @@ class GovernanceMixin:
             extra["mint"] = mint
         elif kind == "run":
             msg = self._statement("run.authorize", prev, run_plan=self._run_plan_body(p))
+        elif kind == "reject":
+            msg = self._statement("proposal.reject", prev, members=self._members(p["members"]),
+                                  reason=p["reason"].strip())
+        elif kind == "deprecate":
+            msg = self._statement("term.deprecate", prev, **self.deprecation_body(p["term"], p.get("replacement"),
+                                                                                  p["note"]))
+        elif kind == "apply":
+            msg = self._statement("workbook.apply", prev, **self.apply_body(p["import"], p.get("rows")))
         else:
-            raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group or run")
+            raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, "
+                                               "deprecate or apply")
         return {"statement": msg.decode("utf-8"), "sha256": sha256_bytes(msg), "prev": prev, **extra}
 
     # convenience wrappers (CLI, tests): statement bytes against the current chain head
@@ -184,8 +199,12 @@ class GovernanceMixin:
         if t == "design.approve":
             d = self.store.read_yaml(f"design/revisions/{e['design']['id']}@{e['design']['revision']}.yaml")
             return None if d is not None and digest(d) == e["design"]["digest"] else "approved design revision changed"
-        if t == "proposal.approve":
-            for m in e["members"]:
+        if t == "workbook.apply":
+            imp = self.store.read_yaml(f"reviews/imports/{e['import']['id']}.yaml")
+            if imp is None or imp["digest"] != e["import"]["digest"]:
+                return "applied workbook import record changed"
+        if t in ("proposal.approve", "proposal.reject", "workbook.apply"):
+            for m in e["members"] if t != "workbook.apply" else e["rows"]:
                 p = self.store.read_yaml(f"src/proposals/{m['proposal']}.yaml")
                 revs = (p or {}).get("revisions", [])
                 if len(revs) < m["revision"] or revs[m["revision"] - 1]["hash"] != m["hash"] \
@@ -293,6 +312,7 @@ class GovernanceMixin:
             event = {"id": eid, "type": etype, "prev": prev, **body, "project_revision": tx.base_revision,
                      "reviewer": reviewer, **proof, "time": self.clock.now(), "rationale": rationale}
             tx.write_yaml(f"{EVENTS_DIR}/{eid}.yaml", event)
+            tx.write("src/approvals.tsv", self.approvals_projection(self.events() + [event]))  # projection only
             res = {"event": eid}
             if after:
                 res.update(after(tx, event))

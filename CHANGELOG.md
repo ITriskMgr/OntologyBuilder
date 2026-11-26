@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.22 — 2026-11-26 — Increment D, items 1–3: review actions, workbooks, conflict recovery, backup
+- Review (`review.py`): named, unsigned reviewer notes (comment, grade, request changes, recommend); split and merge of not-yet-approved proposals with explicit identity records; owner-signed `proposal.reject` (an unchanged suggestion stays rejected) and `term.deprecate` (flagged with `owl:deprecated`, note, version and `dcterms:isReplacedBy`; IRI kept). New statuses: rejected, superseded, deprecated; change requests attach to the revision they were made on. `src/approvals.tsv` is regenerated from the event log after every owner decision.
+- Workbooks (`workbooks.py`): XLSX export (hidden identity columns, drop-downs, internal or external audience; external packs quote only quotable and redistributable, non-confidential sources); import stages rows as valid, stale, duplicate, invalid or no-action without changing anything; re-importing a file is a no-op; owner-signed `workbook.apply` over the chosen valid rows turns edits into revisions, rejections into owner rejections and the rest into reviewer notes; every record names the workbook row.
+- Conflict recovery (`store.py`, `ops.py`): the store remembers the hash of every authoritative file; a file changed outside OntologyBuilder stops the next write with the file list; `reconcile` previews (parses, revision hashes, event chain) and accepts valid changes as a new revision. A second writer still gets `stale_revision`.
+- Backup and restore (`ops.py`): zip with a SHA-256 manifest, private evidence only on request and only for retained sources; restore verifies every hash, refuses unsafe paths, oversized archives and non-empty targets; a restored project rebuilds byte-identical Turtle.
+- Tests: `tests/test_review.py` (7), `tests/test_ops.py` (6).
+
 ## 0.1.21 — 2026-11-26 — Increment C: second review round
 - Resume under a fresh owner signature (the app signs again on every start) rebinds the run to the new authorization; the cap applies to the run's total spend, which carries over; every authorization the run used stays spent.
 - Release leak scan fails closed: a restricted source whose text is not retained and whose original is gone blocks the release ("cannot scan"); URL leads (no text) pass.

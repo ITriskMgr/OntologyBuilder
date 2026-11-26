@@ -51,6 +51,7 @@ def test_external_parent_must_be_declared_in_a_locked_import(tmp_path):
     svc = build_demo(tmp_path / "p", approve=False)
     svc.store.path("imports/lock.yaml").unlink()  # no lock at all: the parent IRI is unknown
     (svc.store.path("imports/obuv-0.1.0.ttl")).unlink()
+    svc.reconcile(request_id="accept-removal")  # files removed by hand: accepted as a new revision
     from obai.testing import accept_requirements, fixture_owner
     owner = fixture_owner(svc)
     accept_requirements(svc, owner)

@@ -25,6 +25,10 @@ from .util import ObaiError, canonical_json, dump_yaml, load_yaml, pretty_json
 SCHEMA_VERSION = 3  # 2: project_id + owner-key signatures; 3: event hash chain, ORSD/CQ revisions
 JOURNAL_DIR = "meta/txn"
 REQUESTS_DIR = "meta/requests"
+# Authoritative files: edits to these outside OntologyBuilder stop the next write until reconciled.
+AUTH_DIRS = ("requirements", "design", "sources", "src", "reviews", "runs", "imports", "prompt-registry", "shapes",
+             "docs/migrations", "meta/requests")
+TREE = ".obai/tree.json"  # last known (size, mtime_ns, sha256) per authoritative file; rebuildable baseline
 
 
 class Transaction:
@@ -170,6 +174,12 @@ class ProjectStore:
                 if prior.get("command") != command:
                     raise ObaiError("conflict", f"request ID {request_id} was already used for {prior.get('command')}")
                 return prior["result"]
+            if command != "store.reconcile":
+                ext = self.external_changes()
+                if ext:
+                    raise ObaiError("conflict", f"{len(ext)} project file(s) changed outside OntologyBuilder; review "
+                                                "them (obai reconcile) before writing",
+                                    {"external_changes": ext[:200], "action": "reconcile"})
             current = self.revision()
             if expected_revision is not None and int(expected_revision) != current:
                 raise ObaiError("stale_revision", f"expected project revision {expected_revision}, found {current}",
@@ -208,3 +218,82 @@ class ProjectStore:
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(txn / "files" / str(i), dest)
         shutil.rmtree(txn, ignore_errors=True)
+        self._remember({rel: tx.files[rel] for rel in rels})
+
+    # ---------- external edits ----------
+    def _is_auth(self, rel: str) -> bool:
+        return rel == "project.yaml" or any(rel == d or rel.startswith(d + "/") for d in AUTH_DIRS)
+
+    def _scan(self) -> dict[str, list]:
+        out = {}
+        for d in AUTH_DIRS:
+            base = self.root / d
+            if not base.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames.sort()
+                for f in filenames:
+                    p = Path(dirpath) / f
+                    st = p.stat()
+                    out[str(p.relative_to(self.root))] = [st.st_size, st.st_mtime_ns]
+        st = (self.root / "project.yaml").stat()
+        out["project.yaml"] = [st.st_size, st.st_mtime_ns]
+        return out
+
+    def _load_tree(self) -> dict | None:
+        p = self.root / TREE
+        try:
+            return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+        except (OSError, ValueError):
+            return None
+
+    def _save_tree(self, tree: dict) -> None:
+        p = self.root / TREE
+        p.parent.mkdir(exist_ok=True)
+        tmp = p.with_name("tree.json.tmp")
+        tmp.write_text(json.dumps(tree, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, p)
+
+    def baseline(self) -> dict:
+        """Trust the current files (first open, or after .obai/ was deleted)."""
+        import hashlib
+        tree = {rel: v + [hashlib.sha256((self.root / rel).read_bytes()).hexdigest()]
+                for rel, v in self._scan().items()}
+        self._save_tree(tree)
+        return tree
+
+    def _remember(self, written: dict[str, bytes]) -> None:
+        import hashlib
+        tree = self._load_tree()
+        if tree is None:
+            self.baseline()
+            return
+        for rel, data in written.items():
+            if self._is_auth(rel):
+                st = (self.root / rel).stat()
+                tree[rel] = [st.st_size, st.st_mtime_ns, hashlib.sha256(data).hexdigest()]
+        self._save_tree(tree)
+
+    def external_changes(self) -> list[dict]:
+        """Files added, removed or modified outside OntologyBuilder since its last write (content compared
+        by hash when size or time differ)."""
+        import hashlib
+        tree = self._load_tree()
+        if tree is None:
+            self.baseline()
+            return []
+        now = self._scan()
+        changes = []
+        for rel in sorted(set(tree) | set(now)):
+            if rel not in now:
+                changes.append({"file": rel, "change": "removed"})
+            elif rel not in tree:
+                changes.append({"file": rel, "change": "added"})
+            elif now[rel] != tree[rel][:2]:
+                if hashlib.sha256((self.root / rel).read_bytes()).hexdigest() != tree[rel][2]:
+                    changes.append({"file": rel, "change": "modified"})
+                else:
+                    tree[rel] = now[rel] + [tree[rel][2]]  # touched, same content
+        if not changes:
+            self._save_tree(tree)
+        return changes

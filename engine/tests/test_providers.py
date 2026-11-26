@@ -276,6 +276,7 @@ def test_local_only_isolation_with_the_network_stubbed(tmp_path, stub, monkeypat
     cfg["local_only"] = True
     svc.store.path("project.yaml").write_text(yaml.safe_dump(cfg))
     svc = ApplicationService(svc.store.root)
+    svc.reconcile(request_id="local-only")  # the owner edited project.yaml by hand
     res = svc.run_extraction(P.Provider("omlx", secrets=SECRETS), request_id="iso")
     assert res["status"] == "merged"
     with pytest.raises(ObaiError):

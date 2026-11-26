@@ -27,6 +27,9 @@ from .governance import GovernanceMixin
 from .corpus import CorpusMixin
 from .editing import EditingMixin
 from .runs import RunsMixin
+from .review import ReviewMixin
+from .workbooks import WorkbooksMixin
+from .ops import OpsMixin
 from .imports import ImportsMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
@@ -36,6 +39,7 @@ from .util import (Clock, FixedClock, ObaiError, check_id, digest, dump_yaml, lo
 OWL = "http://www.w3.org/2002/07/owl#"
 RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
+DCTERMS = "http://purl.org/dc/terms/"
 DCT = "http://purl.org/dc/terms/"
 
 IDS_PATH = "src/ids.tsv"
@@ -77,7 +81,8 @@ def _atomic_write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin, RunsMixin):
+class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin, RunsMixin, ReviewMixin,
+                         WorkbooksMixin, OpsMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
@@ -330,33 +335,55 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
     # review and approval
     # ======================================================================
     def proposal_states(self) -> list[dict]:
+        """Status by replay: proposed, approved, changed-after-approval, rejected (this payload was rejected by
+        the owner), superseded (split or merged away), deprecated (approved term flagged by the owner)."""
+        from .review import payload_hash
+        events = self.valid_events()
         approved: dict[str, dict] = {}
-        for e in self.valid_events():
+        for e in events:
             if e["type"] == "proposal.approve":
                 for m in e["members"]:
                     approved[m["proposal"]] = {**m, "event": e["id"], "reviewer": e["reviewer"], "time": e["time"]}
+        rejected = self._rejected_payloads(events)
+        deprecated = {e["term"]["proposal"]: e for e in events if e["type"] == "term.deprecate"}
         minted = {r["proposal"]: r for r in self.ids()}
+        notes: dict[str, list] = {}
+        for n in self.notes():
+            notes.setdefault(n["proposal"], []).append(n)
         out = []
         for p in self._load_proposals():
             last = p["revisions"][-1]
             a = approved.get(p["id"])
-            if a is None:
-                status = "proposed"
-            elif a["revision"] == last["revision"]:
+            if p["id"] in deprecated:
+                status = "deprecated"
+            elif a is not None and a["revision"] == last["revision"]:
                 status = "approved"
-            else:
+            elif p.get("identity"):
+                status = "superseded"
+            elif payload_hash(last["payload"]) in rejected.get(p["id"], set()):
+                status = "rejected"
+            elif a is not None:
                 status = "changed-after-approval"
+            else:
+                status = "proposed"
+            mine = [n for n in notes.get(p["id"], []) if n["hash"] == last["hash"]]
             out.append({"proposal": p["id"], "group": p["group"], "name": last["payload"]["name"],
                         "kind": last["payload"]["kind"], "latest_revision": last["revision"], "latest_hash": last["hash"],
                         "approved_revision": a["revision"] if a else None, "status": status,
-                        "term_id": minted.get(p["id"], {}).get("id"), "labels": last["payload"]["labels"]})
+                        "term_id": minted.get(p["id"], {}).get("id"), "labels": last["payload"]["labels"],
+                        "identity": p.get("identity"),
+                        "notes": len(notes.get(p["id"], [])),
+                        "changes_requested": any(n["type"] == "request_changes" for n in mine),
+                        "recommended": sorted({n["value"] for n in mine if n["type"] == "recommend"}),
+                        "replacement": (deprecated.get(p["id"]) or {}).get("replacement")})
         return out
 
     def group_view(self, group: str) -> dict:
         """The frozen view an owner approves: pending members with exact revisions and hashes."""
         design = self.approved_design()
         members = [{"proposal": st["proposal"], "revision": st["latest_revision"], "hash": st["latest_hash"]}
-                   for st in self.proposal_states() if st["group"] == group and st["status"] != "approved"]
+                   for st in self.proposal_states() if st["group"] == group
+                   and st["status"] in ("proposed", "changed-after-approval")]
         view = {"group": group, "design": design, "members": members, "mint": self.mint_plan(members)}
         view["approval_digest"] = digest({"group": group, "design": design["digest"] if design else None,
                                           "members": members, "mint": view["mint"]})
@@ -459,6 +486,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         onto = base + "ontology/core"
         terms = self._approved_terms()
         iri_of = {t["proposal"]: base + t["id"] for t in terms}
+        deprecated = self._deprecations()
         T: set[tuple] = set()
         add = lambda s, p, o: T.add((s, p, o))  # noqa: E731
         add(onto, RDF_TYPE, iri(OWL + "Ontology"))
@@ -488,7 +516,17 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                     if target is None:
                         raise ObaiError("missing_dependency", f"{t['proposal']} {ref} is not approved")
                     add(s, pred, iri(target))
-            add(s, gov + "governanceStatus", lit("approved"))
+            dep = deprecated.get(t["id"])
+            if dep:  # flagged, never removed: consumers see the note and the replacement
+                add(s, OWL + "deprecated", lit("true", datatype=XSD + "boolean"))
+                add(s, gov + "governanceStatus", lit("deprecated"))
+                add(s, gov + "deprecationNote", lit(dep["note"], "en"))
+                add(s, gov + "deprecatedIn", lit(dep["version"]))
+                add(s, gov + "deprecationEvent", lit(dep["id"]))
+                if dep["replacement"]:
+                    add(s, DCTERMS + "isReplacedBy", iri(base + dep["replacement"]))
+            else:
+                add(s, gov + "governanceStatus", lit("approved"))
             add(s, gov + "approvedBy", lit(e["reviewer"]["name"]))
             add(s, gov + "approvalAuthority", lit(e["reviewer"]["authority"]))
             add(s, gov + "approvalDate", lit(e["time"][:10], datatype=XSD + "date"))
@@ -499,7 +537,14 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                 add(s, gov + "translationStatus", lit(f"{lang}:{st}"))
             for ev in t["evidence"]:  # logical source IDs only: never paths or passages
                 add(s, gov + "evidenceSource", lit(f"{ev['anchor']['source']}@{ev['anchor']['revision']}"))
-        writer = Writer({"owl": OWL, "rdfs": RDFS, "skos": SKOS, "xsd": XSD, "gov": gov, "ob": base})
+        if deprecated:
+            for gp in ("deprecationNote", "deprecatedIn", "deprecationEvent"):
+                add(gov + gp, RDF_TYPE, iri(OWL + "AnnotationProperty"))
+            add(DCTERMS + "isReplacedBy", RDF_TYPE, iri(OWL + "AnnotationProperty"))
+        prefixes = {"owl": OWL, "rdfs": RDFS, "skos": SKOS, "xsd": XSD, "gov": gov, "ob": base}
+        if deprecated:
+            prefixes["dcterms"] = DCTERMS
+        writer = Writer(prefixes)
         ttl = writer.serialize(T, first_subject=onto)
         # Self-check: the canonical text parses back to an isomorphic graph.
         g1 = rdflib.Graph().parse(data=ttl.decode("utf-8"), format="turtle")
