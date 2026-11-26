@@ -91,6 +91,8 @@ class GovernanceMixin:
             return {"design": e["design"]}
         if etype == "proposal.approve":
             return {"group": e["group"], "design": e["design"]["digest"], "members": e["members"], "mint": e["minted"]}
+        if etype == "run.authorize":
+            return {"run_plan": e["run_plan"]}
         raise ObaiError("unsupported_construct", f"unknown event type {etype}")
 
     def _event_statement(self, e: dict) -> bytes:
@@ -133,8 +135,10 @@ class GovernanceMixin:
             msg = self._statement("proposal.approve", prev, group=p["group"], design=p["design_digest"],
                                   members=self._members(p["members"]), mint=mint)
             extra["mint"] = mint
+        elif kind == "run":
+            msg = self._statement("run.authorize", prev, run_plan=self._run_plan_body(p))
         else:
-            raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design or group")
+            raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group or run")
         return {"statement": msg.decode("utf-8"), "sha256": sha256_bytes(msg), "prev": prev, **extra}
 
     # convenience wrappers (CLI, tests): statement bytes against the current chain head
@@ -312,6 +316,27 @@ class GovernanceMixin:
         res = self._record("owner.enroll", body, authority=None, signature=signature, prev=prev, rationale="enrollment",
                            request_id=request_id, expected_revision=expected_revision, reviewer_override=pop)
         return {**res, "fingerprint": body["fingerprint"]}
+
+    # ================================================================== paid-run authorization
+    @staticmethod
+    def _run_plan_body(p: dict) -> dict:
+        return {"plan_digest": p["plan_digest"], "provider": p["provider"], "model": p["model"],
+                "budget_usd": round(float(p["budget_usd"]), 4)}
+
+    def authorize_run(self, plan: dict, authority=None, *, signature: str | None = None, prev: str | None = None,
+                      request_id: str, expected_revision: int | None = None) -> dict:
+        """Owner decision: allow this exact cloud plan (provider, model, passages) up to this budget."""
+        self._guard(authority, signature)
+        body = {"run_plan": self._run_plan_body({"plan_digest": plan["plan_digest"],
+                                                 "provider": plan["provider"]["provider"],
+                                                 "model": plan["provider"]["model"], "budget_usd": plan["budget_usd"]})}
+        return self._record("run.authorize", body, authority=authority, signature=signature, prev=prev,
+                            rationale="paid run authorized", request_id=request_id,
+                            expected_revision=expected_revision)
+
+    def run_authorization(self, event_id: str) -> dict | None:
+        return next((e["run_plan"] for e in self.valid_events() if e["id"] == event_id and e["type"] == "run.authorize"),
+                    None)
 
     # ================================================================== ORSD revisions
     def save_orsd(self, orsd: dict, *, request_id: str, expected_revision: int | None = None) -> dict:

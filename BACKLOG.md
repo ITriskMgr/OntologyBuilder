@@ -30,3 +30,5 @@ Findings and deferred work. Numbered; never renumber.
 | 24 | A newly accepted ORSD could be released with a design approved on the previous ORSD. Fixed in 0.1.15 (QA-REQ-01). | Checkpoint 2 review | fixed |
 | 25 | Screens: no per-source list route; CQ save/accept, design fork/diff and JSON validation from the screens are not exercised by any automated run. | Checkpoint 2 | open |
 | 26 | In the owner click-through, two ORSD "Save draft" clicks were recorded as `unchanged` (the content sent matched revision 1). The form save path passes an automated check (FR edit, then revision 2). Need the owner's exact steps to reproduce. | Owner click-through 2026-11-26 | open |
+| 27 | Same-user agents can still read Keychain items created with `security` (no per-app ACL) and could call providers directly with the owner's key; the paid-run authorization stops this only through OntologyBuilder's own interfaces. | Increment C | open |
+| 28 | Encrypted-PDF handling is implemented (pypdfium2 password error → `encrypted`) but no fixture exercises it. | Increment C | open |

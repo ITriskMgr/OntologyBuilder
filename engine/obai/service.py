@@ -26,6 +26,7 @@ from .authority import AUTHORITY_FIXTURE, AUTHORITY_SIGNED
 from .governance import GovernanceMixin
 from .corpus import CorpusMixin
 from .editing import EditingMixin
+from .runs import RunsMixin
 from .imports import ImportsMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
@@ -76,7 +77,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin):
+class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin, RunsMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
@@ -231,83 +232,22 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
     # extraction and proposals
     # ======================================================================
     def run_extraction(self, provider, *, prompt_version: str = "term-extraction@1", request_id: str,
-                       expected_revision: int | None = None) -> dict:
-        prompt_text, prompt_hash = load_prompt(prompt_version)
-        rows = self.sources()
-        if not rows:
-            raise ObaiError("missing_dependency", "register at least one source first")
-        for r in rows:
-            if S.is_restricted(r) and not provider.capabilities.get("local"):
-                raise ObaiError("policy_denied", f"{r['source_id']} is restricted; only a local provider may read it")
-        plan = {"provider": provider.describe(),
-                "data_classes": sorted({f"{r['rights']}{'/confidential' if r['confidential'] == 'yes' else ''}"
-                                        for r in rows})}
-
-        def fn(tx):
-            proposals = {p["id"]: p for p in self._load_proposals()}
-            by_name = {p["revisions"][-1]["payload"]["name"]: p for p in proposals.values()}
-            created, reused, revised, unresolved, inputs = [], [], [], [], []
-            for r in rows:
-                sid, rev = r["source_id"], int(r["revision"])
-                for b in self._blocks(sid, rev):
-                    if b["kind"] != "paragraph":
-                        continue
-                    anchor = S.anchor_for(sid, rev, r["sha256"], b)
-                    inputs.append(f"{sid}@{rev}#{b['block']}:{b['text_sha256'][:12]}")
-                    resp = provider.complete(prompt_version, prompt_text, {**b, "anchor": anchor})
-                    for u in resp.get("unresolved", []):
-                        unresolved.append({"anchor": anchor, "text": u["text"], "reason": u["reason"]})
-                    for c in resp["candidates"]:
-                        ev = {"anchor": anchor, "relation": c["relation"], "kind": "documented",
-                              "quote_policy": "private-pointer" if S.is_restricted(r) else "quote-internal"}
-                        payload = {k: c[k] for k in ("kind", "name", "labels", "definitions")}
-                        if c.get("parent"):
-                            payload["parent"] = c["parent"]
-                        payload["translation"] = c.get("translation", {})
-                        for ref in ("domain", "range"):
-                            if c.get(ref):
-                                target = by_name.get(c[ref])
-                                if target is None:
-                                    raise ObaiError("schema_validation", f"{c['name']} {ref} refers to unknown {c[ref]}")
-                                payload[ref] = target["id"]
-                        existing = by_name.get(c["name"])
-                        if existing is None:
-                            pid = _next_id(list(proposals), "P")
-                            prop = {"id": pid, "group": "terms/core", "revisions": []}
-                            self._add_revision(prop, payload, [ev], {"run": None, "confidence": c["confidence"],
-                                                                     "rationale": c["rationale"]})
-                            proposals[pid] = by_name[c["name"]] = prop
-                            created.append(pid)
-                        else:
-                            last = existing["revisions"][-1]
-                            evs = last["evidence"] if ev in last["evidence"] else last["evidence"] + [ev]
-                            merged = {**last["payload"], **{k: v for k, v in payload.items()}}
-                            if self._rev_hash(merged, evs) == last["hash"]:
-                                reused.append(existing["id"])
-                            elif existing["id"] in created or existing["id"] in revised:
-                                # same run: extend the revision this run is creating
-                                last["payload"], last["evidence"] = merged, evs
-                                last["hash"] = self._rev_hash(merged, evs)
-                            else:
-                                self._add_revision(existing, merged, evs, {"run": None, "confidence": c["confidence"],
-                                                                          "rationale": c["rationale"]})
-                                revised.append(existing["id"])
-            rid = _next_id([Path(p).stem for p in self.store.list("runs", ".yaml")], "RUN")
-            touched = sorted(set(created + revised))
-            for pid in touched:
-                proposals[pid]["revisions"][-1]["origin"]["run"] = rid
-                proposals[pid]["revisions"][-1]["hash"] = self._rev_hash(proposals[pid]["revisions"][-1]["payload"],
-                                                                         proposals[pid]["revisions"][-1]["evidence"])
-                tx.write_yaml(f"src/proposals/{pid}.yaml", proposals[pid])
-            run = {"id": rid, "stage": "term-extraction", "prompt": {"version": prompt_version, "sha256": prompt_hash},
-                   **plan, "inputs": inputs, "corpus_digest": self.corpus_digest(),
-                   "outputs": {"created": created, "revised": revised, "reused": sorted(set(reused)),
-                               "unresolved": unresolved},
-                   "cost": {"amount": 0, "basis": "recorded provider, no model call"}}
-            tx.write_yaml(f"runs/{rid}.yaml", run)
-            return {"run": rid, "created": created, "revised": revised, "reused": sorted(set(reused)),
-                    "unresolved": len(unresolved), "plan": plan}
-        return self.mutate("extract.run", request_id, expected_revision, fn)
+                       expected_revision: int | None = None, budget_usd: float | None = None,
+                       price_override: dict | None = None) -> dict:
+        """Plan, run and merge one extraction stage (see obai.runs). A replayed request ID returns its result."""
+        prior = self.store.read_yaml(f"meta/requests/{request_id}.json")
+        if prior is not None and prior.get("command") == "extract.run":
+            return prior["result"]["summary"]
+        res = self.start_run(provider, prompt_version=prompt_version, budget_usd=budget_usd,
+                             price_override=price_override, request_id=request_id,
+                             expected_revision=expected_revision)
+        if res.get("status") != "merged":
+            return res
+        m = res["merged"]
+        return {"run": res["run"], "created": m["created"], "revised": m["revised"], "reused": m["reused"],
+                "unresolved": len(m["unresolved"]), "findings": m["findings"], "passages": res["passages"],
+                "withheld": res["withheld"], "cost": res["cost"], "status": "merged",
+                "plan": {"provider": res["provider"]}}
 
     @staticmethod
     def _rev_hash(payload: dict, evidence: list) -> str:

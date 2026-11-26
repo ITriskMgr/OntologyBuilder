@@ -69,7 +69,7 @@ class RecordedProvider:
 
     def describe(self) -> dict:
         return {"provider": self.id, "label": self.label, "origin": self.origin, "model": "none (recorded)",
-                "local": True, "network": False, "recording_sha256": self.recording_sha256}
+                "local": True, "network": False, "recorded": True, "recording_sha256": self.recording_sha256}
 
     def complete(self, prompt_version: str, prompt_text: str, passage: dict) -> dict:
         """Replay the response for this prompt version and exact passage text."""

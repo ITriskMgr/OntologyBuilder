@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.18 — 2026-11-26 — Increment C, items 3–6: providers, rights at dispatch, runs, matching
+- Providers (`providers.py`): Claude (official `anthropic` SDK 2.7.0, structured outputs), OpenAI, Google Gemini, oMLX, Ollama, LM Studio, all selectable; app setting "Default provider: Last used (initial) or pinned"; per-provider model/base URL; capability probe; local providers must be on loopback; cloud providers only on official endpoints unless settings allow (tests); no fallback between providers; keys in the macOS Keychain (`obai secrets set|status|delete`), typed by the owner.
+- Runs (`runs.py`): plan (passages planned/withheld with reasons, data classes, estimate, cap); rights at dispatch (perm_transmit, confidential never to cloud, project local_only); budget reserved before each call (prices in `tools/prices.yaml`, unknown cloud price refused); responses cached privately; cancel and resume without duplicate calls; outbound log keeps metadata and hashes only; one bounded schema retry; failures recorded; one merge transaction; unknown domain/range names dropped with a finding.
+- A paid cloud run needs the owner's signed authorization (`run.authorize` event: plan digest, provider, model, cap; typed digest then Touch ID or password). `obai extract` asks for it; the HTTP API refuses without it.
+- Comparison (`obai compare`, local providers): failure rate, grounded candidates, agreement, latency, cost; reviewer precision pending human review.
+- Prompt registry: built-in versions plus project `prompt-registry/` overrides (`obai prompts list|show|add`), hash recorded per run.
+- Matching (`matching.py`): lexical always; semantic with the pinned MiniLM int8 arm64 model; review hints only, never merges.
+- API: providers, runs (plan, start as job, list, cancel), prompts, compare reports, source registration (file, root, URL).
+- `scripts/live-run.sh local|cloud` for the owner's live runs on the synthetic corpus (cloud: Claude Haiku 5.5, cap US$1).
+
 ## 0.1.17 — 2026-11-26 — Increment C, items 1–2: corpus formats, OCR, rights permissions
 - Normalizers (`engine/obai/normalize.py`, version blocks@2) for Markdown, TXT, HTML (scripts dropped), DOCX (paragraphs, table rows), PDF (page + offsets; pypdfium2), CSV (rows), XLSX (sheet + cell range); scanned PDF pages are OCR'd with RapidOCR 3.10 (PP-OCRv6 models bundled in the wheel, onnxruntime, offline; method and confidence recorded); encrypted, unreadable, too-large and unsupported items are reported, not guessed. French OCR proven on a test page (100 % character match, all accents).
 - Sources (`corpus.py`): folder roots, duplicates (`duplicate_of`), moves (source ID kept only when the owner confirms), revisions listing affected proposals and stale evidence, URL leads vs acquired snapshots (http(s) only, non-public addresses refused unless a fixture project allows local URLs, redirects revalidated, robots.txt, 20 MB cap, content-type allowlist), `obai source root|url|report`, `/api/sources`.

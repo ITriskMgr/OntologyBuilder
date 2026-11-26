@@ -23,8 +23,18 @@ def test_interactive_demo_end_to_end(tmp_path):
     if pid == 0:
         os.chdir(REPO)
         os.execve("/bin/bash", ["/bin/bash", "scripts/demo.sh", "--interactive"], env)
-    buf, answered = b"", 0
+    import select
+    import signal
+    import time
+    buf, answered, deadline = b"", 0, time.monotonic() + 180
     while True:
+        if time.monotonic() > deadline:
+            os.kill(pid, signal.SIGKILL)
+            raise AssertionError("interactive demo timed out (waiting on an unexpected prompt?):\n" +
+                                 buf.decode("utf-8", "replace")[-1500:])
+        ready, _, _ = select.select([fd], [], [], 1.0)
+        if not ready:
+            continue
         try:
             chunk = os.read(fd, 4096)
         except OSError:

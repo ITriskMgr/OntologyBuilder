@@ -1,0 +1,343 @@
+"""Extraction runs (mixed into ApplicationService): plan, rights at dispatch, budget, cache, resume,
+cancel, merge, and provider comparison.
+
+    plan_run    which passages go to which provider; withheld passages and why; data classes; cost estimate
+    start_run   executes the plan passage by passage; every response is cached in private storage
+                (private/run-cache/RUN-n/) so a run can be cancelled and resumed; nothing is merged
+                until all planned passages are done; then one transaction merges candidates into proposals
+    compare     the same stage and snapshot through two providers, without merging; failure rate,
+                grounded candidates, agreement, latency and cost (actual or estimated, labelled)
+
+Rights: a passage is sent only if its source's perm_transmit allows the provider (local or cloud) and
+the source is not confidential for a cloud provider, and the project is not local_only for cloud.
+Restricted text is never written to the outbound log (metadata and hashes only). There is no
+fallback to another provider. Budgets are reserved before each call; an unknown cloud price refuses
+the run. Repeatability of new model output is not claimed; builds stay reproducible because they
+read reviewed proposals, not model output.
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import yaml
+
+from . import sources as S
+from .provider import load_prompt
+from .util import ObaiError, digest, pretty_json, sha256_bytes
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def price_for(model: str, override: dict | None = None) -> dict | None:
+    if override and override.get("input") is not None and override.get("output") is not None:
+        return {"input": float(override["input"]), "output": float(override["output"]),
+                "source": "owner-supplied for this run"}
+    p = REPO / "tools" / "prices.yaml"
+    table = yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {"models": {}}
+    e = (table.get("models") or {}).get(model)
+    return dict(e) if e else None
+
+
+def _cost(tokens_in: int, tokens_out: int, price: dict | None) -> float:
+    if not price:
+        return 0.0
+    return tokens_in * price["input"] / 1e6 + tokens_out * price["output"] / 1e6
+
+
+class RunsMixin:
+    # ------------------------------------------------------------------ planning
+    def _passages(self, source_ids: list[str] | None = None) -> list[dict]:
+        out = []
+        avail = self.available_sources()
+        for r in self.sources():
+            if source_ids and r["source_id"] not in source_ids:
+                continue
+            if r["source_id"] not in avail:
+                continue
+            rev = int(r["revision"])
+            for b in self._blocks(r["source_id"], rev):
+                if b["kind"] == "heading" or not b.get("text", "").strip():
+                    continue
+                anchor = S.anchor_for(r["source_id"], rev, r["sha256"], b)
+                out.append({"row": r, "block": b, "anchor": anchor,
+                            "key": sha256_bytes(f"{r['source_id']}@{rev}#{b['block']}:{b['text_sha256']}".encode())[:24]})
+        return out
+
+    def plan_run(self, provider, *, prompt_version: str = "term-extraction@1", budget_usd: float | None = None,
+                 price_override: dict | None = None, source_ids: list[str] | None = None) -> dict:
+        prompt_text, prompt_hash = self.prompt(prompt_version)
+        cfg = self.config()
+        local = bool(provider.capabilities.get("local"))
+        if cfg.get("local_only") and not local:
+            raise ObaiError("policy_denied", "this project is local-only; cloud providers are not offered")
+        planned, withheld = [], []
+        for p in self._passages(source_ids):
+            ok = S.may_transmit(p["row"], provider.id if hasattr(provider, "id") else "recorded", local)
+            item = {"key": p["key"], "source": p["row"]["source_id"], "block": p["block"]["block"],
+                    "chars": len(p["block"]["text"]), "rights": p["row"]["rights"],
+                    "confidential": p["row"]["confidential"], "transmit": p["row"]["perm_transmit"]}
+            if ok:
+                planned.append(item)
+            else:
+                why = "confidential: local processors only" if p["row"]["confidential"] == "yes" and not local else \
+                    f"rights allow transmit '{p['row']['perm_transmit']}' only"
+                withheld.append({**item, "reason": why})
+        desc = provider.describe()
+        price = None
+        est = {"amount_usd": 0.0, "basis": "local or recorded provider: no charge"}
+        if not local and not desc.get("recorded"):
+            price = price_for(desc.get("model", ""), price_override)
+            if price is None:
+                raise ObaiError("missing_dependency", f"no price for {desc.get('model')}; add it to tools/prices.yaml "
+                                                      "or pass --price-in/--price-out before a cloud run")
+            sys_chars = len(prompt_text) + 2500
+            tin = sum(math.ceil((sys_chars + i["chars"] + 300) / 3.0) for i in planned)
+            tout_max = len(planned) * 4096
+            est = {"amount_usd": round(_cost(tin, tout_max, price), 4),
+                   "basis": f"upper bound: ~{tin} input tokens, at most {tout_max} output tokens, "
+                            f"price {price['input']}/{price['output']} US$ per Mtok ({price['source']})"}
+            if budget_usd is None:
+                raise ObaiError("invalid_request", "a cloud run needs a budget (--budget-usd)")
+        classes = sorted({f"{i['rights']}{'/confidential' if i['confidential'] == 'yes' else ''}" for i in planned})
+        return {"provider": desc, "prompt": {"version": prompt_version, "sha256": prompt_hash},
+                "passages": {"planned": len(planned), "withheld": len(withheld)}, "planned": planned,
+                "withheld": withheld, "data_classes_sent": classes, "budget_usd": budget_usd,
+                "estimate": est, "price": price, "corpus_digest": self.corpus_digest(),
+                "plan_digest": digest({"p": [i["key"] for i in planned], "prov": desc, "prompt": prompt_hash})}
+
+    # ------------------------------------------------------------------ running
+    def _run_dir(self, rid: str) -> str:
+        return f"private/run-cache/{rid}"
+
+    def _new_run_id(self) -> str:
+        nums = []
+        for d in (self.store.path("runs"), self.store.path("private/run-cache")):
+            if d.is_dir():
+                nums += [int(p.stem.split("-")[1]) for p in d.iterdir() if p.stem.startswith("RUN-")
+                         and p.stem.split("-")[1].isdigit()]
+        return f"RUN-{(max(nums) + 1 if nums else 1):04d}"
+
+    def start_run(self, provider, *, prompt_version: str = "term-extraction@1", budget_usd: float | None = None,
+                  price_override: dict | None = None, source_ids: list[str] | None = None, run_id: str | None = None,
+                  merge: bool = True, request_id: str, expected_revision: int | None = None,
+                  progress=None, authorization: str | None = None) -> dict:
+        plan = self.plan_run(provider, prompt_version=prompt_version, budget_usd=budget_usd,
+                             price_override=price_override, source_ids=source_ids)
+        if plan["price"] is not None:  # a paid (cloud) run is an owner decision bound to this exact plan
+            auth = self.run_authorization(authorization) if authorization else None
+            want = self._run_plan_body({"plan_digest": plan["plan_digest"], "provider": plan["provider"]["provider"],
+                                        "model": plan["provider"]["model"], "budget_usd": plan["budget_usd"]})
+            if auth != want:
+                raise ObaiError("policy_denied", "a paid cloud run needs the owner's signed authorization of this exact "
+                                                 "plan and budget (obai extract asks for it; Touch ID or password)",
+                                {"plan": want})
+        prompt_text, _ = self.prompt(prompt_version)
+        rid = run_id or self._new_run_id()
+        cache = self.store.path(self._run_dir(rid))
+        cache.mkdir(parents=True, exist_ok=True)
+        state_p = cache / "state.json"
+        state = json.loads(state_p.read_text()) if state_p.exists() else {
+            "run": rid, "plan_digest": plan["plan_digest"], "status": "running", "spent_usd": 0.0, "failures": []}
+        if state["plan_digest"] != plan["plan_digest"]:
+            raise ObaiError("conflict", f"{rid} was planned differently (sources, provider or prompt changed); "
+                                        "start a new run")
+        if state["status"] == "merged":
+            return {"run": rid, "status": "merged", "note": "already merged; nothing to do"}
+        state["status"] = "running"
+        price = plan["price"]
+        passages = {p["key"]: p for p in self._passages(source_ids)}
+        outbound = cache / "outbound.jsonl"
+        cancel_flag = self.store.path(f".obai/cancel/{rid}")
+        done = 0
+        for item in plan["planned"]:
+            out_p = cache / f"{item['key']}.json"
+            if out_p.exists():
+                done += 1
+                continue
+            if cancel_flag.exists():
+                state["status"] = "cancelled"
+                cancel_flag.unlink()
+                break
+            p = passages[item["key"]]
+            if price is not None:  # reserve before dispatch
+                reserve = _cost(math.ceil((len(prompt_text) + 2500 + item["chars"] + 300) / 3.0), 4096, price)
+                if state["spent_usd"] + reserve > float(budget_usd):
+                    state["status"] = "budget_stopped"
+                    state["stop_detail"] = (f"stopped before {item['source']}#{item['block']}: spent "
+                                            f"{state['spent_usd']:.4f} + reserved {reserve:.4f} > budget {budget_usd}")
+                    break
+            passage = {**p["block"], "anchor": p["anchor"]}
+            meta = {"key": item["key"], "source": item["source"], "block": item["block"],
+                    "endpoint": plan["provider"].get("endpoint", "recorded"), "chars": item["chars"],
+                    "text_sha256": p["block"]["text_sha256"]}
+            try:
+                if hasattr(provider, "complete_with_usage"):
+                    resp, usage = provider.complete_with_usage(prompt_version, prompt_text, passage)
+                else:
+                    resp, usage = provider.complete(prompt_version, prompt_text, passage), {
+                        "input_tokens": 0, "output_tokens": 0, "calls": 1, "latency_ms": 0}
+                cost = _cost(usage.get("input_tokens", 0), usage.get("output_tokens", 0), price)
+                state["spent_usd"] = round(state["spent_usd"] + cost, 6)
+                out_p.write_text(json.dumps({"response": resp, "usage": usage, "cost_usd": round(cost, 6)},
+                                            ensure_ascii=False, sort_keys=True), encoding="utf-8")
+                meta.update(status="ok", usage=usage, cost_usd=round(cost, 6))
+                done += 1
+            except ObaiError as e:
+                usage = e.details if isinstance(e.details, dict) else {}
+                cost = _cost(usage.get("input_tokens", 0), usage.get("output_tokens", 0), price)
+                state["spent_usd"] = round(state["spent_usd"] + cost, 6)
+                state["failures"].append({"key": item["key"], "source": item["source"], "block": item["block"],
+                                          "error": e.code, "message": e.message[:300]})
+                meta.update(status="failed", error=e.code, usage=usage, cost_usd=round(cost, 6))
+                (cache / f"{item['key']}.failed").write_text(e.message[:500], encoding="utf-8")
+            with open(outbound, "a", encoding="utf-8") as fh:  # metadata only: never passage text
+                fh.write(json.dumps(meta, sort_keys=True, ensure_ascii=False) + "\n")
+            state_p.write_text(json.dumps(state, sort_keys=True))
+            if progress:
+                progress(done, len(plan["planned"]))
+        failed_keys = {f["key"] for f in state["failures"]}
+        complete = all((cache / f"{i['key']}.json").exists() or i["key"] in failed_keys for i in plan["planned"])
+        if state["status"] == "running" and complete:
+            state["status"] = "completed"
+        state_p.write_text(json.dumps(state, sort_keys=True))
+        summary = self._run_summary(rid, plan, state)
+        if state["status"] != "completed" or not merge:
+            return summary
+        res = self._merge_run(rid, plan, state, request_id=request_id, expected_revision=expected_revision)
+        state["status"] = "merged"
+        state_p.write_text(json.dumps(state, sort_keys=True))
+        if hasattr(provider, "id") and provider.id in __import__("obai.providers", fromlist=["SPECS"]).SPECS:
+            from .providers import record_used
+            record_used(provider.id)
+        return {**summary, **res, "status": "merged"}
+
+    def cancel_run(self, rid: str) -> dict:
+        p = self.store.path(f".obai/cancel/{rid}")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("cancel")
+        return {"run": rid, "cancel": "requested"}
+
+    def _run_summary(self, rid: str, plan: dict, state: dict) -> dict:
+        cache = self.store.path(self._run_dir(rid))
+        usage = {"input_tokens": 0, "output_tokens": 0, "calls": 0, "latency_ms": 0}
+        done = 0
+        for i in plan["planned"]:
+            f = cache / f"{i['key']}.json"
+            if f.exists():
+                done += 1
+                u = json.loads(f.read_text())["usage"]
+                for k in usage:
+                    usage[k] += u.get(k, 0) or 0
+        return {"run": rid, "status": state["status"], "provider": plan["provider"],
+                "passages": {"planned": len(plan["planned"]), "done": done, "failed": len(state["failures"]),
+                             "withheld": len(plan["withheld"])},
+                "withheld": [{k: w[k] for k in ("source", "block", "reason")} for w in plan["withheld"]],
+                "failures": state["failures"], "usage": usage,
+                "cost": {"actual_usd": state["spent_usd"] if plan["price"] else 0.0,
+                         "basis": "measured from provider usage" if plan["price"] else plan["estimate"]["basis"],
+                         "price": plan["price"], "budget_usd": plan["budget_usd"]},
+                "stop_detail": state.get("stop_detail")}
+
+    def _merge_run(self, rid: str, plan: dict, state: dict, *, request_id: str, expected_revision) -> dict:
+        cache = self.store.path(self._run_dir(rid))
+        passages = {p["key"]: p for p in self._passages()}
+        responses = []
+        for i in plan["planned"]:
+            f = cache / f"{i['key']}.json"
+            if f.exists() and i["key"] in passages:
+                responses.append((passages[i["key"]], json.loads(f.read_text())["response"]))
+        from .runs_merge import merge_candidates
+        summary = self._run_summary(rid, plan, state)
+
+        def fn(tx):
+            res = merge_candidates(self, tx, responses, rid)
+            tx.result_summary = {"run": rid, "created": res["created"], "revised": res["revised"],
+                                 "reused": res["reused"], "unresolved": len(res["unresolved"]),
+                                 "findings": res["findings"], "passages": summary["passages"],
+                                 "withheld": summary["withheld"], "cost": summary["cost"], "status": "merged",
+                                 "plan": {"provider": plan["provider"]}}
+            run = {"id": rid, "stage": "term-extraction", "prompt": plan["prompt"], "provider": plan["provider"],
+                   "data_classes_sent": plan["data_classes_sent"], "corpus_digest": plan["corpus_digest"],
+                   "passages": summary["passages"], "withheld": summary["withheld"], "failures": state["failures"],
+                   "usage": summary["usage"], "cost": summary["cost"],
+                   "origin": "recorded (hand-authored, not model output)" if plan["provider"].get("recorded")
+                   else ("live local model" if plan["provider"].get("local") else "live cloud model")
+                   + (" via a non-official endpoint (stub/test)" if plan["provider"].get("custom_endpoint") else ""),
+                   "outputs": res}
+            tx.write_yaml(f"runs/{rid}.yaml", run)
+            return {"merged": res, "summary": tx.result_summary}
+        return self.mutate("extract.run", request_id, expected_revision, fn)
+
+    # ------------------------------------------------------------------ comparison
+    def compare_providers(self, providers: list, *, prompt_version: str = "term-extraction@1",
+                          budget_usd: float | None = None, request_id: str) -> dict:
+        """Same snapshot, same stage, no merge; reviewer precision stays pending human review."""
+        results = []
+        names_by = {}
+        for i, prov in enumerate(providers):
+            res = self.start_run(prov, prompt_version=prompt_version, budget_usd=budget_usd, merge=False,
+                                 request_id=f"{request_id}-{i}")
+            cache = self.store.path(self._run_dir(res["run"]))
+            cands, grounded = [], 0
+            passages = {p["key"]: p for p in self._passages()}
+            for f in sorted(cache.glob("*.json")):
+                if f.name == "state.json":
+                    continue
+                d = json.loads(f.read_text())
+                text = passages.get(f.stem, {}).get("block", {}).get("text", "").lower()
+                for c in d["response"]["candidates"]:
+                    cands.append(c["name"])
+                    words = [w for w in __import__("re").findall(r"[a-zà-ÿ]{3,}", c["labels"].get("en", "").lower())]
+                    if words and sum(w in text for w in words) / len(words) >= 0.5:
+                        grounded += 1
+            names = {__import__("re").sub(r"[^a-z]", "", n.lower()) for n in cands}
+            names_by[res["run"]] = names
+            planned = res["passages"]["planned"] or 1
+            results.append({"run": res["run"], "provider": res["provider"], "status": res["status"],
+                            "failure_rate": round(res["passages"]["failed"] / planned, 3),
+                            "candidates": len(cands), "grounded_candidates": grounded,
+                            "latency_ms_total": res["usage"]["latency_ms"], "usage": res["usage"], "cost": res["cost"]})
+        runs = list(names_by)
+        agreement = None
+        if len(runs) == 2:
+            a, b = names_by[runs[0]], names_by[runs[1]]
+            agreement = round(len(a & b) / len(a | b), 3) if a | b else None
+        report = {"snapshot": self.corpus_digest(), "prompt": prompt_version, "results": results,
+                  "agreement_jaccard": agreement, "reviewer_precision": "pending human review (spot-check)"}
+        p = self.store.path(f"reports/compare-{'-'.join(runs)}.json")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(pretty_json(report))
+        return report
+
+    # ------------------------------------------------------------------ prompt registry
+    def prompt(self, version: str) -> tuple[str, str]:
+        """Project prompt-registry/<family>@<n>.md overrides; otherwise the built-in version."""
+        p = self.store.path(f"prompt-registry/{version}.md")
+        if p.exists():
+            text = p.read_text(encoding="utf-8")
+            return text, sha256_bytes(text.encode("utf-8"))
+        return load_prompt(version)
+
+    def prompts(self) -> list[dict]:
+        from .provider import PROMPT_DIR
+        out = [{"version": p.stem, "origin": "built-in", "sha256": sha256_bytes(p.read_bytes())}
+               for p in sorted(PROMPT_DIR.glob("*.md"))]
+        d = self.store.path("prompt-registry")
+        if d.is_dir():
+            out += [{"version": p.stem, "origin": "project", "sha256": sha256_bytes(p.read_bytes())}
+                    for p in sorted(d.glob("*.md"))]
+        return out
+
+    def add_prompt(self, family: str, text: str, *, request_id: str) -> dict:
+        from .util import check_id
+        check_id(family, "prompt family")
+        existing = [p["version"] for p in self.prompts() if p["version"].startswith(family + "@")]
+        n = max([int(v.split("@")[1]) for v in existing if v.split("@")[1].isdigit()] or [0]) + 1
+        version = f"{family}@{n}"
+
+        def fn(tx):
+            tx.write(f"prompt-registry/{version}.md", text)
+            return {"version": version, "sha256": sha256_bytes(text.encode("utf-8"))}
+        return self.mutate("prompt.add", request_id, None, fn)

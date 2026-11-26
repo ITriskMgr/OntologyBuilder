@@ -167,6 +167,30 @@ def create_app(state: EngineState) -> FastAPI:
                 for r in svc.sources()]
         return {"sources": rows, "report": svc.source_report()}
 
+    @app.post("/api/sources/file")
+    async def sources_file(request: Request):
+        b = await request.json()
+        return state.svc().register_source(b["path"], title=b.get("title") or Path(b["path"]).stem,
+                                           rights=b.get("rights", "unknown"), confidential=bool(b.get("confidential")),
+                                           authority=b.get("authority", "primary"),
+                                           confirm_move=b.get("confirm_move"), request_id=b["request_id"],
+                                           expected_revision=b.get("expected_revision"))
+
+    @app.post("/api/sources/root")
+    async def sources_root(request: Request):
+        b = await request.json()
+        return state.svc().register_root(b["path"], rights=b.get("rights", "unknown"),
+                                         confidential=bool(b.get("confidential")),
+                                         authority=b.get("authority", "primary"), request_id=b["request_id"])
+
+    @app.post("/api/sources/url")
+    async def sources_url(request: Request):
+        b = await request.json()
+        return state.svc().register_url(b["url"], title=b.get("title") or b["url"], rights=b.get("rights", "unknown"),
+                                        confidential=bool(b.get("confidential")), acquire=not b.get("lead", False),
+                                        discovered_from=b.get("discovered_from", ""), request_id=b["request_id"],
+                                        expected_revision=b.get("expected_revision"))
+
     @app.get("/api/imports")
     def imports():
         svc = state.svc()
@@ -239,7 +263,109 @@ def create_app(state: EngineState) -> FastAPI:
         if kind == "group":
             return svc.approve_group(b["group"], b["members"], b["design_digest"], signature=sig, prev=prev,
                                      rationale=why, **common)
+        if kind == "run":
+            plan = {"plan_digest": b["plan_digest"], "budget_usd": b["budget_usd"],
+                    "provider": {"provider": b["provider"], "model": b["model"]}}
+            return svc.authorize_run(plan, signature=sig, prev=prev, **common)
         raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design or group")
+
+    # ---------------------------------------------------------------- providers and runs
+    def _prov(b):
+        from .provider import RecordedProvider
+        from .providers import Provider, default_provider
+        pid = b.get("provider") or default_provider()
+        if not pid:
+            raise ObaiError("invalid_request", "choose a provider (no default yet)")
+        if pid == "recorded":
+            from .example import DEMO
+            return RecordedProvider(DEMO / "recordings/term-extraction@1.json")
+        return Provider(pid, model=b.get("model"))
+
+    @app.get("/api/providers")
+    def providers_list():
+        from . import providers as P
+        s = P.load_settings()
+        return {"providers": P.provider_status(), "default": P.default_provider(), "default_mode": s["default_mode"],
+                "pinned": s["pinned"], "last_used": s["last_used"],
+                "key_hint": "keys are entered in a terminal: obai secrets set <name>"}
+
+    @app.post("/api/providers/default")
+    async def providers_default(request: Request):
+        from . import providers as P
+        b = await request.json()
+        return P.set_default(b["mode"], b.get("pinned"))
+
+    @app.post("/api/providers/{pid}/configure")
+    async def providers_configure(pid: str, request: Request):
+        from . import providers as P
+        b = await request.json()
+        return P.configure(pid, model=b.get("model"), base_url=b.get("base_url"))
+
+    @app.get("/api/providers/{pid}/probe")
+    def providers_probe(pid: str):
+        from .providers import Provider
+        return Provider(pid).probe()
+
+    @app.post("/api/runs/plan")
+    async def runs_plan(request: Request):
+        b = await request.json()
+        plan = state.svc().plan_run(_prov(b), budget_usd=b.get("budget_usd"), price_override=b.get("price"))
+        return {k: v for k, v in plan.items() if k != "planned"}
+
+    @app.post("/api/runs")
+    async def runs_start(request: Request):
+        """Start a run as a job. A paid cloud run needs `authorization`: the event of the owner's
+        signed run decision (kind "run" via /api/owner/statement + /api/owner/decide)."""
+        b = await request.json()
+        svc = state.svc()
+        prov = _prov(b)
+        jid = f"JOB-{uuid.uuid4().hex[:8]}"
+        job = {"id": jid, "state": "running", "kind": "run", "progress": {"done": 0, "total": None}, "error": None}
+        state.jobs[jid] = job
+
+        def run():
+            try:
+                job["result"] = svc.start_run(prov, budget_usd=b.get("budget_usd"), price_override=b.get("price"),
+                                              authorization=b.get("authorization"), run_id=b.get("resume"),
+                                              request_id=b["request_id"],
+                                              progress=lambda d, n: job["progress"].update(done=d, total=n))
+                job["state"] = "done"
+            except ObaiError as e:
+                job["state"], job["error"] = "failed", e.to_dict()
+        threading.Thread(target=run, daemon=True).start()
+        return {"job": jid}
+
+    @app.get("/api/runs")
+    def runs_list():
+        import yaml as _yaml
+        svc = state.svc()
+        d = svc.store.path("runs")
+        out = []
+        for p in sorted(d.glob("RUN-*.yaml")) if d.is_dir() else []:
+            r = _yaml.safe_load(p.read_text(encoding="utf-8"))
+            out.append({k: r.get(k) for k in ("id", "origin", "provider", "passages", "cost", "usage", "failures")})
+        cache = svc.store.path("private/run-cache")
+        for p in sorted(cache.iterdir()) if cache.is_dir() else []:
+            st = p / "state.json"
+            if st.exists() and not (d / f"{p.name}.yaml").exists():
+                s = json.loads(st.read_text())
+                out.append({"id": p.name, "status": s["status"], "failures": s["failures"],
+                            "spent_usd": s["spent_usd"]})
+        return out
+
+    @app.post("/api/runs/{rid}/cancel")
+    def runs_cancel(rid: str):
+        return state.svc().cancel_run(rid)
+
+    @app.get("/api/prompts")
+    def prompts_list():
+        return state.svc().prompts()
+
+    @app.get("/api/reports/compare")
+    def compare_reports():
+        svc = state.svc()
+        d = svc.store.path("reports")
+        return [json.loads(p.read_text()) for p in sorted(d.glob("compare-*.json"))] if d.is_dir() else []
 
     @app.post("/api/jobs/pipeline")
     def pipeline():

@@ -1,0 +1,10 @@
+# Price assumptions for budget reservation (US$ per million tokens). Every run records which
+# entry it used. Source for Anthropic: Anthropic API pricing table as cached in the Claude API
+# reference on 2026-11-03 (first-party API, prompts up to 100K tokens for Haiku 5.5).
+# A cloud model missing from this table cannot run under a budget until the owner adds its
+# price here or passes --price-in/--price-out (recorded as an owner-supplied assumption).
+as_of: "2026-11-03"
+models:
+  claude-haiku-5-5: {input: 0.10, output: 0.50, source: "Anthropic API pricing (cached 2026-11-03), prompts <= 100K tokens"}
+  claude-sonnet-5-5: {input: 2.00, output: 10.00, source: "Anthropic API pricing (cached 2026-11-03)"}
+  claude-opus-5-5: {input: 4.00, output: 20.00, source: "Anthropic API pricing (cached 2026-11-03)"}

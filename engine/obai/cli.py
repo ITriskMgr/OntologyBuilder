@@ -63,6 +63,10 @@ def _decide(args, svc, kind: str, summary: str, confirm: str, reason: str, **par
     if kind == "design":
         return svc.approve_design(params["design"], params["revision"], params["digest"], signature=sig,
                                   prev=st["prev"], rationale=why, **w)
+    if kind == "run":
+        plan = {"plan_digest": params["plan_digest"], "budget_usd": params["budget_usd"],
+                "provider": {"provider": params["provider"], "model": params["model"]}}
+        return svc.authorize_run(plan, signature=sig, prev=st["prev"], **w)
     return svc.approve_group(params["group"], params["members"], params["design_digest"], signature=sig,
                              prev=st["prev"], rationale=why, **w)
 
@@ -182,12 +186,139 @@ def cmd_baseline(args):
                           companions_dir=str(d), **_w(args, svc))
 
 
-def cmd_extract(args):
+def _provider(args):
     from .provider import RecordedProvider
+    from .providers import Provider, default_provider
+    pid = args.provider or default_provider()
+    if not pid:
+        raise ObaiError("invalid_request", "choose --provider (no default yet: the first run you make becomes the "
+                                           "default, or pin one with `obai providers default pin ID`)")
+    if pid == "recorded":
+        if not args.recording:
+            raise ObaiError("invalid_request", "--recording FILE is required for the recorded provider")
+        return RecordedProvider(Path(args.recording))
+    return Provider(pid, model=args.model)
+
+
+def _print_plan(plan: dict) -> str:
+    p = plan["provider"]
+    lines = [f"Provider: {p.get('label')} · model {p.get('model', 'n/a')} · "
+             f"{'LOCAL' if p.get('local') else 'CLOUD'} · endpoint {p.get('endpoint', 'n/a')}"
+             + (" (non-official)" if p.get("custom_endpoint") else ""),
+             f"Passages: {plan['passages']['planned']} to send, {plan['passages']['withheld']} withheld",
+             f"Data classes sent: {', '.join(plan['data_classes_sent']) or 'none'}",
+             f"Estimate: US${plan['estimate']['amount_usd']} ({plan['estimate']['basis']})",
+             f"Budget cap: {'US$' + str(plan['budget_usd']) if plan['budget_usd'] is not None else 'n/a'}"]
+    for w in plan["withheld"][:20]:
+        lines.append(f"  withheld {w['source']}#{w['block']}: {w['reason']}")
+    return "\n".join(lines)
+
+
+def cmd_extract(args):
     svc = _svc(args)
-    if args.provider != "recorded":
-        raise ObaiError("unavailable_provider", "increment A ships only the recorded provider")
-    return svc.run_extraction(RecordedProvider(Path(args.recording)), **_w(args, svc))
+    prov = _provider(args)
+    price = {"input": args.price_in, "output": args.price_out} if args.price_in is not None else None
+    if args.resume:
+        return svc.start_run(prov, budget_usd=args.budget_usd, price_override=price, run_id=args.resume,
+                             authorization=args.authorization, **_w(args, svc))
+    plan = svc.plan_run(prov, budget_usd=args.budget_usd, price_override=price)
+    if args.plan_only:
+        return {k: v for k, v in plan.items() if k not in ("planned",)}
+    auth = None
+    if plan["price"] is not None:  # paid cloud run: the owner signs this exact plan and cap
+        res = _decide(args, svc, "run", "Authorize a PAID cloud run\n" + _print_plan(plan), plan["plan_digest"],
+                      f"authorize {plan['provider']['model']} run up to US${plan['budget_usd']}",
+                      plan_digest=plan["plan_digest"], provider=plan["provider"]["provider"],
+                      model=plan["provider"]["model"], budget_usd=plan["budget_usd"])
+        auth = res["event"]
+    elif not plan["provider"].get("recorded") and not args.yes:
+        import sys
+        if not sys.stdin.isatty():
+            raise ObaiError("policy_denied", "a live run asks for confirmation; run it in a terminal or pass --yes "
+                                             "(local providers only)")
+        print(_print_plan(plan))
+        if input("Proceed? [y/N] ").strip().lower() != "y":
+            raise ObaiError("policy_denied", "cancelled; nothing was sent")
+    return svc.start_run(prov, budget_usd=args.budget_usd, price_override=price, authorization=auth,
+                         progress=(lambda d, n: print(f"  {d}/{n}", flush=True)) if not args.json else None,
+                         **_w(args, svc))
+
+
+def cmd_providers(args):
+    from . import providers as P
+    if args.action == "list":
+        return {"providers": P.provider_status(), "default": P.default_provider(),
+                "default_mode": P.load_settings()["default_mode"], "settings_file": str(P.settings_path())}
+    if args.action == "configure":
+        return P.configure(args.id, model=args.model, base_url=args.base_url)
+    if args.action == "probe":
+        return P.Provider(args.id, model=args.model).probe()
+    # default
+    if args.id in (None, "show"):
+        s = P.load_settings()
+        return {"default_mode": s["default_mode"], "pinned": s["pinned"], "last_used": s["last_used"],
+                "default": P.default_provider()}
+    if args.id == "last-used":
+        return P.set_default("last_used")
+    if args.id == "pin":
+        return P.set_default("pinned", args.model)
+    raise ObaiError("invalid_request", "use: providers default show | last-used | pin ID")
+
+
+def cmd_secrets(args):
+    from .providers import Keychain, SPECS
+    names = sorted({s["secret"] for s in SPECS.values() if s["secret"]})
+    kc = Keychain()
+    if args.action == "status":
+        return {n: ("present" if kc.present(n) else "missing") for n in names}
+    if args.name not in names:
+        raise ObaiError("invalid_request", f"secret name must be one of {names}")
+    if args.action == "set":
+        import sys
+        if not sys.stdin.isatty():
+            raise ObaiError("policy_denied", "keys are typed by the owner in a terminal")
+        print(f"The macOS Keychain will ask for the {args.name} key (typed twice, not echoed).", flush=True)
+        return kc.set_interactive(args.name)
+    return kc.delete(args.name)
+
+
+def cmd_run(args):
+    import yaml as _yaml
+    svc = _svc(args)
+    if args.action == "list":
+        return sorted(p.stem for p in svc.store.path("runs").glob("RUN-*.yaml")) if svc.store.path("runs").is_dir() \
+            else []
+    if args.action == "cancel":
+        return svc.cancel_run(args.id)
+    p = svc.store.path(f"runs/{args.id}.yaml")
+    if p.exists():
+        return _yaml.safe_load(p.read_text(encoding="utf-8"))
+    st = svc.store.path(f"private/run-cache/{args.id}/state.json")
+    if st.exists():
+        import json as _json
+        return _json.loads(st.read_text())
+    raise ObaiError("not_found", f"no run {args.id}")
+
+
+def cmd_compare(args):
+    from .providers import Provider
+    svc = _svc(args)
+    provs = [Provider(x) for x in args.providers.split(",")]
+    for p in provs:
+        if not p.local:
+            raise ObaiError("policy_denied", "compare runs local providers only from the CLI; cloud comparisons "
+                                             "need one signed authorization per provider (use obai extract)")
+    return svc.compare_providers(provs, request_id=_w(args, svc)["request_id"])
+
+
+def cmd_prompts(args):
+    svc = _svc(args)
+    if args.action == "list":
+        return svc.prompts()
+    if args.action == "show":
+        text, sha = svc.prompt(args.version)
+        return {"version": args.version, "sha256": sha, "text": text}
+    return svc.add_prompt(args.version, Path(args.file).read_text(encoding="utf-8"), request_id=_w(args, svc)["request_id"])
 
 
 def cmd_proposals(args):
@@ -383,10 +514,45 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--license", default="unknown")
     p.set_defaults(fn=cmd_baseline)
 
-    p = sub.add_parser("extract", help="run term extraction with a provider")
-    p.add_argument("--provider", default="recorded")
-    p.add_argument("--recording", required=True)
+    p = sub.add_parser("extract", help="run term extraction: plan, (authorize if paid), run, merge")
+    p.add_argument("--provider", help="claude | openai | google | omlx | ollama | lmstudio | recorded (default: your default)")
+    p.add_argument("--model")
+    p.add_argument("--recording")
+    p.add_argument("--budget-usd", type=float)
+    p.add_argument("--price-in", type=float, help="US$ per million input tokens (owner-supplied assumption)")
+    p.add_argument("--price-out", type=float)
+    p.add_argument("--plan-only", action="store_true")
+    p.add_argument("--yes", action="store_true", help="skip the confirmation for LOCAL providers (never for paid runs)")
+    p.add_argument("--resume", metavar="RUN-ID")
+    p.add_argument("--authorization", metavar="EV-ID", help="resume: the run's authorization event")
     p.set_defaults(fn=cmd_extract)
+
+    p = sub.add_parser("providers", help="list | configure ID --model M [--base-url U] | probe ID | default show|last-used|pin --model ID")
+    p.add_argument("action", choices=["list", "configure", "probe", "default"])
+    p.add_argument("id", nargs="?")
+    p.add_argument("--model")
+    p.add_argument("--base-url")
+    p.set_defaults(fn=cmd_providers)
+
+    p = sub.add_parser("secrets", help="API keys in the macOS Keychain: status | set NAME | delete NAME")
+    p.add_argument("action", choices=["status", "set", "delete"])
+    p.add_argument("name", nargs="?")
+    p.set_defaults(fn=cmd_secrets)
+
+    p = sub.add_parser("run", help="extraction runs: list | show RUN | cancel RUN")
+    p.add_argument("action", choices=["list", "show", "cancel"])
+    p.add_argument("id", nargs="?")
+    p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser("compare", help="same stage and snapshot through two local providers (no merge)")
+    p.add_argument("--providers", required=True, help="comma-separated, e.g. omlx,lmstudio")
+    p.set_defaults(fn=cmd_compare)
+
+    p = sub.add_parser("prompts", help="prompt registry: list | show VERSION | add FAMILY --file F")
+    p.add_argument("action", choices=["list", "show", "add"])
+    p.add_argument("version", nargs="?")
+    p.add_argument("--file")
+    p.set_defaults(fn=cmd_prompts)
 
     p = sub.add_parser("proposals")
     p.set_defaults(fn=cmd_proposals)
