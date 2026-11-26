@@ -37,6 +37,7 @@ DCT = "http://purl.org/dc/terms/"
 IDS_PATH = "src/ids.tsv"
 APPROVALS_TSV = "src/approvals.tsv"
 ONTOLOGY_OUT = "ontology/core.ttl"
+SHAPES_OUT = "ontology/shapes.ttl"
 QUALITY_OUT = "reports/quality.json"
 DATA_ORIGIN = ("Synthetic fixture: original EN/FR text written for OntologyBuilder AI tests. "
                "Vocabulary candidates come from the recorded provider (hand-authored, not model output).")
@@ -518,6 +519,7 @@ class ApplicationService(GovernanceMixin):
         add(onto, RDFS + "label", lit(f"{cfg['name']} — core", "en"))
         add(onto, RDFS + "label", lit(f"{cfg['name']} — noyau", "fr"))
         add(onto, gov + "designRevision", lit(f"{design['design']}@{design['revision']} sha256:{design['digest']}"))
+        add(SKOS + "definition", RDF_TYPE, iri(OWL + "AnnotationProperty"))  # OWL 2 DL: declare it
         for gp in GOV_PROPS:
             add(gov + gp, RDF_TYPE, iri(OWL + "AnnotationProperty"))
             add(gov + gp, RDFS + "label", lit(re.sub(r"(?<!^)([A-Z])", r" \1", gp).lower(), "en"))
@@ -557,6 +559,8 @@ class ApplicationService(GovernanceMixin):
         if not rdflib.compare.isomorphic(g1, g2):
             raise ObaiError("conflict", "canonical Turtle does not round-trip; build stopped")
         _atomic_write(self.store.path(ONTOLOGY_OUT), ttl)
+        from .quality import shapes_bytes
+        _atomic_write(self.store.path(SHAPES_OUT), shapes_bytes(self, sorted(base + t["id"] for t in terms)))
         pending = [s for s in self.proposal_states() if s["status"] != "approved"]
         return {"ontology": ONTOLOGY_OUT, "graph_digest": sha256_bytes(ttl), "triples": len(T),
                 "approved_terms": len(terms), "pending_excluded": [p["proposal"] for p in pending],
@@ -577,7 +581,19 @@ class ApplicationService(GovernanceMixin):
             out = out.replace("{{" + name + "}}", f"<{value}>")
         return out
 
-    def check(self) -> dict:
+    def release_graph(self) -> str:
+        """The graph the gate checks and the release ships: the built module plus locked imports."""
+        return self.store.read_bytes(ONTOLOGY_OUT).decode("utf-8") + "".join(
+            "\n" + t for t in self.locked_import_texts())
+
+    def locked_import_texts(self) -> list[str]:
+        return []
+
+    def import_problems(self) -> list[str]:
+        return []
+
+    def check(self, inject: str = "") -> dict:
+        """Run the full quality gate. `inject` is extra Turtle for defect-injection tests only."""
         ttl = self.store.path(ONTOLOGY_OUT)
         if not ttl.exists():
             raise ObaiError("missing_dependency", "run obai build first")
@@ -613,6 +629,19 @@ class ApplicationService(GovernanceMixin):
                                 "expected_status": sc.get("expect_status", "passed"), **res, "check_ok": ok})
                 report["ok"] &= ok
             report["cqs"].append({"cq": cid, "revision": content["revision"], "query": query, "scenarios": results})
+        from . import quality
+        fixtures = []
+        for content in self.accepted_cqs():
+            b = self._bindings(content["cq"])
+            for sc in content["cq"]["scenarios"]:
+                if sc.get("fixture") and sc.get("role", "positive") == "positive" and \
+                        sc.get("expect_status", "passed") == "passed" and None not in b.values():
+                    fixtures.append(self.materialize(content["fixtures"][sc["fixture"]], b))
+        terms = [self.config()["base_iri"] + r["id"] for r in self.ids()]
+        gate = quality.run_gate(self, self.release_graph(), terms, report, inject=inject, fixtures=fixtures,
+                                import_problems=self.import_problems())
+        report["gate"] = gate
+        report["ok"] = bool(report["ok"] and gate["ok"])
         _atomic_write(self.store.path(QUALITY_OUT), pretty_json(report))
         return report
 
@@ -653,7 +682,8 @@ class ApplicationService(GovernanceMixin):
         orsd = self.accepted_orsd()
         staging = self.store.path(f"release-staging/{version}")
         shutil.rmtree(staging, ignore_errors=True)
-        files: dict[str, bytes] = {"ontology/core.ttl": self.store.read_bytes(ONTOLOGY_OUT)}
+        files: dict[str, bytes] = {"ontology/core.ttl": self.store.read_bytes(ONTOLOGY_OUT),
+                                   "ontology/shapes.ttl": self.store.read_bytes(SHAPES_OUT)}
         expected = {}
         accepted_cqs = self.accepted_cqs()
         for content in accepted_cqs:
@@ -703,7 +733,9 @@ class ApplicationService(GovernanceMixin):
                          "restricted_sources": sorted(r["source_id"] for r in self.sources() if S.is_restricted(r))},
             "data_origin": cfg.get("data_origin", "not declared"),
             "quality": {"ok": report["ok"], "cqs": {c["cq"]: [s["scenario"] + ":" + s["status"] for s in c["scenarios"]]
-                                                    for c in report["cqs"]}},
+                                                    for c in report["cqs"]},
+                        "checks": {c["id"]: c["status"] for c in report["gate"]["checks"]},
+                        "robot": report["gate"]["robot"]},
             "tools": {"obai": __version__, "python": platform.python_version(), "rdflib": rdflib.__version__,
                       "pyoxigraph": _pyox_version()},
             "status": "prepared-local (not published)",

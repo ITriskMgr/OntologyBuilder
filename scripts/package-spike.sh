@@ -11,7 +11,9 @@ echo "== freeze the engine (PyInstaller onedir)"
 .venv/bin/pyinstaller --noconfirm --log-level WARN --onedir --name obai-engine \
   --distpath build/engine --workpath build/pyi --specpath build/pyi \
   --paths engine --collect-submodules obai --collect-submodules rdflib --collect-submodules uvicorn \
+  --collect-submodules pyshacl --collect-data pyshacl --collect-submodules owlrl \
   --add-data "$ROOT/engine/obai/prompts:obai/prompts" --add-data "$ROOT/VERSION:." \
+  --add-data "$ROOT/tools/robot.lock:tools" \
   tools/packaging/obai_entry.py
 echo "== package the shell (@electron/packager, unsigned)"
 (cd app && npm run -s build && npx --no-install electron-packager . OntologyBuilder \

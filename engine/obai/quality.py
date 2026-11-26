@@ -1,0 +1,265 @@
+"""Quality gate: independent checks with stable IDs, run over the release graph.
+
+    QA-REQ-01     requirements accepted (ORSD and every CQ)                     error
+    QA-CQ-01      competency-question scenarios (exact oracle)                  error
+    QA-REASON-01  consistency, HermiT via ROBOT                                 error
+    QA-REASON-02  no unsatisfiable named classes, HermiT via ROBOT              error
+    QA-ELK-01     ELK classification of the EL-supported portion, via ROBOT     warning
+    QA-PROFILE-01 OWL 2 DL profile over the imports closure, via ROBOT          error
+    QA-SHACL-01   generated governance shapes (status, approver, date, event, evidence)   error
+    QA-SHACL-02   generated language shapes (label and definition in every project language)   error
+    QA-SHACL-03   hand-written shapes (shapes/*.ttl) on every positive CQ fixture          error
+    QA-IMPORT-01  import lock: each locked file matches its checksum and the design      error
+
+Status: pass | fail | not_run | inconclusive | not_applicable. A required (error) check that
+is not_run or inconclusive blocks a release just like a failure. A reasoner timeout is
+inconclusive, never a pass. Results carry no timings or temporary paths (bundles stay
+byte-identical across machines).
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from functools import lru_cache
+from pathlib import Path
+
+import rdflib
+
+from .turtle import RDF_TYPE, Writer, iri, lit
+from .util import ObaiError, sha256_file
+
+REPO = Path(__file__).resolve().parents[2]
+BASE = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else REPO  # frozen engine: bundle root
+SH = "http://www.w3.org/ns/shacl#"
+OWL = "http://www.w3.org/2002/07/owl#"
+RDFS = "http://www.w3.org/2000/01/rdf-schema#"
+SKOS = "http://www.w3.org/2004/02/skos/core#"
+XSD = "http://www.w3.org/2001/XMLSchema#"
+
+
+def _timeout() -> float:
+    return float(os.environ.get("OBAI_REASONER_TIMEOUT", "120"))
+
+CHECKS = {
+    "QA-REQ-01": ("Requirements accepted by the owner", "error"),
+    "QA-CQ-01": ("Competency-question scenarios", "error"),
+    "QA-REASON-01": ("Consistency (HermiT)", "error"),
+    "QA-REASON-02": ("No unsatisfiable classes (HermiT)", "error"),
+    "QA-ELK-01": ("EL classification (ELK)", "warning"),
+    "QA-PROFILE-01": ("OWL 2 DL profile", "error"),
+    "QA-SHACL-01": ("Governance shapes", "error"),
+    "QA-SHACL-02": ("Language shapes", "error"),
+    "QA-SHACL-03": ("Hand-written shapes on CQ fixtures", "error"),
+    "QA-IMPORT-01": ("Import lock checksums", "error"),
+}
+
+
+def result(cid: str, status: str, detail: str = "", items: list | None = None) -> dict:
+    title, severity = CHECKS[cid]
+    return {"id": cid, "title": title, "severity": severity, "status": status, "detail": detail,
+            "items": sorted(items or [])}
+
+
+# ----------------------------------------------------------------------------- toolchain
+def _robot_lock() -> dict:
+    lock = {"version": "?", "sha256": ""}
+    path = BASE / "tools" / "robot.lock"
+    if not path.exists():
+        return lock
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "=" in line and not line.startswith("#"):
+            k, _, v = line.partition("=")
+            lock[k.strip()] = v.strip()
+    return lock
+
+
+@lru_cache(maxsize=1)
+def toolchain() -> dict:
+    """Locate Java 17 and the pinned, checksum-verified robot.jar. Never downloads anything."""
+    lock = _robot_lock()
+    jar = Path(os.environ.get("OBAI_ROBOT_JAR") or BASE / ".tools" / "robot" / lock["version"] / "robot.jar")
+    java = os.environ.get("OBAI_JAVA")
+    if not java:
+        try:
+            home = subprocess.run(["/usr/libexec/java_home", "-v", "17"], capture_output=True, text=True,
+                                  timeout=10).stdout.strip()
+            java = str(Path(home) / "bin" / "java") if home else ""
+        except (OSError, subprocess.TimeoutExpired):
+            java = ""
+    problems = []
+    if not java or not Path(java).exists():
+        problems.append("Java 17 not found")
+    if not jar.exists():
+        problems.append(f"robot.jar {lock['version']} not found (run scripts/setup.sh)")
+    elif not lock["sha256"] or sha256_file(jar) != lock["sha256"]:
+        problems.append(f"robot.jar checksum does not match tools/robot.lock ({lock['version']})")
+    return {"java": java, "jar": str(jar), "version": lock["version"], "ok": not problems, "problems": problems}
+
+
+def _robot(args: list[str], cwd: Path) -> tuple[str, str]:
+    """Run ROBOT; returns (outcome, combined output). outcome: ok | failed | timeout."""
+    tc = toolchain()
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(cwd), "JAVA_TOOL_OPTIONS": "-Djava.awt.headless=true"}
+    try:
+        r = subprocess.run([tc["java"], "-Xmx2g", "-jar", tc["jar"], *args], cwd=cwd, env=env, capture_output=True,
+                           text=True, timeout=_timeout())
+    except subprocess.TimeoutExpired:
+        return "timeout", ""
+    return ("ok" if r.returncode == 0 else "failed"), (r.stdout + r.stderr)
+
+
+# ----------------------------------------------------------------------------- shapes
+def generated_shapes(terms: list[str], languages: list[str], gov: str) -> bytes:
+    """SHACL shapes for governance and language coverage, as named nodes (canonical Turtle)."""
+    S = gov + "shape/"
+    T: set[tuple] = set()
+    add = lambda s, p, o: T.add((s, p, o))  # noqa: E731
+    gshape, lshape = S + "Governance", S + "Language"
+    for shape in (gshape, lshape):
+        add(shape, RDF_TYPE, iri(SH + "NodeShape"))
+        for t in terms:
+            add(shape, SH + "targetNode", iri(t))
+    for prop, extra in (("governanceStatus", {"hasValue": lit("approved")}), ("approvedBy", {}),
+                        ("approvalDate", {"datatype": iri(XSD + "date")}), ("approvalEvent", {}),
+                        ("evidenceSource", {})):
+        ps = S + "Governance-" + prop
+        add(gshape, SH + "property", iri(ps))
+        add(ps, SH + "path", iri(gov + prop))
+        add(ps, SH + "minCount", lit("1", datatype=XSD + "integer"))
+        add(ps, SH + "name", lit(prop))
+        for k, v in extra.items():
+            add(ps, SH + k, v)
+    for lang in languages:
+        for what, path in (("label", RDFS + "label"), ("definition", SKOS + "definition")):
+            c = S + f"Language-{what}-{lang}"
+            add(lshape, SH + "sparql", iri(c))
+            add(c, SH + "message", lit(f"missing {what} in '{lang}'"))
+            add(c, SH + "select", lit(
+                f"SELECT $this WHERE {{ FILTER NOT EXISTS {{ $this <{path}> ?v . FILTER(lang(?v) = \"{lang}\") }} }}"))
+    return Writer({"sh": SH, "xsd": XSD, "gov": gov}).serialize(T)
+
+
+def _shacl(data: rdflib.Graph, shapes_ttl: str) -> list[str]:
+    from pyshacl import validate
+    shapes = rdflib.Graph().parse(data=shapes_ttl, format="turtle")
+    conforms, report, _ = validate(data, shacl_graph=shapes, advanced=True, inference="none",
+                                   allow_warnings=False)
+    if conforms:
+        return []
+    out = []
+    for r in report.subjects(rdflib.RDF.type, rdflib.URIRef(SH + "ValidationResult")):
+        focus = report.value(r, rdflib.URIRef(SH + "focusNode"))
+        src = report.value(r, rdflib.URIRef(SH + "sourceShape"))
+        msg = report.value(r, rdflib.URIRef(SH + "resultMessage"))
+        name = str(src).rsplit("/", 1)[-1] if isinstance(src, rdflib.URIRef) else "shape"
+        out.append(f"{focus} {name}: {msg}" if msg else f"{focus} {name}")
+    return out
+
+
+# ----------------------------------------------------------------------------- the gate
+def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inject: str = "",
+             fixtures: list[str] | None = None, import_problems: list[str] | None = None) -> dict:
+    """Run every check. `inject` (tests only) is extra Turtle merged into the release graph."""
+    cfg = svc.config()
+    gov = cfg["base_iri"] + "gov/"
+    checks = []
+
+    # requirements and CQs (from the CQ report)
+    req_items = []
+    if cq_report.get("orsd_accepted") is None:
+        req_items.append("ORSD has no accepted revision")
+    req_items += [f"{s['cq']} has no accepted revision" for s in cq_report.get("cq_status", [])
+                  if s["accepted_revision"] is None]
+    checks.append(result("QA-REQ-01", "fail" if req_items else "pass", "", req_items))
+    cq_items = [f"{c['cq']}/{s['scenario']}: expected {s['expected_status']}, got {s['status']}"
+                for c in cq_report.get("cqs", []) for s in c["scenarios"] if not s["check_ok"]]
+    checks.append(result("QA-CQ-01", "fail" if cq_items else "pass", "", cq_items))
+
+    graph = rdflib.Graph().parse(data=release_graph_ttl, format="turtle")
+    if inject:
+        graph.parse(data=inject, format="turtle")
+    graph.remove((None, rdflib.URIRef(OWL + "imports"), None))  # imports are merged already; ROBOT never fetches
+
+    # reasoner and profile (ROBOT)
+    tc = toolchain()
+    if not tc["ok"]:
+        why = "; ".join(tc["problems"])
+        for cid in ("QA-REASON-01", "QA-REASON-02", "QA-ELK-01", "QA-PROFILE-01"):
+            checks.append(result(cid, "not_run", why))
+    else:
+        work = Path(tempfile.mkdtemp(prefix="obai-gate-", dir=svc.store.path(".obai") if svc.store.path(".obai").exists()
+                                     else None))
+        try:
+            (work / "graph.ttl").write_text(graph.serialize(format="turtle"), encoding="utf-8")
+            outcome, out = _robot(["reason", "--reasoner", "hermit", "--input", "graph.ttl", "--output", "r.ttl"], work)
+            if outcome == "timeout":
+                checks += [result("QA-REASON-01", "inconclusive", f"HermiT timed out after {_timeout():g} s"),
+                           result("QA-REASON-02", "inconclusive", f"HermiT timed out after {_timeout():g} s")]
+            elif "ontology is inconsistent" in out:
+                checks += [result("QA-REASON-01", "fail", "the release graph is inconsistent"),
+                           result("QA-REASON-02", "not_applicable", "not computed: the graph is inconsistent")]
+            else:
+                unsat = re.findall(r"unsatisfiable: (\S+)", out)
+                checks.append(result("QA-REASON-01", "pass" if outcome == "ok" or unsat else "fail",
+                                     "" if outcome == "ok" or unsat else "HermiT failed"))
+                checks.append(result("QA-REASON-02", "fail" if unsat else "pass", "", unsat))
+            outcome, out = _robot(["reason", "--reasoner", "ELK", "--input", "graph.ttl", "--output", "e.ttl"], work)
+            logical = "unsatisfiable" in out or "inconsistent" in out  # reported by QA-REASON-01/02
+            elk = "pass" if outcome == "ok" or logical else ("inconclusive" if outcome == "timeout" else "fail")
+            checks.append(result("QA-ELK-01", elk,
+                                 "ELK covers the EL-supported portion only; HermiT results decide DL claims"))
+            outcome, out = _robot(["validate-profile", "--profile", "DL", "--input", "graph.ttl", "--output",
+                                   "profile.txt"], work)
+            report = (work / "profile.txt").read_text(encoding="utf-8") if (work / "profile.txt").exists() else ""
+            if outcome == "timeout":
+                checks.append(result("QA-PROFILE-01", "inconclusive", f"timed out after {_timeout():g} s"))
+            elif "NOT in profile" in report:
+                items = sorted({re.sub(r" in (annotation|axiom) \[.*$", "", ln).strip()
+                                for ln in report.splitlines()[1:] if ln.strip()})
+                checks.append(result("QA-PROFILE-01", "fail", "not in OWL 2 DL", items[:50]))
+            elif "in profile" in report:
+                checks.append(result("QA-PROFILE-01", "pass"))
+            else:
+                checks.append(result("QA-PROFILE-01", "fail", "profile report missing"))
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    # SHACL
+    shapes = generated_shapes(terms, cfg.get("languages", ["en", "fr"]), gov).decode("utf-8")
+    viol = _shacl(graph, shapes)
+    gov_v = [v for v in viol if "Governance" in v]
+    lang_v = [v for v in viol if "Language" in v]
+    checks.append(result("QA-SHACL-01", "fail" if gov_v else "pass", "", gov_v))
+    checks.append(result("QA-SHACL-02", "fail" if lang_v else "pass", "", lang_v))
+    hand = sorted(svc.store.path("shapes").glob("*.ttl")) if svc.store.path("shapes").is_dir() else []
+    if not hand:
+        checks.append(result("QA-SHACL-03", "not_applicable", "no hand-written shapes in shapes/"))
+    else:
+        hv = []
+        for fx in fixtures or []:
+            g = rdflib.Graph().parse(data=release_graph_ttl, format="turtle")
+            g.parse(data=fx, format="turtle")
+            for h in hand:
+                hv += _shacl(g, h.read_text(encoding="utf-8"))
+        checks.append(result("QA-SHACL-03", "fail" if hv else "pass", "", sorted(set(hv))))
+
+    imp = import_problems or []
+    checks.append(result("QA-IMPORT-01", "fail" if imp else "pass", "", imp))
+
+    blocking = [c["id"] for c in checks if c["severity"] == "error" and c["status"] in ("fail", "not_run", "inconclusive")]
+    return {"ok": not blocking, "blocking": blocking, "checks": checks, "robot": tc["version"] if tc["ok"] else None}
+
+
+def shapes_bytes(svc, terms: list[str]) -> bytes:
+    cfg = svc.config()
+    return generated_shapes(terms, cfg.get("languages", ["en", "fr"]), cfg["base_iri"] + "gov/")
+
+
+def require_toolchain() -> None:
+    tc = toolchain()
+    if not tc["ok"]:
+        raise ObaiError("missing_dependency", "; ".join(tc["problems"]))

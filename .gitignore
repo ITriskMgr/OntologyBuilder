@@ -10,3 +10,4 @@ __pycache__/
 /app/out/
 .DS_Store
 /build/
+/.tools/

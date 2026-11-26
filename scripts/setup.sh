@@ -10,6 +10,21 @@ fi
 "$ROOT/.venv/bin/pip" install -q --upgrade pip
 "$ROOT/.venv/bin/pip" install -q -r "$ROOT/engine/requirements.lock"
 "$ROOT/.venv/bin/pip" install -q --no-deps -e "$ROOT/engine"
+# ROBOT (HermiT, ELK, profile checks): pinned in tools/robot.lock, verified by SHA-256; never run unverified.
+ROBOT_VER="$(sed -n 's/^version=//p' "$ROOT/tools/robot.lock")"
+ROBOT_URL="$(sed -n 's/^url=//p' "$ROOT/tools/robot.lock")"
+ROBOT_SHA="$(sed -n 's/^sha256=//p' "$ROOT/tools/robot.lock")"
+ROBOT_JAR="$ROOT/.tools/robot/$ROBOT_VER/robot.jar"
+if [[ ! -f "$ROBOT_JAR" ]]; then
+  mkdir -p "$(dirname "$ROBOT_JAR")"
+  echo "downloading robot.jar $ROBOT_VER from $ROBOT_URL"
+  curl -fsSL --max-time 600 -o "$ROBOT_JAR.part" "$ROBOT_URL"
+  mv "$ROBOT_JAR.part" "$ROBOT_JAR"
+fi
+if [[ "$(shasum -a 256 "$ROBOT_JAR" | cut -d' ' -f1)" != "$ROBOT_SHA" ]]; then
+  echo "robot.jar checksum mismatch (expected $ROBOT_SHA); remove $ROBOT_JAR and rerun" >&2; exit 1
+fi
+/usr/libexec/java_home -v 17 >/dev/null 2>&1 || { echo "Java 17 is required for the quality gate" >&2; exit 1; }
 # Owner-key helper (Secure Enclave). Rebuilt when the source is newer than the binary.
 HELPER="$ROOT/.venv/bin/obai-owner-key"
 if command -v swiftc >/dev/null 2>&1; then

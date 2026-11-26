@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9 — 2026-11-26 — Increment B round 2, item 2: quality gate
+- ROBOT 1.9.11 (BSD-3-Clause) pinned in `tools/robot.lock` with its SHA-256; `setup.sh` downloads it to `.tools/` and refuses a mismatch; runs on the installed Java 17 (JRE bundling in D).
+- `obai check` runs the gate (`engine/obai/quality.py`): QA-REQ-01, QA-CQ-01, QA-REASON-01/02 (HermiT), QA-ELK-01, QA-PROFILE-01 (OWL 2 DL), QA-SHACL-01/02 (generated governance and language shapes, pyshacl 0.40.2), QA-SHACL-03 (hand-written shapes on positive CQ fixtures), QA-IMPORT-01. Missing toolchain → not_run, timeout → inconclusive; both block a release.
+- One injected defect per check fires exactly that check (`tests/test_quality.py`). The gate found a real defect in our output: `skos:definition` was undeclared (not OWL 2 DL); the build now declares it.
+- Builds write `ontology/shapes.ttl`; bundles ship it; manifests record each check status and the ROBOT version (no timings or temp paths).
+
 ## 0.1.8 — 2026-11-26 — Increment B round 2, item 1: event chain and signed requirements
 - Project schema 3. Event log is a hash chain over event files (`prev`, contiguous IDs); every signed statement includes `prev`; a decision prepared against an older head is a conflict.
 - Group approvals sign the term IDs they mint; term IRIs come from signed events, `src/ids.tsv` is a projection.

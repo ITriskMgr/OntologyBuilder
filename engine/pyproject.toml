@@ -7,7 +7,7 @@ name = "obai"
 dynamic = ["version"]
 description = "OntologyBuilder AI engine (increment A walking skeleton)"
 requires-python = ">=3.12,<3.13"
-dependencies = ["rdflib==7.6.0", "pyoxigraph==0.5.13", "PyYAML==6.0.4", "fastapi==0.165.0", "uvicorn==0.54.0", "cryptography==50.0.2"]
+dependencies = ["rdflib==7.6.0", "pyoxigraph==0.5.13", "PyYAML==6.0.4", "fastapi==0.165.0", "uvicorn==0.54.0", "cryptography==50.0.2", "pyshacl==0.40.2"]
 
 [project.optional-dependencies]
 test = ["pytest==9.2.0", "httpx==0.29.0"]
