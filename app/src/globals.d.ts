@@ -11,6 +11,21 @@ interface ObaiApproveGroupArgs {
   design_digest: string;
   expected_revision?: number;
 }
+interface ObaiRegisterArgs {
+  kind: "file" | "folder" | "url";
+  rights: string;
+  confidential: boolean;
+  authority: string;
+  url?: string;
+  lead?: boolean;
+}
+interface ObaiStartRunArgs {
+  provider: string;
+  model?: string;
+  budget_usd?: number;
+  price?: { input: number; output: number };
+  resume?: string;
+}
 interface ObaiInfo {
   shellVersion: string;
   smoke: boolean;
@@ -22,6 +37,9 @@ interface ObaiBridge {
   approveGroup(args: ObaiApproveGroupArgs): Promise<any>;
   acceptOrsd(args: { revision: number; digest: string }): Promise<any>;
   acceptCq(args: { cq: string; revision: number; digest: string }): Promise<any>;
+  registerSource(args: ObaiRegisterArgs): Promise<any>;
+  confirmSourceMove(args: { source: string }): Promise<any>;
+  startRun(args: ObaiStartRunArgs): Promise<any>;
   ownerKeyInfo(): Promise<any>;
   createOwnerKey(): Promise<any>;
   enrollOwnerKey(): Promise<any>;

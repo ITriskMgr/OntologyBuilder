@@ -23,7 +23,10 @@ async function smoke(skipDraft: boolean): Promise<void> {
       window.obai.api("POST", "/api/owner/design/approve", {}), window.obai.api("POST", "/api/owner/enroll", {}),
       window.obai.api("POST", "/api/owner/decide", {}), window.obai.api("POST", "/api/owner/statement", {}),
       window.obai.api("GET", "/api/owner/statement"), window.obai.api("POST", "/api/cqs/../owner/decide", {}),
-      window.obai.api("GET", "/api/design/../owner/key/1"), window.obai.api("GET", "/api/imports/../owner/key/inventory"),
+      window.obai.api("GET", "/api/design/../owner/key/1"),
+      window.obai.api("POST", "/api/runs", { provider: "claude" }), window.obai.api("POST", "/api/sources/file", { path: "/etc/hosts" }),
+      window.obai.api("POST", "/api/sources/root", { path: "/" }), window.obai.api("POST", "/api/sources/url", { url: "https://example.org" }),
+      window.obai.api("GET", "/api/providers/evil/probe"), window.obai.api("POST", "/api/providers/evil/configure", {}), window.obai.api("GET", "/api/imports/../owner/key/inventory"),
     ]);
     out.disallowed_path_refused = refusals.every((x) => isErr(x) && x.error === "path_not_allowed");
     // every screen once
@@ -42,6 +45,22 @@ async function smoke(skipDraft: boolean): Promise<void> {
     out.screens_rendered = rendered;
     out.render_errors = renderErrors;
     // draft round-trip: one new ORSD draft revision via the bridge (accepting stays the owner's signed decision)
+    // providers, plan and a recorded run through the dedicated startRun path (no network, no signature)
+    const prov = await window.obai.api("GET", "/api/providers");
+    out.providers_listed = isErr(prov) ? 0 : prov.providers.length;
+    const plan = await window.obai.api("POST", "/api/runs/plan", { provider: "recorded" });
+    out.run_plan = isErr(plan) ? { error: plan.error, message: plan.message } : { planned: plan.passages.planned, withheld: plan.passages.withheld, local: plan.provider.local };
+    const started = await window.obai.startRun({ provider: "recorded" });
+    if (isErr(started)) out.run_result = { error: started.error, message: started.message };
+    else {
+      let j: any = null;
+      for (let i = 0; i < 100; i++) {
+        j = await window.obai.api("GET", "/api/jobs/" + started.job);
+        if (isErr(j) || j.state !== "running") break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      out.run_result = isErr(j) ? { error: j.error } : { state: j.state, status: j.result?.status, passages: j.result?.passages, error: j.error };
+    }
     if (skipDraft) {
       // a new ORSD draft would move the accepted-ORSD basis the example design was built on, which the approvals chain needs
       out.draft_roundtrip = { skipped: "approvals chain", ok: true };

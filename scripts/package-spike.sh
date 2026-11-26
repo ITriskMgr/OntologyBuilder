@@ -12,6 +12,9 @@ echo "== freeze the engine (PyInstaller onedir)"
   --distpath build/engine --workpath build/pyi --specpath build/pyi \
   --paths engine --collect-submodules obai --collect-submodules rdflib --collect-submodules uvicorn \
   --collect-submodules pyshacl --collect-data pyshacl --collect-submodules owlrl \
+  --collect-all rapidocr --collect-submodules onnxruntime --collect-submodules tokenizers \
+  --collect-submodules anthropic --collect-submodules pypdfium2 --collect-data pypdfium2 \
+  --collect-submodules docx --collect-data docx --collect-submodules openpyxl \
   --add-data "$ROOT/engine/obai/prompts:obai/prompts" --add-data "$ROOT/VERSION:." \
   --add-data "$ROOT/tools/robot.lock:tools" \
   tools/packaging/obai_entry.py

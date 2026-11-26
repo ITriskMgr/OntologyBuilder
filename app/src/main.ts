@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -45,6 +45,8 @@ function startEngine(): Promise<void> {
       ? [path.join(RES, "obai-engine", "obai-engine"), serveArgs, RES]
       : [path.join(REPO, ".venv", "bin", "python"), ["-m", "obai.cli", ...serveArgs], path.join(REPO, "engine")];
     const env = { ...process.env };
+    // smoke: provider settings never touch the real ~/Library settings
+    if (SMOKE) env.OBAI_SETTINGS_FILE = path.join(workspace, "settings.json");
     if (PACKAGED) {
       env.OBAI_EXAMPLES_DIR = path.join(RES, "examples", "dependency-demo");
       env.OBAI_OWNER_KEY_HELPER = HELPER; // chooses the signer only; signatures are still verified
@@ -118,8 +120,11 @@ async function engineCall(method: string, p: string, body?: unknown): Promise<an
 const GET_EXACT = new Set([
   "/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key",
   "/api/orsd", "/api/cqs", "/api/trace", "/api/quality", "/api/releases", "/api/imports",
+  "/api/sources", "/api/providers", "/api/runs", "/api/prompts", "/api/reports/compare",
 ]);
-const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork"]);
+const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork",
+  "/api/runs/plan", "/api/providers/default"]);
+const PROVIDER_IDS = "(?:claude|openai|google|omlx|ollama|lmstudio)";
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}";
 const GET_PATTERNS = [
   /^\/api\/jobs\/JOB-[0-9a-f]{1,32}$/,
@@ -128,13 +133,18 @@ const GET_PATTERNS = [
   new RegExp(`^/api/design/${ID}/[0-9]{1,6}$`),
   new RegExp(`^/api/design/${ID}/diff\\?a=[0-9]{1,6}&b=[0-9]{1,6}$`),
   /^\/api\/imports\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/inventory$/,
+  new RegExp(`^/api/providers/${PROVIDER_IDS}/probe$`),
+];
+const POST_PATTERNS = [
+  new RegExp(`^/api/providers/${PROVIDER_IDS}/configure$`),
+  /^\/api\/runs\/RUN-[0-9]{1,6}\/cancel$/,
 ];
 // Everything under /api/owner/ except the read-only key view stays refused: owner decisions go only
 // through the dedicated IPC handlers below, which sign with the owner's key.
 
 function allowed(method: string, p: string): boolean {
   if (method === "GET") return GET_EXACT.has(p) || GET_PATTERNS.some((re) => re.test(p));
-  if (method === "POST") return POST_EXACT.has(p);
+  if (method === "POST") return POST_EXACT.has(p) || POST_PATTERNS.some((re) => re.test(p));
   return false;
 }
 
@@ -293,6 +303,85 @@ async function acceptCq(a: { cq: string; revision: number; digest: string }): Pr
     `OntologyBuilder: accept ${a.cq} revision ${a.revision} (${a.digest.slice(0, 8)})`);
 }
 
+// ---------------------------------------------------------------- sources (paths come from native dialogs only)
+
+const RIGHTS = new Set(["reusable", "quote-limited", "identifiers-only", "private", "unknown"]);
+// The file behind a possible-move result stays in main; the renderer only names the source ID to confirm.
+let pendingMove: { source: string; path: string; rights: string; confidential: boolean; authority: string } | null = null;
+
+async function registerSource(a: ObaiRegisterArgs): Promise<any> {
+  if (!a || !RIGHTS.has(a.rights) || typeof a.confidential !== "boolean" || !/^[a-z-]{1,24}$/.test(String(a.authority))) {
+    return { error: "invalid_request", message: "rights, confidential and authority are required" };
+  }
+  const common = { rights: a.rights, confidential: a.confidential, authority: a.authority, request_id: "ui-" + randomUUID() };
+  pendingMove = null;
+  if (a.kind === "url") {
+    let u: URL;
+    try { u = new URL(String(a.url)); } catch { return { error: "invalid_request", message: "not a valid URL" }; }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return { error: "invalid_request", message: "only http and https URLs" };
+    return engineCall("POST", "/api/sources/url", { url: u.toString(), lead: a.lead === true, ...common });
+  }
+  if (a.kind !== "file" && a.kind !== "folder") return { error: "invalid_request", message: "kind must be file, folder or url" };
+  const pick = await dialog.showOpenDialog(win!, { properties: [a.kind === "file" ? "openFile" : "openDirectory"] });
+  if (pick.canceled || pick.filePaths.length === 0) return { cancelled: true };
+  const chosen = pick.filePaths[0];
+  const r = await engineCall("POST", a.kind === "file" ? "/api/sources/file" : "/api/sources/root", { path: chosen, ...common });
+  if (a.kind === "file" && r && r.status === "possible-move") {
+    pendingMove = { source: r.source, path: chosen, rights: a.rights, confidential: a.confidential, authority: a.authority };
+  }
+  return r;
+}
+
+async function confirmSourceMove(a: { source: string }): Promise<any> {
+  if (!pendingMove || !a || a.source !== pendingMove.source) {
+    return { error: "invalid_request", message: "no pending move for this source; add the file again" };
+  }
+  const m = pendingMove;
+  pendingMove = null;
+  return engineCall("POST", "/api/sources/file", {
+    path: m.path, rights: m.rights, confidential: m.confidential, authority: m.authority,
+    confirm_move: m.source, request_id: "ui-" + randomUUID(),
+  });
+}
+
+// ---------------------------------------------------------------- runs
+
+const RUN_PROVIDERS = new Set(["recorded", "claude", "openai", "google", "omlx", "ollama", "lmstudio"]);
+
+// Every run start goes through here. Main re-plans; a plan with a price (paid cloud run) needs the owner's
+// signed authorization of exactly this plan and budget, made in this same call. The renderer cannot start
+// a run any other way (POST /api/runs is not forwarded by the generic bridge).
+async function startRun(a: ObaiStartRunArgs): Promise<any> {
+  if (!a || !RUN_PROVIDERS.has(a.provider)) return { error: "invalid_request", message: "unknown provider" };
+  if (a.resume !== undefined && !/^RUN-[0-9]{1,6}$/.test(String(a.resume))) return { error: "invalid_request", message: "bad run id" };
+  const body: Record<string, unknown> = { provider: a.provider };
+  if (a.model !== undefined && a.provider !== "recorded") body.model = String(a.model);
+  if (a.budget_usd !== undefined) {
+    if (!(typeof a.budget_usd === "number" && a.budget_usd > 0 && a.budget_usd < 1e6)) return { error: "invalid_request", message: "bad budget" };
+    body.budget_usd = a.budget_usd;
+  }
+  if (a.price !== undefined) {
+    if (!(a.price.input >= 0 && a.price.output >= 0)) return { error: "invalid_request", message: "bad price" };
+    body.price = { input: a.price.input, output: a.price.output };
+  }
+  const plan = await engineCall("POST", "/api/runs/plan", body);
+  if (isErr(plan)) return plan;
+  const start: Record<string, unknown> = { ...body, request_id: "ui-" + randomUUID() };
+  if (a.resume) start.resume = a.resume;
+  if (plan.price !== null && plan.price !== undefined) {
+    const cap = plan.budget_usd;
+    const d = await ownerDecision("run", {
+      plan_digest: plan.plan_digest, provider: plan.provider.provider, model: plan.provider.model, budget_usd: cap,
+    }, () => `OntologyBuilder: authorize ${plan.provider.model} run up to US$${cap} (${String(plan.plan_digest).slice(0, 8)})`);
+    if (isErr(d)) return d;
+    if (!d || typeof d.event !== "string") return { error: "owner_authorization_missing", message: "the engine did not return an authorization event" };
+    start.authorization = d.event;
+  }
+  const r = await engineCall("POST", "/api/runs", start);
+  if (isErr(r)) return r;
+  return { job: r.job, plan };
+}
+
 async function enrollOwnerKey(): Promise<any> {
   const pk = await localPublicKey();
   if ("error" in pk) return pk.error;
@@ -315,6 +404,9 @@ function registerIpc(): void {
   ipcMain.handle("obai:approve-group", (_e, a) => approveGroup(a));
   ipcMain.handle("obai:accept-orsd", (_e, a) => acceptOrsd(a));
   ipcMain.handle("obai:accept-cq", (_e, a) => acceptCq(a));
+  ipcMain.handle("obai:register-source", (_e, a) => registerSource(a));
+  ipcMain.handle("obai:confirm-source-move", (_e, a) => confirmSourceMove(a));
+  ipcMain.handle("obai:start-run", (_e, a) => startRun(a));
   ipcMain.handle("obai:owner-key-info", () => ownerKeyInfo());
   ipcMain.handle("obai:create-owner-key", () => createOwnerKey());
   ipcMain.handle("obai:enroll-owner-key", () => enrollOwnerKey());
@@ -397,7 +489,7 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
     out.after_chain_screens = await win.webContents.executeJavaScript("window.smokeRerender()");
   }
   out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 4 && verify?.signatures?.checked === 4 &&
-    out.after_chain_screens?.rendered?.length === 8 && out.after_chain_screens?.errors?.length === 0;
+    out.after_chain_screens?.rendered?.length === 9 && out.after_chain_screens?.errors?.length === 0;
   return out;
 }
 
@@ -421,6 +513,9 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     render_errors: r.render_errors ?? ["renderer did not report"],
     draft_roundtrip: r.draft_roundtrip ?? null,
     fr_rendered: r.fr_rendered === true,
+    providers_listed: r.providers_listed ?? 0,
+    run_plan: r.run_plan ?? null,
+    run_result: r.run_result ?? null,
     workspace,
     renderer_error: r.renderer_error ?? null,
     approvals,
@@ -436,10 +531,13 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     result.sandbox &&
     result.renderer_has_node === false &&
     result.disallowed_path_refused &&
-    result.screens_rendered.length === 8 &&
+    result.screens_rendered.length === 9 &&
     result.render_errors.length === 0 &&
     result.draft_roundtrip?.ok === true &&
     result.fr_rendered &&
+    result.providers_listed >= 6 &&
+    result.run_plan?.planned > 0 &&
+    result.run_result?.status === "merged" &&
     (!SMOKE_APPROVALS || approvals.ok === true);
   const out = process.env.OBAI_SMOKE_OUT || path.join(__dirname, "..", "out", "smoke.json");
   fs.mkdirSync(path.dirname(out), { recursive: true });

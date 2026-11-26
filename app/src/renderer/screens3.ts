@@ -1,45 +1,5 @@
 // Sources, Design, Build/Review.
 
-// ------------------------------------------------------------------ Sources
-let importsData: any = null;
-let inventory: any = null;
-screenLoaders.sources = async () => {
-  inventory = null;
-  importsData = proj ? await call("GET", "/api/imports") : null;
-};
-async function showInventory(id: string): Promise<void> {
-  const r = await call("GET", `/api/imports/${encodeURIComponent(id)}/inventory`);
-  if (!r) return;
-  inventory = r;
-  await renderScreen();
-}
-screenRenderers.sources = () => {
-  const main = $("screen");
-  if (!proj) { main.append(needProject()!); return; }
-  main.append(card("sources.title", el("p", {}, `${t("sources.registered")}: `, el("b", {}, String(proj.sources ?? 0))), el("p", { class: "muted" }, t("sources.note"))));
-  const lock: any[] = importsData?.lock ?? [];
-  const ic = card("imports.title");
-  if (!lock.length) ic.append(el("p", { class: "muted" }, t("imports.none")));
-  else ic.append(table(["imports.id", "imports.version", "imports.role", "imports.sha", "imports.licence", ""], lock.map((e) => [
-    e.id, String(e.version), String(e.role), mono(short(e.sha256, 12)), String(e.license ?? e.licence ?? "—"),
-    btn("btn.inventory", () => { void showInventory(e.id); }, { ghost: true, id: "btn-inv-" + e.id }),
-  ])));
-  const probs: any[] = importsData?.problems ?? [];
-  ic.append(el("h3", {}, t("imports.problems")));
-  ic.append(probs.length ? el("ul", { class: "findings" }, ...probs.map((p) => el("li", { class: "bad" }, typeof p === "string" ? p : JSON.stringify(p)))) : el("p", { class: "muted" }, t("findings.none")));
-  main.append(ic);
-  if (inventory) {
-    const v = inventory;
-    const c = card("inventory.title", el("p", {}, `${v.id} ${v.version} · ${v.role} · `, el("span", { class: "muted" }, String(v.ownership ?? ""))),
-      table(["inventory.kind", "inventory.count"], Object.entries(v.counts ?? {}).map(([k, n]) => [k, String(n)])));
-    c.append(el("h3", {}, t("inventory.unsupported")));
-    c.append((v.unsupported_constructs ?? []).length ? el("ul", { class: "findings" }, ...v.unsupported_constructs.map((u: string) => el("li", { class: "warn" }, u))) : el("p", { class: "muted" }, t("findings.none")));
-    c.append(el("h3", {}, t("inventory.downstream")));
-    c.append((v.downstream_queries ?? []).length ? el("ul", {}, ...v.downstream_queries.map((q: string) => el("li", { class: "mono" }, q))) : el("p", { class: "muted" }, t("findings.none")));
-    main.append(c);
-  }
-};
-
 // ------------------------------------------------------------------ Design
 let dsView: any = null; // GET /api/design/{id}/{rev} + id/revision
 type Fork = { title: any; sections: { text: string }; decisions: { text: string }; trace: { text: string }; baseSectionKeys: string[] };

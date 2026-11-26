@@ -1,6 +1,6 @@
 # OntologyBuilder AI desktop shell (increment A)
 
-Electron + plain TypeScript shell around the local Python engine, with a left navigation of eight screens
+Electron + plain TypeScript shell around the local Python engine, with a left navigation of nine screens
 (keyboard-operable; arrow keys move between entries). The UI language (EN/FR, Settings or the header button) is independent
 of content editing: ORSD, CQ question and design title text is always edited side by side, EN | FR.
 
@@ -10,14 +10,23 @@ of content editing: ORSD, CQ question and design title text is always edited sid
    with draft/accepted status and findings, owner "Accept revision N"; CQ editor (question EN|FR, query, oracle, scenarios and
    bindings as validated JSON, fixtures add/remove). Saving writes a draft; drafts are not used by checks or releases until the
    owner accepts them (shown as "pending draft").
-3. **Sources**: registered-source count, pinned imports (id, version, role, SHA-256, licence) with problems, and the inventory
-   of a baseline (counts, unsupported constructs, downstream queries). Read-only.
+3. **Sources**: registration (Add file, Add folder through native dialogs opened by the main process; Add URL with a "lead only"
+   option; rights, confidential and authority asked each time, rights default `unknown`), the source table (status, rights,
+   permissions, duplicates, notes), the source report in separate groups with consequence and action (needs-OCR, changed or
+   missing, leads, inaccessible, revised, duplicates, moved, stale evidence), "Confirm move to keep SRC-xxx" for a possible move,
+   plus the pinned imports and baseline inventory.
 4. **Design**: revisions with status, rendered document, edit = fork a new draft revision (title EN|FR, sections, decisions and
    trace as validated JSON), diff of two revisions, owner "Approve design".
 5. **Build / Review**: `terms/core` review table, owner "Approve group", proposals list.
 6. **Quality**: gate checks (blocking ones highlighted), CQ scenarios, trace matrix with findings.
 7. **Publish**: pipeline button and releases (version, parent, compatibility, changes, quality, approvals, notice).
-8. **Settings**: UI language, owner-key card, engine and shell version.
+8. **Settings**: UI language, owner-key card, engine and shell version, and **Providers**: per provider LOCAL/CLOUD badge, model,
+   base URL (saved through the engine), key present or the terminal command to set it (keys are never entered in the app),
+   Probe, and the default provider (last used, or pinned).
+9. **Runs**: provider, model, budget and optional price; **Plan** shows what would be sent and what is withheld and why, data
+   classes, estimate and budget cap; **Run** starts it and polls progress; cancel, resume, result summary (passages, usage, cost with
+   basis and price source, failures, findings); run history with origin labels; comparison reports (read-only; reviewer precision
+   stays pending); prompt registry. A paid cloud run first asks the owner to sign this exact plan and budget.
 
 ## Run
 ```
@@ -49,13 +58,22 @@ The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --s
   `enrollOwnerKey`, `info`, `i18n`, `smokeReport`. The generic `api()` forwards only these, with tight patterns:
   GET `/api/health`, `/status`, `/proposals`, `/design`, `/review/terms/core`, `/owner/key`, `/orsd`, `/orsd/<n>`, `/cqs`,
   `/cqs/CQ-<id>/<n>`, `/design/<id>/<n>`, `/design/<id>/diff?a=<n>&b=<n>`, `/trace`, `/quality`, `/releases`, `/imports`,
-  `/imports/<id>/inventory`, `/jobs/JOB-<hex>`; POST `/example/open`, `/jobs/pipeline`, `/orsd`, `/cqs`, `/design`, `/design/fork`.
+  `/imports/<id>/inventory`, `/sources`, `/providers`, `/providers/<id>/probe` (six known ids), `/runs`, `/prompts`,
+  `/reports/compare`, `/jobs/JOB-<hex>`; POST `/example/open`, `/jobs/pipeline`, `/orsd`, `/cqs`, `/design`, `/design/fork`, `/runs/plan`,
+  `/providers/default`, `/providers/<id>/configure`, `/runs/RUN-<n>/cancel`. Source registration and run starts are not forwarded:
+  `registerSource` (main opens the dialog, so the renderer never supplies a path), `confirmSourceMove` (main remembers the file) and
+  `startRun` (main re-plans; a plan with a price needs a fresh owner signature of that plan and budget in the same call) build their
+  own bodies.
   Everything else, in particular every other `/api/owner/*` route, is refused in main (`path_not_allowed`). Owner decisions
   (accept ORSD / CQ, approve design / group, enrol) exist only as dedicated IPC handlers that sign with the owner's key.
 - Key file: `$OBAI_OWNER_KEY_FILE` or `~/Library/Application Support/OntologyBuilder/owner-key.json`.
   Smoke mode points it at a non-existent temp path and never calls `sign` or `create`.
 
 ## Smoke
+Also: lists the six providers, plans the `recorded` provider (planned > 0) and starts a recorded run through `startRun`, waiting for the
+job to reach `merged`; the bridge must refuse `POST /api/runs` and `/api/sources/file|root|url`. Smoke sets `OBAI_SETTINGS_FILE` to the
+temp workspace so the real provider settings are never touched, and never opens a dialog or a cloud connection.
+
 Renders all eight screens (`screens_rendered`, `render_errors`), switches to French, checks the bridge refuses
 `/api/owner/decide`, `/statement`, `/enroll`, `/design/approve` and path-traversal variants, and does one ORSD draft round-trip
 (save via the bridge, expect status `draft`, revision 2). With `OBAI_SMOKE_APPROVALS` the draft round-trip is skipped
@@ -77,5 +95,9 @@ The real Secure Enclave prompts, key creation, enrolment and approvals (owner on
 6. Build / Review: "Approve group (Touch ID)"; the table empties.
 7. Overview or Publish: "Build, check, release"; Quality shows the gate and trace; the verify result lists the signatures
    checked and valid, and Publish shows the release with its approvals.
-8. Keyboard: Tab to the navigation, move with the arrow keys, Enter opens a screen; all buttons and fields are reachable by Tab.
+8. Sources: "Add file…" with rights `unknown`, then re-add with `reusable`; move a registered file, add it from its new place and use
+   "Confirm move to keep SRC-xxx". Providers (Settings): probe a local server, change a model, pin a default. Runs: Plan then Run with
+   a local model; for a cloud provider enter a budget, Plan, Run, and expect the Touch ID sheet naming the model, cap and plan digest;
+   cancelling it starts nothing.
+9. Keyboard: Tab to the navigation, move with the arrow keys, Enter opens a screen; all buttons and fields are reachable by Tab.
 Packaging, signing, and notarization are out of scope.

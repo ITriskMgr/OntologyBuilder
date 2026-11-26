@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.19 — 2026-11-26 — Increment C, item 7: screens; checkpoint
+- Screens (Sonnet subagent): Sources (register file/folder via native dialog in main, URL with lead option, rights form, table, report groups, confirm move), Runs (provider picker on the default, plan with withheld passages and data classes, progress, cancel, resume, history, comparisons, prompt registry), Settings → Providers (badges, model/URL, key status without key entry, probe, default last-used or pinned). Run starts go through main, which re-plans and requires the signed owner decision for any priced plan.
+- Run jobs carry their run ID (cancel no longer guesses).
+- Packaging spike collects OCR, ONNX, PDF/DOCX/XLSX and the Anthropic SDK; frozen engine 295 MB, app 570 MB.
+- Handoff `docs/handoff/increment-C-checkpoint.md`.
+
 ## 0.1.18 — 2026-11-26 — Increment C, items 3–6: providers, rights at dispatch, runs, matching
 - Providers (`providers.py`): Claude (official `anthropic` SDK 2.7.0, structured outputs), OpenAI, Google Gemini, oMLX, Ollama, LM Studio, all selectable; app setting "Default provider: Last used (initial) or pinned"; per-provider model/base URL; capability probe; local providers must be on loopback; cloud providers only on official endpoints unless settings allow (tests); no fallback between providers; keys in the macOS Keychain (`obai secrets set|status|delete`), typed by the owner.
 - Runs (`runs.py`): plan (passages planned/withheld with reasons, data classes, estimate, cap); rights at dispatch (perm_transmit, confidential never to cloud, project local_only); budget reserved before each call (prices in `tools/prices.yaml`, unknown cloud price refused); responses cached privately; cancel and resume without duplicate calls; outbound log keeps metadata and hashes only; one bounded schema retry; failures recorded; one merge transaction; unknown domain/range names dropped with a finding.
