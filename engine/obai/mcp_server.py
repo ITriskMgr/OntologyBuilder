@@ -125,8 +125,9 @@ class McpServer:
                 if name not in self.tools:
                     return {"jsonrpc": "2.0", "id": mid, "result": {
                         "isError": True, "content": [{"type": "text", "text": json.dumps(
-                            {"error": "policy_denied" if any(w in str(name) for w in ("approve", "enroll", "release",
-                                                                                       "publish", "push"))
+                            {"error": "policy_denied" if any(w in str(name) for w in ("approve", "accept", "enroll",
+                                                                                       "release", "publish", "push",
+                                                                                       "decide"))
                              else "not_found", "message": f"no tool {name}; owner decisions are not exposed"})}]}}
                 try:
                     out = self.tools[name][2](params.get("arguments") or {})

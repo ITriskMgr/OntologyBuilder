@@ -36,7 +36,9 @@ def build_demo(root: Path, *, approve: bool = True, fixture: bool = True, src_di
     svc.submit_design(read("inputs/design.yaml"), request_id="t-design")
     svc.run_extraction(RecordedProvider(DEMO / "recordings/term-extraction@1.json"), request_id="t-extract")
     if approve:
+        from obai.testing import accept_requirements
         owner = fixture_owner(svc)
+        accept_requirements(svc, owner)
         d = svc.design_revisions()[-1]
         svc.approve_design(d["design"], d["revision"], d["digest"], owner, rationale="t", request_id="t-ad")
         v = svc.group_view("terms/core")

@@ -39,9 +39,9 @@ def test_interactive_demo_end_to_end(tmp_path):
     _, status = os.waitpid(pid, 0)
     out = buf.decode("utf-8", "replace")
     assert os.waitstatus_to_exitcode(status) == 0, out[-3000:]
-    assert answered == 3  # enrol, design, group
+    assert answered == 5  # enrol, ORSD, CQ, design, group
     verify = subprocess.run([str(REPO / ".venv/bin/obai"), "--json", "release", "verify",
                              str(tmp_path / "demo-project/releases/0.1.0")], capture_output=True, text=True)
     rep = json.loads(verify.stdout)
-    assert rep["ok"] and rep["signatures"]["checked"] == 2 and rep["signatures"]["valid"] == 2
+    assert rep["ok"] and rep["signatures"]["checked"] == 4 and rep["signatures"]["valid"] == 4
     assert rep["approvals_notice"] is None  # signed approvals, not scripted ones

@@ -35,6 +35,13 @@ fi
 step "2. ORSD, competency question CQ-001 and fixtures"
 ob --request-id demo-orsd orsd save "$DEMO/inputs/orsd.yaml"
 ob --request-id demo-cq cq add "$DEMO/inputs/CQ-001.yaml" "$DEMO/inputs/CQ-001.rq" --fixtures "$DEMO/fixtures"
+step "2b. Owner accepts the ORSD and CQ-001 (the test oracle)"
+if [[ $MODE == scripted ]]; then
+  "$PY" -m obai.testing --project "$OUT" accept-requirements
+else
+  ob orsd accept
+  ob cq accept CQ-001
+fi
 step "3. Register sources in place (read-only)"
 ob --request-id demo-src1 source add "$DEMO/sources/agent-a-manifest.md" --title "Agent A manifest" --rights reusable --authority primary
 ob --request-id demo-src2 source add "$DEMO/sources/background-note.md" --title "Background note" --rights identifiers-only --confidential --authority internal

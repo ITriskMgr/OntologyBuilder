@@ -15,10 +15,10 @@ Remaining limits:
 * BACKLOG 11 - enrollment is trust-on-first-use: the engine cannot prove an enrolled public
   key is a Secure Enclave key with a presence requirement, so on a project with no enrolled
   key any process can enrol a key it controls and then approve.
-* BACKLOG 16 - direct file edits by a same-user process: only edits that break a signature
-  are caught (build stops). A copied, validly signed older approval replayed after a newer
-  one rolls the approved revision back silently, and a forged earlier enrolment plus a
-  re-signed history is visible only as a changed key fingerprint.
+* BACKLOG 17 - direct file edits by a same-user process: the event hash chain (0.1.8) catches
+  replayed, reordered, inserted and edited events, and accepted content is re-hashed on read.
+  Deleting the newest events is caught only by the next release (it must descend from the
+  chain head the previous release recorded); before the first release it is not caught.
 """
 from __future__ import annotations
 

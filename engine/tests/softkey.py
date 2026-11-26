@@ -36,6 +36,31 @@ def enroll(svc, key: SoftKey, request_id="enroll"):
                                 origin="software test key", request_id=request_id)
 
 
+def sign_flow(svc, key: "SoftKey", *, enroll_key=True, design=True, group=True):
+    """The owner's decisions with a software stand-in key: enrol, accept ORSD and CQs, approve design and group."""
+    if enroll_key:
+        enroll(svc, key)
+    o = svc.orsd_revisions()[-1]
+    svc.accept_orsd(o["revision"], o["digest"], rationale="t", request_id=f"so-{o['revision']}",
+                    signature=key.sign(svc.orsd_statement(o["revision"], o["digest"])))
+    for cid in svc.cq_ids():
+        r = svc.cq_revisions(cid)[-1]
+        svc.accept_cq(cid, r["revision"], r["digest"], rationale="t", request_id=f"sc-{cid}-{r['revision']}",
+                      signature=key.sign(svc.cq_statement(cid, r["revision"], r["digest"])))
+    if design:
+        d = svc.design_revisions()[-1]
+        svc.approve_design(d["design"], d["revision"], d["digest"], rationale="t", request_id="sd",
+                           signature=key.sign(svc.design_statement(d["design"], d["revision"], d["digest"])))
+    if group:
+        approve_group(svc, key, "sg")
+
+
+def approve_group(svc, key: "SoftKey", request_id: str, group: str = "terms/core"):
+    v = svc.group_view(group)
+    return svc.approve_group(group, v["members"], v["design"]["digest"], rationale="t", request_id=request_id,
+                             signature=key.sign(svc.group_statement(group, v["members"], v["design"]["digest"])))
+
+
 def _main(argv):
     cmd, key_path = argv[1], Path(argv[argv.index("--key") + 1])
     if cmd == "create":

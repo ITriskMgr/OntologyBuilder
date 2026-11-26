@@ -75,6 +75,19 @@ def create_app(state: EngineState) -> FastAPI:
     def status():
         return state.svc().status()
 
+    @app.get("/api/orsd")
+    def orsd():
+        svc = state.svc()
+        latest = svc.orsd()
+        return {"latest": latest, "accepted": svc.accepted_orsd(), "revisions": svc.orsd_revisions(),
+                "findings": svc._orsd_findings(latest or {})}
+
+    @app.get("/api/cqs")
+    def cqs():
+        svc = state.svc()
+        status = {s["cq"]: s for s in svc.cq_status()}
+        return [{"cq": cid, **status[cid], "revisions": svc.cq_revisions(cid)} for cid in svc.cq_ids()]
+
     @app.get("/api/proposals")
     def proposals():
         return state.svc().proposal_states()
@@ -105,39 +118,34 @@ def create_app(state: EngineState) -> FastAPI:
 
     @app.post("/api/owner/statement")
     async def owner_statement(request: Request):
-        """The exact bytes to sign (UTF-8 JSON text) for an approval or enrollment."""
+        """The exact bytes to sign (UTF-8 JSON text) plus the chain head (`prev`) and, for groups,
+        the IDs that would be minted. The decision must repeat `prev`."""
+        b = await request.json()
+        kind = b.pop("kind", None)
+        return state.svc().statement_for(kind, **b)
+
+    @app.post("/api/owner/decide")
+    async def owner_decide(request: Request):
+        """One route for every owner decision; each needs the owner's signature over its statement."""
         b = await request.json()
         svc = state.svc()
-        if b.get("kind") == "design":
-            msg = svc.design_statement(b["design"], int(b["revision"]), b["digest"])
-        elif b.get("kind") == "group":
-            msg = svc.group_statement(b["group"], b["members"], b["design_digest"])
-        elif b.get("kind") == "enroll":
-            msg = svc.enroll_statement(b["public_key"])
-        else:
-            raise ObaiError("invalid_request", "kind must be design, group or enroll")
-        return {"statement": msg.decode("utf-8"), "sha256": __import__("hashlib").sha256(msg).hexdigest()}
-
-    @app.post("/api/owner/enroll")
-    async def enroll(request: Request):
-        b = await request.json()
-        return state.svc().enroll_owner_key(b["public_key"], b["signature"],
-                                            origin=b.get("origin", "undeclared"),
-                                            request_id=b["request_id"], expected_revision=b.get("expected_revision"))
-
-    @app.post("/api/owner/design/approve")
-    async def approve_design(request: Request):
-        b = await request.json()
-        return state.svc().approve_design(b["design"], int(b["revision"]), b["digest"], signature=b.get("signature"),
-                                          rationale=b.get("rationale", "Approved in the desktop app with the owner key."),
-                                          request_id=b["request_id"], expected_revision=b.get("expected_revision"))
-
-    @app.post("/api/owner/review/approve")
-    async def approve_group(request: Request):
-        b = await request.json()
-        return state.svc().approve_group(b["group"], b["members"], b["design_digest"], signature=b.get("signature"),
-                                         rationale=b.get("rationale", "Approved in the desktop app with the owner key."),
-                                         request_id=b["request_id"], expected_revision=b.get("expected_revision"))
+        kind, sig, prev = b.get("kind"), b.get("signature"), b.get("prev")
+        common = {"request_id": b["request_id"], "expected_revision": b.get("expected_revision")}
+        why = b.get("rationale", "Decided in the desktop app with the owner key.")
+        if kind == "enroll":
+            return svc.enroll_owner_key(b["public_key"], sig, origin=b.get("origin", "undeclared"), prev=prev, **common)
+        if kind == "orsd":
+            return svc.accept_orsd(int(b["revision"]), b["digest"], signature=sig, prev=prev, rationale=why, **common)
+        if kind == "cq":
+            return svc.accept_cq(b["cq"], int(b["revision"]), b["digest"], signature=sig, prev=prev, rationale=why,
+                                 **common)
+        if kind == "design":
+            return svc.approve_design(b["design"], int(b["revision"]), b["digest"], signature=sig, prev=prev,
+                                      rationale=why, **common)
+        if kind == "group":
+            return svc.approve_group(b["group"], b["members"], b["design_digest"], signature=sig, prev=prev,
+                                     rationale=why, **common)
+        raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design or group")
 
     @app.post("/api/jobs/pipeline")
     def pipeline():

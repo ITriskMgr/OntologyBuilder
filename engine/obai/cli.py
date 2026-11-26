@@ -44,19 +44,72 @@ def cmd_init(args):
                                            data_origin=args.data_origin)
 
 
+def _decide(args, svc, kind: str, summary: str, confirm: str, reason: str, **params):
+    """Every owner decision: terminal confirmation, statement with the chain head, Secure Enclave
+    signature (Touch ID or password), then the service call that verifies it."""
+    confirm_on_terminal(summary, confirm, svc.config()["owner"]["name"])
+    st = svc.statement_for(kind, **params)
+    sig = ownerkey.sign_with_local_key(st["statement"].encode("utf-8"), reason)
+    why = getattr(args, "rationale", None) or "Decided in the terminal with the owner key."
+    w = _w(args, svc)
+    if kind == "enroll":
+        return svc.enroll_owner_key(params["public_key"], sig, origin=params.get("origin", "undeclared"),
+                                    prev=st["prev"], **w)
+    if kind == "orsd":
+        return svc.accept_orsd(params["revision"], params["digest"], signature=sig, prev=st["prev"], rationale=why, **w)
+    if kind == "cq":
+        return svc.accept_cq(params["cq"], params["revision"], params["digest"], signature=sig, prev=st["prev"],
+                             rationale=why, **w)
+    if kind == "design":
+        return svc.approve_design(params["design"], params["revision"], params["digest"], signature=sig,
+                                  prev=st["prev"], rationale=why, **w)
+    return svc.approve_group(params["group"], params["members"], params["design_digest"], signature=sig,
+                             prev=st["prev"], rationale=why, **w)
+
+
+def _pick(revs: list[dict], revision: int | None, what: str) -> dict:
+    if not revs:
+        raise ObaiError("not_found", f"no {what}")
+    if revision is None:
+        return revs[-1]
+    for r in revs:
+        if r["revision"] == revision:
+            return r
+    raise ObaiError("not_found", f"no {what} revision {revision}")
+
+
 def cmd_orsd(args):
     svc = _svc(args)
     if args.action == "save":
         return svc.save_orsd(yaml.safe_load(Path(args.file).read_text(encoding="utf-8")), **_w(args, svc))
+    if args.action == "accept":
+        r = _pick(svc.orsd_revisions(), args.revision, "ORSD")
+        o = svc.store.read_yaml(f"requirements/orsd/r{r['revision']}.yaml")
+        findings = svc._orsd_findings(o)
+        summary = (f"Accept ORSD revision {r['revision']} ({r['status']})\n  decision: {o['decision'].get('en', '')}\n"
+                   f"  use cases: {', '.join(u['id'] for u in o['use_cases'])}\n  findings: {len(findings)}\n"
+                   f"  digest {r['digest']}")
+        return _decide(args, svc, "orsd", summary, r["digest"], f"accept ORSD revision {r['revision']} ({r['digest'][:8]})",
+                       revision=r["revision"], digest=r["digest"])
     o = svc.orsd()
-    return {"orsd": o, "findings": svc._orsd_findings(o or {})}
+    return {"orsd": o, "revisions": svc.orsd_revisions(), "findings": svc._orsd_findings(o or {})}
 
 
 def cmd_cq(args):
     svc = _svc(args)
+    if args.action == "list":
+        return svc.cq_status()
+    if args.action == "accept":
+        r = _pick(svc.cq_revisions(args.yaml), args.revision, args.yaml)
+        c = svc._cq_content(args.yaml, r["revision"])
+        sc = ", ".join(f"{x['id']}→{x.get('expect_status', 'passed')}" for x in c["cq"]["scenarios"])
+        summary = (f"Accept {args.yaml} revision {r['revision']} ({r['status']})\n  question: {c['cq']['question'].get('en', '')}\n"
+                   f"  scenarios: {sc}\n  fixtures: {', '.join(sorted(c['fixtures']))}\n  digest {r['digest']}")
+        return _decide(args, svc, "cq", summary, r["digest"], f"accept {args.yaml} revision {r['revision']} ({r['digest'][:8]})",
+                       cq=args.yaml, revision=r["revision"], digest=r["digest"])
     cq = yaml.safe_load(Path(args.yaml).read_text(encoding="utf-8"))
     fixtures = {p.name: p.read_text(encoding="utf-8") for p in sorted(Path(args.fixtures).glob("*.ttl"))}
-    return svc.add_cq(cq, Path(args.query).read_text(encoding="utf-8"), fixtures, **_w(args, svc))
+    return svc.save_cq(cq, Path(args.query).read_text(encoding="utf-8"), fixtures, **_w(args, svc))
 
 
 def cmd_source(args):
@@ -80,17 +133,11 @@ def cmd_design(args):
         return {"markdown": svc.store.read_bytes(f"design/revisions/{d['design']}@{d['revision']}.md").decode("utf-8"),
                 **d}
     # approve (owner, interactive)
-    revs = [d for d in svc.design_revisions() if d["design"] == args.id]
-    if not revs:
-        raise ObaiError("not_found", f"no design {args.id}")
-    d = revs[-1] if args.revision is None else next(x for x in revs if x["revision"] == args.revision)
-    owner_name = svc.config()["owner"]["name"]
+    d = _pick([x for x in svc.design_revisions() if x["design"] == args.id], args.revision, f"design {args.id}")
     summary = f"Approve design {d['design']}@{d['revision']} (status {d['status']})\n  digest {d['digest']}"
-    confirm_on_terminal(summary, d["digest"], owner_name)
-    sig = ownerkey.sign_with_local_key(svc.design_statement(d["design"], d["revision"], d["digest"]),
-                                       f"approve design {d['design']}@{d['revision']} ({d['digest'][:8]})")
-    return svc.approve_design(d["design"], d["revision"], d["digest"], signature=sig,
-                              rationale=args.rationale or "Approved in the terminal with the owner key.", **_w(args, svc))
+    return _decide(args, svc, "design", summary, d["digest"],
+                   f"approve design {d['design']}@{d['revision']} ({d['digest'][:8]})",
+                   design=d["design"], revision=d["revision"], digest=d["digest"])
 
 
 def cmd_extract(args):
@@ -129,15 +176,14 @@ def cmd_review(args):
         s = states[m["proposal"]]
         lines.append(f"  {m['proposal']}@{m['revision']}  {s['kind']:<16} {s['name']:<20} "
                      f"en={s['labels'].get('en', '')!r} fr={s['labels'].get('fr', '')!r}  {m['hash'][:12]}")
+    for m in view["mint"]:
+        lines.append(f"  mints {m['id']} for {m['proposal']}")
     lines.append(f"  approval digest {view['approval_digest']}")
-    confirm_on_terminal("\n".join(lines), view["approval_digest"], svc.config()["owner"]["name"])
     if view["design"] is None:
         raise ObaiError("missing_dependency", "approve a design revision first")
-    sig = ownerkey.sign_with_local_key(
-        svc.group_statement(args.group, view["members"], view["design"]["digest"]),
-        f"approve {len(view['members'])} terms in {args.group} ({view['approval_digest'][:8]})")
-    return svc.approve_group(args.group, view["members"], view["design"]["digest"], signature=sig,
-                             rationale=args.rationale or "Approved in the terminal with the owner key.", **_w(args, svc))
+    return _decide(args, svc, "group", "\n".join(lines), view["approval_digest"],
+                   f"approve {len(view['members'])} terms in {args.group} ({view['approval_digest'][:8]})",
+                   group=args.group, members=view["members"], design_digest=view["design"]["digest"])
 
 
 def cmd_owner(args):
@@ -161,12 +207,9 @@ def cmd_owner(args):
         raise ObaiError("not_found", "no owner key on this Mac; run `obai owner create-key` first")
     svc = _svc(args)
     fp = ownerkey.fingerprint(local["public_key"])
-    confirm_on_terminal(f"Enroll this Mac's owner key for project {svc.config()['name']}\n  fingerprint {fp}",
-                        fp.replace(":", ""), svc.config()["owner"]["name"])
-    sig = ownerkey.sign_with_local_key(svc.enroll_statement(local["public_key"]),
-                                       f"enroll your owner key for {svc.config()['name']}")
-    return svc.enroll_owner_key(local["public_key"], sig, origin=f"{local.get('origin', 'undeclared')} (reported by helper)",
-                                **_w(args, svc))
+    return _decide(args, svc, "enroll", f"Enroll this Mac's owner key for project {svc.config()['name']}\n  fingerprint {fp}",
+                   fp.replace(":", ""), f"enroll your owner key for {svc.config()['name']}",
+                   public_key=local["public_key"], origin=f"{local.get('origin', 'undeclared')} (reported by helper)")
 
 
 def cmd_build(args):
@@ -227,16 +270,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--data-origin")
     p.set_defaults(fn=cmd_init)
 
-    p = sub.add_parser("orsd")
-    p.add_argument("action", choices=["save", "show"])
+    p = sub.add_parser("orsd", help="save a draft revision, show, or accept a revision (owner)")
+    p.add_argument("action", choices=["save", "show", "accept"])
     p.add_argument("file", nargs="?")
+    p.add_argument("--revision", type=int)
+    p.add_argument("--rationale")
     p.set_defaults(fn=cmd_orsd)
 
-    p = sub.add_parser("cq", help="add a competency question with its query template and fixtures")
-    p.add_argument("action", choices=["add"])
-    p.add_argument("yaml")
-    p.add_argument("query")
-    p.add_argument("--fixtures", required=True)
+    p = sub.add_parser("cq", help="add (draft revision), list, or accept CQ-ID (owner)")
+    p.add_argument("action", choices=["add", "list", "accept"])
+    p.add_argument("yaml", nargs="?", help="CQ YAML (add) or CQ ID (accept)")
+    p.add_argument("query", nargs="?")
+    p.add_argument("--fixtures")
+    p.add_argument("--revision", type=int)
+    p.add_argument("--rationale")
     p.set_defaults(fn=cmd_cq)
 
     p = sub.add_parser("source")

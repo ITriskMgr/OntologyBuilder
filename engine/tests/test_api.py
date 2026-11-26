@@ -18,28 +18,36 @@ def client(tmp_path):
     return c
 
 
-def enroll(c, key: SoftKey, rid="enroll"):
-    st = c.post("/api/owner/statement", json={"kind": "enroll", "public_key": key.public_key}).json()
-    return c.post("/api/owner/enroll", json={"public_key": key.public_key, "request_id": rid,
-                                             "signature": key.sign(st["statement"].encode())})
-
-
-def design_body(c, key: SoftKey | None, rid):
-    d = c.get("/api/design").json()[-1]
-    body = {"design": d["design"], "revision": d["revision"], "digest": d["digest"], "request_id": rid}
+def decide(c, key: SoftKey | None, kind: str, rid: str, **params):
+    """statement -> sign -> decide, like the desktop shell does."""
+    body = {"kind": kind, **params, "request_id": rid}
     if key:
-        st = c.post("/api/owner/statement", json={"kind": "design", **body}).json()["statement"]
-        body["signature"] = key.sign(st.encode())
-    return body
+        st = c.post("/api/owner/statement", json={"kind": kind, **params}).json()
+        body.update(signature=key.sign(st["statement"].encode()), prev=st["prev"])
+    return c.post("/api/owner/decide", json=body)
 
 
-def group_body(c, key: SoftKey, rid, members=None):
+def enroll(c, key: SoftKey, rid="enroll"):
+    return decide(c, key, "enroll", rid, public_key=key.public_key)
+
+
+def accept_requirements(c, key: SoftKey):
+    o = c.get("/api/orsd").json()["revisions"][-1]
+    assert decide(c, key, "orsd", "ao", revision=o["revision"], digest=o["digest"]).status_code == 200
+    for cq in c.get("/api/cqs").json():
+        r = cq["revisions"][-1]
+        assert decide(c, key, "cq", "ac-" + cq["cq"], cq=cq["cq"], revision=r["revision"],
+                      digest=r["digest"]).status_code == 200
+
+
+def design_params(c):
+    d = c.get("/api/design").json()[-1]
+    return {"design": d["design"], "revision": d["revision"], "digest": d["digest"]}
+
+
+def group_params(c, members=None):
     v = c.get("/api/review/terms/core").json()
-    body = {"group": "terms/core", "members": members or v["members"], "design_digest": v["design"]["digest"],
-            "request_id": rid}
-    st = c.post("/api/owner/statement", json={"kind": "group", **body}).json()["statement"]
-    body["signature"] = key.sign(st.encode())
-    return body
+    return {"group": "terms/core", "members": members or v["members"], "design_digest": v["design"]["digest"]}
 
 
 def test_session_token_required(tmp_path):
@@ -48,24 +56,26 @@ def test_session_token_required(tmp_path):
 
 
 def test_agent_with_its_own_engine_cannot_approve(tmp_path):
-    """Closes the 0.1.2 loophole: starting an engine gives no owner authority."""
+    """Starting an engine gives no owner authority: no signature, garbage, or an unenrolled key."""
     c = client(tmp_path)
-    rev = c.post("/api/example/open").json()["revision"]
+    c.post("/api/example/open")
     owner, agent = SoftKey(), SoftKey()
     assert enroll(c, owner).status_code == 200
-    rev += 1
-    attempts = [design_body(c, None, "a1"),                                   # no signature
-                {**design_body(c, None, "a2"), "signature": "AAAA"},          # garbage
-                design_body(c, agent, "a3")]                                  # a key that is not enrolled
+    accept_requirements(c, owner)
+    rev = c.get("/api/status").json()["revision"]
+    p = design_params(c)
+    attempts = [{"kind": "design", **p, "request_id": "a1"},
+                {"kind": "design", **p, "request_id": "a2", "signature": "AAAA"}]
+    st = c.post("/api/owner/statement", json={"kind": "design", **p}).json()
+    attempts.append({"kind": "design", **p, "request_id": "a3", "prev": st["prev"],
+                     "signature": agent.sign(st["statement"].encode())})
     for body in attempts:
         for headers in ({}, {"X-Obai-Owner-Proof": "x"}, {"X-Obai-Reviewer": "owner"}):
-            r = c.post("/api/owner/design/approve", json=body, headers=headers)
+            r = c.post("/api/owner/decide", json=body, headers=headers)
             assert r.status_code == 403 and r.json()["error"] == "policy_denied", r.text
     after = c.get("/api/status").json()
     assert after["revision"] == rev and after["design"] is None
-    # the agent cannot replace the enrolled key either
-    r = enroll(c, agent, "agent-enroll")
-    assert r.status_code == 409
+    assert enroll(c, agent, "agent-enroll").status_code == 409  # cannot replace the enrolled key
 
 
 def test_signature_is_bound_to_exact_content(tmp_path):
@@ -73,27 +83,33 @@ def test_signature_is_bound_to_exact_content(tmp_path):
     c.post("/api/example/open")
     key = SoftKey()
     enroll(c, key)
-    good = design_body(c, key, "d1")
-    tampered = {**good, "digest": "0" * 64}
-    assert c.post("/api/owner/design/approve", json=tampered).status_code in (403, 409)
-    assert c.post("/api/owner/design/approve", json=good).status_code == 200
-    # a signature over a different member set does not approve the shown set
+    accept_requirements(c, key)
+    p = design_params(c)
+    st = c.post("/api/owner/statement", json={"kind": "design", **p}).json()
+    sig = key.sign(st["statement"].encode())
+    r = c.post("/api/owner/decide", json={"kind": "design", **{**p, "digest": "0" * 64}, "signature": sig,
+                                          "prev": st["prev"], "request_id": "t"})
+    assert r.status_code in (403, 409)
+    assert c.post("/api/owner/decide", json={"kind": "design", **p, "signature": sig, "prev": st["prev"],
+                                             "request_id": "d1"}).status_code == 200
     v = c.get("/api/review/terms/core").json()
-    body = group_body(c, key, "g1", members=v["members"][:2])
-    body["members"] = v["members"]
-    r = c.post("/api/owner/review/approve", json=body)
+    assert [m["id"] for m in v["mint"]] == ["OB_0000001", "OB_0000002", "OB_0000003", "OB_0000004"]
+    # a signature over 2 members does not approve 4
+    st = c.post("/api/owner/statement", json={"kind": "group", **group_params(c, v["members"][:2])}).json()
+    r = c.post("/api/owner/decide", json={"kind": "group", **group_params(c), "request_id": "g1",
+                                          "signature": key.sign(st["statement"].encode()), "prev": st["prev"]})
     assert r.status_code == 403
-    # a correctly signed but stale view is rejected as a conflict
+    # a correctly signed but stale view is a conflict
     stale = [dict(m) for m in v["members"]]
     stale[0]["hash"] = "0" * 64
-    r = c.post("/api/owner/review/approve", json=group_body(c, key, "g2", members=stale))
+    r = decide(c, key, "group", "g2", **group_params(c, stale))
     assert r.status_code == 409 and r.json()["error"] == "conflict"
-    r = c.post("/api/owner/review/approve", json=group_body(c, key, "g3"))
+    r = decide(c, key, "group", "g3", **group_params(c))
     assert r.status_code == 200, r.text
     assert [m["id"] for m in r.json()["minted"]] == ["OB_0000001", "OB_0000002", "OB_0000003", "OB_0000004"]
     proj = Path(c.get("/api/health").json()["project"])
     rec = yaml.safe_load((proj / "reviews/events" / f"{r.json()['event']}.yaml").read_text())
-    assert rec["reviewer"]["authority"] == "owner-key-signed" and rec["signature"]
+    assert rec["reviewer"]["authority"] == "owner-key-signed" and rec["signature"] and rec["prev"]
 
 
 def test_pipeline_job_builds_checks_releases_and_verifies_signatures(tmp_path):
@@ -101,8 +117,9 @@ def test_pipeline_job_builds_checks_releases_and_verifies_signatures(tmp_path):
     c.post("/api/example/open")
     key = SoftKey()
     enroll(c, key)
-    assert c.post("/api/owner/design/approve", json=design_body(c, key, "d")).status_code == 200
-    assert c.post("/api/owner/review/approve", json=group_body(c, key, "g")).status_code == 200
+    accept_requirements(c, key)
+    assert decide(c, key, "design", "d", **design_params(c)).status_code == 200
+    assert decide(c, key, "group", "g", **group_params(c)).status_code == 200
     jid = c.post("/api/jobs/pipeline").json()["job"]
     for _ in range(100):
         job = c.get(f"/api/jobs/{jid}").json()
@@ -112,7 +129,7 @@ def test_pipeline_job_builds_checks_releases_and_verifies_signatures(tmp_path):
     assert job["state"] == "done", job
     verify = job["steps"][-1]["result"]
     assert verify["ok"] is True and verify["approvals_notice"] is None
-    assert verify["signatures"]["checked"] == 2 and verify["signatures"]["valid"] == 2
+    assert verify["signatures"]["checked"] == 4 and verify["signatures"]["valid"] == 4
 
 
 def test_engine_exits_when_its_parent_pipe_closes(tmp_path):

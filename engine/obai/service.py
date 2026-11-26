@@ -22,7 +22,8 @@ import rdflib.compare
 from . import __version__
 from . import sources as S
 from . import ownerkey
-from .authority import AUTHORITY_FIXTURE, AUTHORITY_SIGNED, require_owner
+from .authority import AUTHORITY_FIXTURE, AUTHORITY_SIGNED
+from .governance import GovernanceMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
 from .util import (Clock, FixedClock, ObaiError, digest, dump_yaml, load_yaml, pretty_json, sha256_bytes,
@@ -33,7 +34,6 @@ RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 DCT = "http://purl.org/dc/terms/"
 
-ORSD_PATH = "requirements/orsd.yaml"
 IDS_PATH = "src/ids.tsv"
 APPROVALS_TSV = "src/approvals.tsv"
 ONTOLOGY_OUT = "ontology/core.ttl"
@@ -72,11 +72,15 @@ def _atomic_write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-class ApplicationService:
+class ApplicationService(GovernanceMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
         cfg = self.store.project()
+        if int(cfg.get("schema_version", 0)) < 3:
+            raise ObaiError("unsupported_construct",
+                            f"{self.store.root} was made by OntologyBuilder 0.1.0–0.1.7 (project schema "
+                            f"{cfg.get('schema_version')}); this version needs schema 3 (event chain). Recreate it.")
         self.clock = clock or (FixedClock() if cfg.get("fixture") else Clock())
 
     # ======================================================================
@@ -107,22 +111,6 @@ class ApplicationService:
     # ======================================================================
     # requirements
     # ======================================================================
-    def save_orsd(self, orsd: dict, *, request_id: str, expected_revision: int | None = None) -> dict:
-        for key in ("decision", "use_cases", "requirements", "languages"):
-            if key not in orsd:
-                raise ObaiError("schema_validation", f"ORSD needs {key}")
-
-        def fn(tx):
-            prev = self.store.read_yaml(ORSD_PATH)
-            data = dict(orsd)
-            data["revision"] = (prev or {}).get("revision", 0) + 1
-            tx.write_yaml(ORSD_PATH, data)
-            return {"orsd_revision": data["revision"], "digest": digest(data), "findings": self._orsd_findings(data)}
-        return self.mutate("orsd.save", request_id, expected_revision, fn)
-
-    def orsd(self) -> dict | None:
-        return self.store.read_yaml(ORSD_PATH)
-
     @staticmethod
     def _orsd_findings(orsd: dict) -> list[dict]:
         out = []
@@ -135,24 +123,6 @@ class ApplicationService:
                 out.append({"id": f"ORSD-F-{uc.get('id')}-CQ", "severity": "error",
                             "message": f"Use case {uc.get('id')} has no competency question."})
         return out
-
-    def add_cq(self, cq: dict, query_template: str, fixtures: dict[str, str], *, request_id: str,
-               expected_revision: int | None = None) -> dict:
-        cid = cq["id"]
-        for key in ("question", "oracle", "scenarios", "bindings"):
-            if key not in cq:
-                raise ObaiError("schema_validation", f"CQ needs {key}")
-
-        def fn(tx):
-            tx.write_yaml(f"requirements/cq/{cid}.yaml", cq)
-            tx.write(f"requirements/cq/{cid}.rq", query_template)
-            for name, text in sorted(fixtures.items()):
-                tx.write(f"tests/fixtures/{cid}/{name}", text)
-            return {"cq": cid, "fixtures": sorted(fixtures)}
-        return self.mutate("cq.add", request_id, expected_revision, fn)
-
-    def cqs(self) -> list[dict]:
-        return [self.store.read_yaml(p) for p in self.store.list("requirements/cq", ".yaml")]
 
     # ======================================================================
     # sources
@@ -283,27 +253,25 @@ class ApplicationService:
         return approved[-1] if approved else None
 
     def approve_design(self, design_id: str, revision: int, design_digest: str, authority=None, *,
-                       signature: str | None = None, rationale: str, request_id: str,
+                       signature: str | None = None, prev: str | None = None, rationale: str, request_id: str,
                        expected_revision: int | None = None) -> dict:
-        """Owner decision. Needs an owner-key signature over design_statement(), or the scripted
-        fixture authority on a fixture project."""
-        reviewer, proof = self._approval_reviewer(authority, signature,
-                                                  self.design_statement(design_id, revision, design_digest))
+        """Owner decision over an exact design revision, which must build on the accepted ORSD."""
+        self._guard(authority, signature)
         cur = next((d for d in self.design_revisions() if d["design"] == design_id and d["revision"] == revision), None)
         if cur is None:
             raise ObaiError("not_found", f"no design {design_id}@{revision}")
         if cur["digest"] != design_digest:
             raise ObaiError("conflict", "the design changed since it was shown; review the new digest",
                             {"shown": design_digest, "current": cur["digest"]})
-
-        def fn(tx):
-            eid = _next_id([e["id"] for e in self.events()], "EV")
-            event = {"id": eid, "type": "design.approve", "project_revision": tx.base_revision,
-                     "design": {"id": design_id, "revision": revision, "digest": design_digest},
-                     "reviewer": reviewer, **proof, "time": self.clock.now(), "rationale": rationale}
-            tx.write_yaml(f"reviews/events/{eid}.yaml", event)
-            return {"event": eid, "design": f"{design_id}@{revision}", "status": "approved"}
-        return self.mutate("design.approve", request_id, expected_revision, fn)
+        d = self.store.read_yaml(f"design/revisions/{design_id}@{revision}.yaml")
+        acc = self.accepted_orsd()
+        if acc is None or digest(acc) != d["orsd"]["digest"]:
+            raise ObaiError("missing_dependency", "the design must build on the owner-accepted ORSD revision; "
+                                                  "accept the ORSD first (or resubmit the design against it)")
+        body = {"design": {"id": design_id, "revision": int(revision), "digest": design_digest}}
+        res = self._record("design.approve", body, authority=authority, signature=signature, prev=prev,
+                           rationale=rationale, request_id=request_id, expected_revision=expected_revision)
+        return {**res, "design": f"{design_id}@{revision}", "status": "approved"}
 
     # ======================================================================
     # extraction and proposals
@@ -422,108 +390,6 @@ class ApplicationService:
     # ======================================================================
     # review and approval
     # ======================================================================
-    def events(self) -> list[dict]:
-        """Raw event records. Use valid_events() for anything that decides status."""
-        return [self.store.read_yaml(p) for p in self.store.list("reviews/events", ".yaml")]
-
-    # ---------------------------------------------------------------- owner key and signatures
-    def project_id(self) -> str:
-        pid = self.config().get("project_id")
-        if not pid:
-            raise ObaiError("unsupported_construct", "this project predates owner keys (no project_id); recreate it")
-        return pid
-
-    def design_statement(self, design_id: str, revision: int, design_digest: str) -> bytes:
-        return ownerkey.statement("design.approve", self.project_id(),
-                                  design={"id": design_id, "revision": int(revision), "digest": design_digest})
-
-    def group_statement(self, group: str, members: list[dict], design_digest: str) -> bytes:
-        shown = sorted(({"proposal": m["proposal"], "revision": int(m["revision"]), "hash": m["hash"]}
-                        for m in members), key=lambda m: m["proposal"])
-        return ownerkey.statement("proposal.approve", self.project_id(), group=group, design=design_digest,
-                                  members=shown)
-
-    def enroll_statement(self, public_key: str) -> bytes:
-        return ownerkey.statement("owner.enroll", self.project_id(), public_key=public_key)
-
-    def owner_key(self) -> dict | None:
-        for e in self.events():
-            if e["type"] == "owner.enroll" and self._event_problem(e, None) is None:
-                return {"public_key": e["public_key"], "fingerprint": e["fingerprint"], "origin": e["origin"],
-                        "event": e["id"]}
-        return None
-
-    def enroll_owner_key(self, public_key: str, signature: str, *, origin: str = "undeclared",
-                         request_id: str, expected_revision: int | None = None) -> dict:
-        """Trust on first use: the first enrolled key becomes the project's owner key.
-        The signature proves possession (and, for a Secure Enclave key, presence)."""
-        ownerkey.load_public_key(public_key)
-        if self.owner_key() is not None:
-            raise ObaiError("conflict", "an owner key is already enrolled; key rotation is not supported yet")
-        if not ownerkey.verify(public_key, self.enroll_statement(public_key), signature):
-            raise ObaiError("policy_denied", "the enrollment signature does not match the public key")
-
-        def fn(tx):
-            eid = _next_id([e["id"] for e in self.events()], "EV")
-            event = {"id": eid, "type": "owner.enroll", "project_revision": tx.base_revision,
-                     "public_key": public_key, "fingerprint": ownerkey.fingerprint(public_key), "origin": origin,
-                     "signature": signature, "reviewer": {"name": self.config()["owner"]["name"],
-                                                          "authority": "owner-key-enrollment"},
-                     "time": self.clock.now()}
-            tx.write_yaml(f"reviews/events/{eid}.yaml", event)
-            return {"event": eid, "fingerprint": event["fingerprint"]}
-        return self.mutate("owner.enroll", request_id, expected_revision, fn)
-
-    def _approval_reviewer(self, authority, signature: str | None, message: bytes) -> tuple[dict, dict]:
-        if signature is not None:
-            key = self.owner_key()
-            if key is None:
-                raise ObaiError("missing_dependency", "no owner key is enrolled for this project; run `obai owner enroll`")
-            if not ownerkey.verify(key["public_key"], message, signature):
-                raise ObaiError("policy_denied", "the signature does not match this approval and the enrolled owner key")
-            return ({"name": self.config()["owner"]["name"], "authority": AUTHORITY_SIGNED, "key": key["fingerprint"]},
-                    {"signature": signature, "statement_sha256": sha256_bytes(message)})
-        if authority is None:
-            raise ObaiError("policy_denied", "owner approval needs the owner's signature (Touch ID or password)")
-        owner = require_owner(authority)
-        if owner.kind == AUTHORITY_FIXTURE and not self.config().get("fixture"):
-            raise ObaiError("policy_denied", "the scripted fixture owner is valid only on fixture projects")
-        return owner.record(), {}
-
-    def _event_statement(self, e: dict) -> bytes:
-        if e["type"] == "design.approve":
-            d = e["design"]
-            return self.design_statement(d["id"], d["revision"], d["digest"])
-        return self.group_statement(e["group"], e["members"], e["design"]["digest"])
-
-    def _event_problem(self, e: dict, key: dict | None) -> str | None:
-        auth = e.get("reviewer", {}).get("authority")
-        if e["type"] == "owner.enroll":
-            ok = ownerkey.verify(e["public_key"], self.enroll_statement(e["public_key"]), e.get("signature", ""))
-            return None if ok else "enrollment signature invalid"
-        if auth == AUTHORITY_SIGNED:
-            if key is None:
-                return "signed approval but no enrolled owner key"
-            if e.get("reviewer", {}).get("key") != key["fingerprint"]:
-                return "signed by a different key than the enrolled owner key"
-            return None if ownerkey.verify(key["public_key"], self._event_statement(e), e.get("signature", "")) \
-                else "signature does not match the recorded approval (tampered or wrong key)"
-        if auth == AUTHORITY_FIXTURE:
-            return None if self.config().get("fixture") else "scripted fixture approval on a non-fixture project"
-        return f"unsigned approval ({auth}) is not accepted"
-
-    def event_problems(self) -> list[dict]:
-        key = self.owner_key()
-        return [{"event": e["id"], "problem": p} for e in self.events()
-                if (p := self._event_problem(e, key)) is not None]
-
-    def valid_events(self) -> list[dict]:
-        key = self.owner_key()
-        return [e for e in self.events() if self._event_problem(e, key) is None]
-
-    def ids(self) -> list[dict]:
-        return _read_tsv(self.store, IDS_PATH)
-
     def proposal_states(self) -> list[dict]:
         approved: dict[str, dict] = {}
         for e in self.valid_events():
@@ -550,30 +416,25 @@ class ApplicationService:
     def group_view(self, group: str) -> dict:
         """The frozen view an owner approves: pending members with exact revisions and hashes."""
         design = self.approved_design()
-        members = []
-        for st in self.proposal_states():
-            if st["group"] == group and st["status"] != "approved":
-                members.append({"proposal": st["proposal"], "revision": st["latest_revision"], "hash": st["latest_hash"]})
-        view = {"group": group, "design": design, "members": members}
+        members = [{"proposal": st["proposal"], "revision": st["latest_revision"], "hash": st["latest_hash"]}
+                   for st in self.proposal_states() if st["group"] == group and st["status"] != "approved"]
+        view = {"group": group, "design": design, "members": members, "mint": self.mint_plan(members)}
         view["approval_digest"] = digest({"group": group, "design": design["digest"] if design else None,
-                                          "members": members})
+                                          "members": members, "mint": view["mint"]})
         return view
 
     def approve_group(self, group: str, members: list[dict], design_digest: str, authority=None, *,
-                      signature: str | None = None, rationale: str, request_id: str,
+                      signature: str | None = None, prev: str | None = None, rationale: str, request_id: str,
                       expected_revision: int | None = None) -> dict:
-        """Owner decision over the exact members shown. Needs an owner-key signature over
-        group_statement(), or the scripted fixture authority on a fixture project."""
-        reviewer, proof = self._approval_reviewer(authority, signature,
-                                                  self.group_statement(group, members, design_digest))
-        cfg = self.config()
+        """Owner decision over the exact members shown; the signed statement also fixes the minted IDs."""
+        self._guard(authority, signature)
         design = self.approved_design()
         if design is None:
             raise ObaiError("missing_dependency", "approve a design revision before approving terms")
         if design["digest"] != design_digest:
             raise ObaiError("conflict", "approval was prepared against a different design revision")
         view = self.group_view(group)
-        shown = sorted(members, key=lambda m: m["proposal"])
+        shown = self._members(members)
         if not shown:
             raise ObaiError("invalid_request", "no members to approve")
         if shown != view["members"]:
@@ -587,36 +448,24 @@ class ApplicationService:
             payload = props[m["proposal"]]["revisions"][m["revision"] - 1]["payload"]
             for ref in ("domain", "range"):
                 t = payload.get(ref)
-                if t and t not in member_ids and states[t]["approved_revision"] is None:
+                if t and not self._is_external_ref(t) and t not in member_ids and states[t]["approved_revision"] is None:
                     raise ObaiError("missing_dependency", f"{m['proposal']} {ref} {t} is not approved")
+        body = {"group": group,
+                "design": {"id": design["design"], "revision": design["revision"], "digest": design["digest"]},
+                "members": shown, "minted": view["mint"]}
 
-        def fn(tx):
-            ids = self.ids()
-            minted = []
-            known = {r["proposal"] for r in ids}
-            prefix, n = cfg["id_prefix"], len(ids)
-            for m in shown:
-                if m["proposal"] not in known:
-                    n += 1
-                    tid = f"{prefix}_{n:07d}"
-                    ids.append({"id": tid, "kind": props[m["proposal"]]["revisions"][0]["payload"]["kind"],
-                                "proposal": m["proposal"], "first_version": cfg["version"]})
-                    minted.append({"proposal": m["proposal"], "id": tid})
-            eid = _next_id([e["id"] for e in self.events()], "EV")
-            event = {"id": eid, "type": "proposal.approve", "project_revision": tx.base_revision, "group": group,
-                     "design": {"id": design["design"], "revision": design["revision"], "digest": design["digest"]},
-                     "members": shown, "approval_digest": view["approval_digest"], "minted": minted,
-                     "reviewer": reviewer, **proof, "time": self.clock.now(), "rationale": rationale}
-            tx.write_yaml(f"reviews/events/{eid}.yaml", event)
-            tx.write(IDS_PATH, _tsv(ids, ["id", "kind", "proposal", "first_version"]))
-            all_events = self.events() + [event]
-            tx.write(APPROVALS_TSV, _tsv(
-                [{"event": e["id"], "type": e["type"], "group": e.get("group", e.get("design", {}).get("id", "")),
-                  "members": len(e.get("members", [])), "reviewer": e["reviewer"]["name"],
-                  "authority": e["reviewer"]["authority"], "time": e["time"]} for e in all_events],
-                ["event", "type", "group", "members", "reviewer", "authority", "time"]))
-            return {"event": eid, "approved": [m["proposal"] for m in shown], "minted": minted}
-        return self.mutate("review.approve", request_id, expected_revision, fn)
+        def after(tx, event):
+            ids = self.ids() + [{"id": m["id"], "kind": props[m["proposal"]]["revisions"][0]["payload"]["kind"],
+                                 "proposal": m["proposal"], "first_version": m["first_version"]} for m in event["minted"]]
+            tx.write(IDS_PATH, _tsv(ids, ["id", "kind", "proposal", "first_version"]))  # projection only
+            return {"approved": [m["proposal"] for m in shown], "minted": event["minted"]}
+        return self._record("proposal.approve", body, authority=authority, signature=signature, prev=prev,
+                            rationale=rationale, request_id=request_id, expected_revision=expected_revision,
+                            after=after)
+
+    @staticmethod
+    def _is_external_ref(ref: str) -> bool:
+        return ref.startswith(("http://", "https://"))
 
     # ======================================================================
     # deterministic build
@@ -734,11 +583,18 @@ class ApplicationService:
             raise ObaiError("missing_dependency", "run obai build first")
         ontology = ttl.read_text(encoding="utf-8")
         registered = self.available_sources()
-        report = {"cqs": [], "ok": True, "orsd_findings": self._orsd_findings(self.orsd() or {})}
-        for cq in self.cqs():
-            cid = cq["id"]
+        acc = self.accepted_orsd()
+        report = {"cqs": [], "ok": True, "orsd_findings": self._orsd_findings(acc or self.orsd() or {}),
+                  "orsd_accepted": acc["revision"] if acc else None, "cq_status": self.cq_status()}
+        if acc is None:
+            report["ok"] = False
+        for st in report["cq_status"]:
+            if st["accepted_revision"] is None:
+                report["ok"] = False  # an unaccepted CQ cannot serve as a test oracle
+        for content in self.accepted_cqs():
+            cq, cid = content["cq"], content["id"]
             b = self._bindings(cq)
-            query = self.materialize(self.store.read_bytes(f"requirements/cq/{cid}.rq").decode("utf-8"), b)
+            query = self.materialize(content["query"], b)
             results = []
             for sc in cq["scenarios"]:
                 missing = sorted((set(cq.get("requires_sources", [])) - registered) |
@@ -750,37 +606,60 @@ class ApplicationService:
                            "detail": f"source coverage unknown: {', '.join(missing)} unavailable or changed; zero rows would not "
                                      f"establish zero dependencies"}
                 else:
-                    fx = self.materialize(self.store.read_bytes(f"tests/fixtures/{cid}/{sc['fixture']}").decode("utf-8"), b)
+                    fx = self.materialize(content["fixtures"][sc["fixture"]], b)
                     res = run_oracle(ontology, fx, query, cq["oracle"], sc["expect"]["rows"])
                 ok = res["status"] == sc.get("expect_status", "passed")
                 results.append({"scenario": sc["id"], "role": sc.get("role", "positive"),
                                 "expected_status": sc.get("expect_status", "passed"), **res, "check_ok": ok})
                 report["ok"] &= ok
-            report["cqs"].append({"cq": cid, "query": query, "scenarios": results})
+            report["cqs"].append({"cq": cid, "revision": content["revision"], "query": query, "scenarios": results})
         _atomic_write(self.store.path(QUALITY_OUT), pretty_json(report))
         return report
 
     # ======================================================================
     # release bundle
     # ======================================================================
+    def releases(self) -> list[str]:
+        d = self.store.path("releases")
+        vers = [p.name for p in d.iterdir() if p.is_dir() and (p / "manifest.json").exists()] if d.is_dir() else []
+        return sorted(vers, key=_version_key)
+
+    def parent_release(self, version: str) -> str | None:
+        older = [v for v in self.releases() if _version_key(v) < _version_key(version)]
+        return older[-1] if older else None
+
+    def _check_descent(self, parent: str | None) -> None:
+        """The event history must extend the one recorded by the previous release (no truncation/rewrite)."""
+        if parent is None:
+            return
+        m = json.loads(self.store.read_bytes(f"releases/{parent}/manifest.json"))
+        chain = m.get("event_chain") or {"head": "genesis", "length": 0}
+        hs = self._event_hashes()
+        n = chain["length"]
+        if n and (len(hs) < n or hs[n - 1] != chain["head"]):
+            raise ObaiError("conflict", f"the event history no longer contains the history released in {parent} "
+                                        "(events removed or rewritten); release blocked", chain)
+
     def prepare_release(self) -> dict:
         cfg = self.config()
         version = cfg["version"]
+        parent = self.parent_release(version)
+        self._check_descent(parent)
         build = self.build()
         report = self.check()
         if not report["ok"]:
             raise ObaiError("conflict", "quality checks failed; release blocked", report)
         design = self.approved_design()
-        orsd = self.orsd()
+        orsd = self.accepted_orsd()
         staging = self.store.path(f"release-staging/{version}")
         shutil.rmtree(staging, ignore_errors=True)
         files: dict[str, bytes] = {"ontology/core.ttl": self.store.read_bytes(ONTOLOGY_OUT)}
         expected = {}
-        for cq in self.cqs():
-            cid = cq["id"]
+        accepted_cqs = self.accepted_cqs()
+        for content in accepted_cqs:
+            cq, cid = content["cq"], content["id"]
             b = self._bindings(cq)
-            files[f"queries/{cid}.rq"] = self.materialize(
-                self.store.read_bytes(f"requirements/cq/{cid}.rq").decode("utf-8"), b).encode("utf-8")
+            files[f"queries/{cid}.rq"] = self.materialize(content["query"], b).encode("utf-8")
             scen = []
             for sc in cq["scenarios"]:
                 entry = {"scenario": sc["id"], "role": sc.get("role", "positive"),
@@ -791,12 +670,11 @@ class ApplicationService:
                     entry["note"] = "absent-data case: no fixture; the answer is unknown, not zero"
                 else:
                     entry["fixture"] = f"fixtures/{cid}/{sc['fixture']}"
-                    files[entry["fixture"]] = self.materialize(
-                        self.store.read_bytes(f"tests/fixtures/{cid}/{sc['fixture']}").decode("utf-8"), b).encode("utf-8")
+                    files[entry["fixture"]] = self.materialize(content["fixtures"][sc["fixture"]], b).encode("utf-8")
                 scen.append(entry)
             expected[cid] = {"oracle": cq["oracle"], "scenarios": scen}
             files[f"expected/{cid}.json"] = pretty_json(expected[cid])
-        events = [e for e in self.events() if e["type"] in ("design.approve", "proposal.approve")]
+        events = [e for e in self.events() if e["type"] != "owner.enroll"]
         authorities = sorted({e["reviewer"]["authority"] for e in events})
         key = self.owner_key()
         signed = [{"event": e["id"], "statement": self._event_statement(e).decode("utf-8"), "signature": e["signature"]}
@@ -814,8 +692,10 @@ class ApplicationService:
             "release": version, "project": cfg["name"], "project_schema": cfg["schema_version"],
             "ontology_iri": cfg["base_iri"] + "ontology/core", "version_iri": f"{cfg['base_iri']}{version}/core",
             "orsd": {"revision": orsd["revision"], "digest": digest(orsd)},
+            "cqs": [{"id": c["id"], "revision": c["revision"], "digest": c["digest"]} for c in accepted_cqs],
+            "event_chain": self.chain_head(),
             "design": {"id": design["design"], "revision": design["revision"], "digest": design["digest"]},
-            "graph_digest": build["graph_digest"], "parent_release": None, "dependency_lock": {"imports": []},
+            "graph_digest": build["graph_digest"], "parent_release": parent, "dependency_lock": {"imports": []},
             "approvals": {"events": [e["id"] for e in events], "authorities": authorities,
                           "owner_key_fingerprint": key["fingerprint"] if key else None, "signed": len(signed),
                           "approved_terms": build["approved_terms"], "notice": fixture_notice},
@@ -887,6 +767,10 @@ class ApplicationService:
     def status(self) -> dict:
         from .index import ensure_index
         return ensure_index(self)
+
+
+def _version_key(v: str) -> tuple:
+    return tuple(int(x) if x.isdigit() else x for x in re.split(r"[.-]", v))
 
 
 def _pyox_version() -> str:

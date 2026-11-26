@@ -6,6 +6,7 @@ flag or from any environment variable. Every event it writes is recorded with
 authority "fixture-scripted", the build refuses such events on non-fixture
 projects, and release manifests carry a visible notice.
 
+    python -m obai.testing --project DIR accept-requirements      (latest ORSD and every CQ)
     python -m obai.testing --project DIR approve-design ODS-001
     python -m obai.testing --project DIR approve-group terms/core
 """
@@ -29,10 +30,26 @@ def fixture_owner(svc: ApplicationService) -> OwnerAuthority:
     return _fixture(f"{cfg['owner']['name']} (scripted fixture)")
 
 
+def accept_requirements(svc: ApplicationService, owner: OwnerAuthority) -> list[dict]:
+    """Accept the latest ORSD revision and the latest revision of every CQ (fixture projects only)."""
+    out = []
+    o = svc.orsd_revisions()[-1]
+    if o["status"] != "accepted":
+        out.append(svc.accept_orsd(o["revision"], o["digest"], owner, rationale="Scripted fixture acceptance.",
+                                   request_id=f"fixture-accept-orsd-r{o['revision']}"))
+    for cid in svc.cq_ids():
+        r = svc.cq_revisions(cid)[-1]
+        if r["status"] != "accepted":
+            out.append(svc.accept_cq(cid, r["revision"], r["digest"], owner, rationale="Scripted fixture acceptance.",
+                                     request_id=f"fixture-accept-{cid}-r{r['revision']}"))
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m obai.testing", description=BANNER)
     ap.add_argument("--project", required=True)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("accept-requirements")
     d = sub.add_parser("approve-design")
     d.add_argument("design")
     g = sub.add_parser("approve-group")
@@ -41,7 +58,9 @@ def main(argv=None) -> int:
     svc = ApplicationService(args.project)
     try:
         owner = fixture_owner(svc)
-        if args.cmd == "approve-design":
+        if args.cmd == "accept-requirements":
+            res = accept_requirements(svc, owner)
+        elif args.cmd == "approve-design":
             cur = [x for x in svc.design_revisions() if x["design"] == args.design][-1]
             res = svc.approve_design(cur["design"], cur["revision"], cur["digest"], owner,
                                      rationale="Scripted fixture approval for the offline demo.",

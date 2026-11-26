@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.8 — 2026-11-26 — Increment B round 2, item 1: event chain and signed requirements
+- Project schema 3. Event log is a hash chain over event files (`prev`, contiguous IDs); every signed statement includes `prev`; a decision prepared against an older head is a conflict.
+- Group approvals sign the term IDs they mint; term IRIs come from signed events, `src/ids.tsv` is a projection.
+- ORSD and CQ revisions are immutable folders; drafts are open to anyone, `obai orsd accept` and `obai cq accept` are signed owner decisions; checks and releases use only accepted revisions, and a design must build on the accepted ORSD.
+- Accepted ORSD, CQ, design and proposal content is re-hashed on read; an in-place edit stops the build.
+- Release manifests record the chain head and parent release; the next release must descend from it.
+- API: `/api/owner/statement` and one `/api/owner/decide` route for enrol, ORSD, CQ, design and group; `/api/orsd`, `/api/cqs`. Shell signs through one generic path. Schema 1–2 projects get a clear refusal.
+
 ## 0.1.7 — 2026-11-26
 - Recorded the owner's `obai owner self-test` result (`ok: true`): real Secure Enclave signing, verified by the engine, on the reference Mac. Handoff and BACKLOG 13 updated.
 

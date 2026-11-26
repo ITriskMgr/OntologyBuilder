@@ -11,7 +11,7 @@ import sqlite3
 from .util import digest, sha256_bytes
 
 INDEX = ".obai/index.sqlite"
-INPUT_DIRS = ["requirements", "design/revisions", "sources", "src", "reviews/events", "runs"]
+INPUT_DIRS = ["requirements", "design/revisions", "sources", "src", "reviews/events", "runs", "imports"]
 
 
 def inputs_digest(svc) -> str:
@@ -87,13 +87,19 @@ def ensure_index(svc) -> dict:
     releases = sorted(p.name for p in svc.store.path("releases").iterdir()) if svc.store.path("releases").is_dir() else []
     cq_cov = []
     registered = svc.available_sources()
-    for cq in svc.cqs():
+    accepted = {c["id"]: c for c in svc.accepted_cqs()}
+    for cid in svc.cq_ids():
+        content = accepted.get(cid) or svc._cq_content(cid, svc.cq_revisions(cid)[-1]["revision"])
+        cq = content["cq"]
         need = cq.get("requires_sources", [])
-        cq_cov.append({"cq": cq["id"], "requires_sources": need,
+        cq_cov.append({"cq": cq["id"], "revision": content["revision"], "accepted": cid in accepted,
+                       "requires_sources": need,
                        "source_coverage": "complete" if set(need) <= registered else "unknown (missing: " +
                        ", ".join(sorted(set(need) - registered)) + ")"})
     steps = [
         {"step": "orsd", "done": orsd is not None},
+        {"step": "orsd_accepted", "done": svc.accepted_orsd() is not None},
+        {"step": "cqs_accepted", "done": bool(svc.cq_ids()) and all(c["accepted_revision"] for c in svc.cq_status())},
         {"step": "sources", "done": nsrc > 0},
         {"step": "design_submitted", "done": bool(designs)},
         {"step": "design_approved", "done": design is not None},
@@ -109,7 +115,8 @@ def ensure_index(svc) -> dict:
             "design": design, "orsd_findings": svc._orsd_findings(orsd or {}), "cq_coverage": cq_cov,
             "quality_ok": quality.get("ok") if quality else None, "releases": releases,
             "owner_key": (lambda k: {"fingerprint": k["fingerprint"], "origin": k["origin"]} if k else None)(svc.owner_key()),
-            "event_problems": svc.event_problems(),
+            "event_problems": svc.event_problems(), "event_chain": svc.chain_head(), "cq_status": svc.cq_status(),
+            "orsd_revisions": svc.orsd_revisions(),
             "index": {"rebuilt": rebuilt, "inputs_digest": want}}
 
 

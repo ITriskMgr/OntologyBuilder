@@ -49,9 +49,9 @@ def test_reversed_dependency_fails_the_oracle_not_errors(demo):
 def test_wrong_but_valid_query_fails(demo):
     demo.build()
     onto = demo.store.read_bytes("ontology/core.ttl").decode()
-    cq = demo.cqs()[0]
-    fx = demo.materialize(demo.store.read_bytes("tests/fixtures/CQ-001/positive-plus-mention.ttl").decode(),
-                          demo._bindings(cq))
+    content = demo.accepted_cqs()[0]
+    cq = content["cq"]
+    fx = demo.materialize(content["fixtures"]["positive-plus-mention.ttl"], demo._bindings(cq))
     wrong = ("PREFIX f: <https://example.org/fixture/>\nSELECT DISTINCT ?release WHERE { "
              f"f:agentA_revision1 <{demo.term_iri('P-0004')}> ?release . }}")
     res = run_oracle(onto, fx, wrong, cq["oracle"], [[R2]])
@@ -89,8 +89,10 @@ def test_manifest_file_really_missing_makes_coverage_unknown(tmp_path):
 
 
 def test_cq_is_a_stub_before_terms_are_approved(tmp_path):
+    from obai.testing import accept_requirements
     svc = build_demo(tmp_path / "p", approve=False)
     owner = fixture_owner(svc)
+    accept_requirements(svc, owner)
     d = svc.design_revisions()[-1]
     svc.approve_design(d["design"], d["revision"], d["digest"], owner, rationale="t", request_id="x")
     svc.build()
@@ -162,13 +164,9 @@ def test_agent_cannot_approve_through_the_cli(tmp_path, obai_cmd, clean_env):
     The group attempt runs on a project whose design IS approved, so it cannot fail for
     the unrelated reason of a missing design approval.
     """
-    from softkey import SoftKey, enroll
+    from softkey import SoftKey, sign_flow
     svc = build_demo(tmp_path / "p", approve=False, fixture=False)
-    key = SoftKey()
-    enroll(svc, key)
-    d = svc.design_revisions()[-1]
-    svc.approve_design(d["design"], d["revision"], d["digest"], rationale="setup", request_id="setup-design",
-                       signature=key.sign(svc.design_statement(d["design"], d["revision"], d["digest"])))
+    sign_flow(svc, SoftKey(), group=False)
     before, events_before = svc.store.revision(), len(svc.events())
     env = dict(clean_env, OBAI_OWNER="1", OBAI_OWNER_MODE="1", OBAI_REVIEWER="Project owner", USER="Project owner")
     for args in (["design", "approve", "ODS-001"], ["design", "approve", "ODS-001", "--rationale", "owner"],
@@ -261,6 +259,10 @@ def test_interactive_terminal_owner_signs_with_the_owner_key(tmp_path, obai_cmd,
     show = json.loads(subprocess.run(base + ["owner", "show"], env=env, capture_output=True, text=True).stdout)
     fp = show["local_fingerprint"].replace(":", "")
     assert _pty_approve(base + ["owner", "enroll"], fp[:8], env)["code"] == 0
+    o = ApplicationService(svc.store.root).orsd_revisions()[-1]
+    assert _pty_approve(base + ["orsd", "accept"], o["digest"][:8], env)["code"] == 0
+    r = ApplicationService(svc.store.root).cq_revisions("CQ-001")[-1]
+    assert _pty_approve(base + ["cq", "accept", "CQ-001"], r["digest"][:8], env)["code"] == 0
     d = svc.design_revisions()[-1]
     wrong = _pty_approve(base + ["design", "approve", "ODS-001"], "deadbeef", env)
     assert wrong["code"] == 2 and "policy_denied" in wrong["out"]
@@ -275,21 +277,14 @@ def test_interactive_terminal_owner_signs_with_the_owner_key(tmp_path, obai_cmd,
     assert svc2.event_problems() == []
     from obai.release import verify_bundle
     rep = verify_bundle(svc2.prepare_release()["path"])
-    assert rep["ok"] and rep["signatures"] == {"checked": 2, "valid": 2,
+    assert rep["ok"] and rep["signatures"] == {"checked": 4, "valid": 4,
                                                 "owner_key_fingerprint": show["local_fingerprint"]}
 
 
 def test_tampered_signed_event_stops_the_build(tmp_path):
-    from softkey import SoftKey, enroll
+    from softkey import SoftKey, sign_flow
     svc = build_demo(tmp_path / "p", approve=False, fixture=False)
-    key = SoftKey()
-    enroll(svc, key)
-    d = svc.design_revisions()[-1]
-    svc.approve_design(d["design"], d["revision"], d["digest"], rationale="t", request_id="d",
-                       signature=key.sign(svc.design_statement(d["design"], d["revision"], d["digest"])))
-    v = svc.group_view("terms/core")
-    svc.approve_group("terms/core", v["members"], v["design"]["digest"], rationale="t", request_id="g",
-                      signature=key.sign(svc.group_statement("terms/core", v["members"], v["design"]["digest"])))
+    sign_flow(svc, SoftKey())
     svc.build()
     ev = sorted(svc.store.path("reviews/events").glob("*.yaml"))[-1]
     rec = yaml.safe_load(ev.read_text())
@@ -302,12 +297,12 @@ def test_tampered_signed_event_stops_the_build(tmp_path):
 
 
 def test_signature_from_another_project_is_refused(tmp_path):
-    from softkey import SoftKey, enroll
+    from softkey import SoftKey, sign_flow
     a = build_demo(tmp_path / "a", approve=False, fixture=False)
     b = build_demo(tmp_path / "b", approve=False, fixture=False)
     key = SoftKey()
-    enroll(a, key, "ea")
-    enroll(b, key, "eb")
+    sign_flow(a, key, design=False, group=False)
+    sign_flow(b, key, design=False, group=False)
     d = a.design_revisions()[-1]
     sig_for_a = key.sign(a.design_statement(d["design"], d["revision"], d["digest"]))
     with pytest.raises(ObaiError) as e:

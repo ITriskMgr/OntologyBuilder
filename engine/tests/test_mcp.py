@@ -7,7 +7,7 @@ from conftest import build_demo
 
 from obai.mcp_server import McpServer
 
-FORBIDDEN = ("approve", "enroll", "release_prepare", "prepare_release", "publish", "push", "tag", "owner_key_sign")
+FORBIDDEN = ("approve", "accept", "enroll", "decide", "release_prepare", "prepare_release", "publish", "push", "tag", "owner_key_sign")
 
 
 def rpc(srv, method, params=None, mid=1):
@@ -27,7 +27,8 @@ def test_tool_list_has_no_owner_decisions(tmp_path):
     assert "coverage_report" in names and "propose_revision" in names
     assert not [n for n in names if any(f in n for f in FORBIDDEN)]
     src = (Path(__file__).parents[1] / "obai" / "mcp_server.py").read_text()
-    for call_name in ("approve_design(", "approve_group(", "enroll_owner_key(", "prepare_release(", "ownerkey"):
+    for call_name in ("approve_design(", "approve_group(", "enroll_owner_key(", "prepare_release(", "ownerkey",
+                      "accept_orsd(", "accept_cq(", "_record(", "fixture_owner"):
         assert call_name not in src  # no code path from MCP to an owner decision
 
 
@@ -40,7 +41,7 @@ def test_agent_gets_coverage_and_submits_a_proposal_but_cannot_approve(tmp_path)
     err, res = call(srv, "propose_revision", {"proposal": "P-0003", "labels": {"fr": "déclare comme dépendance"},
                                               "expected_revision": rev})
     assert not err and res["status"] == "proposed"
-    for name in ("approve_group", "approve_design", "enroll_owner_key", "prepare_release"):
+    for name in ("approve_group", "approve_design", "enroll_owner_key", "prepare_release", "accept_orsd", "accept_cq"):
         err, out = call(srv, name, {"group": "terms/core"})
         assert err and out["error"] == "policy_denied"
     assert all(e["type"] != "proposal.approve" for e in svc.events())

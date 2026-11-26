@@ -115,7 +115,7 @@ async function engineCall(method: string, p: string, body?: unknown): Promise<an
 
 // ---------------------------------------------------------------- allowlist
 
-const GET_EXACT = new Set(["/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key"]);
+const GET_EXACT = new Set(["/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key", "/api/orsd", "/api/cqs"]);
 const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline"]);
 const JOB_RE = /^\/api\/jobs\/JOB-[0-9a-f]{1,32}$/;
 
@@ -229,13 +229,20 @@ async function localPublicKey(): Promise<{ key: string; origin: string } | { err
   return r.ok ? { key: r.json.public_key, origin: String(r.json.origin ?? "undeclared") } : { error: r.error };
 }
 
-// statement -> helper signs (Touch ID / password prompt is the helper's own) -> engine verifies.
-async function signStatement(body: unknown, reason: (sha: string) => string): Promise<{ statement: string; signature: string } | { error: any }> {
-  const st = await engineCall("POST", "/api/owner/statement", body);
-  if (isErr(st)) return { error: st };
+// statement (with chain head `prev`) -> helper signs (Touch ID / password prompt is the helper's own)
+// -> POST /api/owner/decide, where the engine rebuilds the statement and verifies the signature.
+async function ownerDecision(kind: string, params: Record<string, unknown>, reason: (sha: string) => string): Promise<any> {
+  const st = await engineCall("POST", "/api/owner/statement", { kind, ...params });
+  if (isErr(st)) return st;
   const sg = await runHelper(["sign", "--key", keyFile(), "--reason", reason(st.sha256)], st.statement);
-  if (!sg.ok) return { error: sg.error };
-  return { statement: st.statement, signature: sg.json.signature };
+  if (!sg.ok) return sg.error;
+  return engineCall("POST", "/api/owner/decide", {
+    kind,
+    ...params,
+    signature: sg.json.signature,
+    prev: st.prev,
+    request_id: "ui-" + randomUUID(),
+  });
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
@@ -244,48 +251,40 @@ async function approveDesign(a: ObaiApproveDesignArgs): Promise<any> {
   if (!a || !isStr(a.design) || !Number.isInteger(a.revision) || !isStr(a.digest)) {
     return { error: "invalid_request", message: "design, revision and digest are required" };
   }
-  const s = await signStatement({ kind: "design", design: a.design, revision: a.revision, digest: a.digest }, () =>
+  return ownerDecision("design", { design: a.design, revision: a.revision, digest: a.digest }, () =>
     `OntologyBuilder: approve design ${a.design}@${a.revision} (${a.digest.slice(0, 8)})`);
-  if ("error" in s) return s.error;
-  return engineCall("POST", "/api/owner/design/approve", {
-    design: a.design,
-    revision: a.revision,
-    digest: a.digest,
-    signature: s.signature,
-    expected_revision: a.expected_revision,
-    request_id: "ui-" + randomUUID(),
-  });
 }
 
 async function approveGroup(a: ObaiApproveGroupArgs): Promise<any> {
   if (!a || !isStr(a.group) || !Array.isArray(a.members) || a.members.length === 0 || !isStr(a.design_digest)) {
     return { error: "invalid_request", message: "group, members and design_digest are required" };
   }
-  const s = await signStatement({ kind: "group", group: a.group, members: a.members, design_digest: a.design_digest }, (sha) =>
+  // members: exactly what the screen displayed; the engine rebuilds the statement and rejects a stale view
+  return ownerDecision("group", { group: a.group, members: a.members, design_digest: a.design_digest }, (sha) =>
     `OntologyBuilder: approve ${a.members.length} terms in ${a.group} (${sha.slice(0, 8)})`);
-  if ("error" in s) return s.error;
-  return engineCall("POST", "/api/owner/review/approve", {
-    group: a.group,
-    members: a.members, // exactly what the screen displayed; the engine rebuilds the statement and rejects a stale view
-    design_digest: a.design_digest,
-    signature: s.signature,
-    expected_revision: a.expected_revision,
-    request_id: "ui-" + randomUUID(),
-  });
+}
+
+async function acceptOrsd(a: { revision: number; digest: string }): Promise<any> {
+  if (!a || !Number.isInteger(a.revision) || !isStr(a.digest)) {
+    return { error: "invalid_request", message: "revision and digest are required" };
+  }
+  return ownerDecision("orsd", { revision: a.revision, digest: a.digest }, () =>
+    `OntologyBuilder: accept ORSD revision ${a.revision} (${a.digest.slice(0, 8)})`);
+}
+
+async function acceptCq(a: { cq: string; revision: number; digest: string }): Promise<any> {
+  if (!a || !isStr(a.cq) || !Number.isInteger(a.revision) || !isStr(a.digest)) {
+    return { error: "invalid_request", message: "cq, revision and digest are required" };
+  }
+  return ownerDecision("cq", { cq: a.cq, revision: a.revision, digest: a.digest }, () =>
+    `OntologyBuilder: accept ${a.cq} revision ${a.revision} (${a.digest.slice(0, 8)})`);
 }
 
 async function enrollOwnerKey(): Promise<any> {
   const pk = await localPublicKey();
   if ("error" in pk) return pk.error;
-  const s = await signStatement({ kind: "enroll", public_key: pk.key }, (sha) =>
+  const r = await ownerDecision("enroll", { public_key: pk.key, origin: `${pk.origin} (reported by helper)` }, (sha) =>
     `OntologyBuilder: enrol this Mac's owner key (${sha.slice(0, 8)})`);
-  if ("error" in s) return s.error;
-  const r = await engineCall("POST", "/api/owner/enroll", {
-    public_key: pk.key,
-    signature: s.signature,
-    origin: `${pk.origin} (reported by helper)`,
-    request_id: "ui-" + randomUUID(),
-  });
   if (isErr(r)) return r;
   return ownerKeyInfo();
 }
@@ -301,6 +300,8 @@ function registerIpc(): void {
   });
   ipcMain.handle("obai:approve-design", (_e, a) => approveDesign(a));
   ipcMain.handle("obai:approve-group", (_e, a) => approveGroup(a));
+  ipcMain.handle("obai:accept-orsd", (_e, a) => acceptOrsd(a));
+  ipcMain.handle("obai:accept-cq", (_e, a) => acceptCq(a));
   ipcMain.handle("obai:owner-key-info", () => ownerKeyInfo());
   ipcMain.handle("obai:create-owner-key", () => createOwnerKey());
   ipcMain.handle("obai:enroll-owner-key", () => enrollOwnerKey());
@@ -356,6 +357,13 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   const step = (k: string, v: any) => { out[k] = isErr(v) ? v : true; return !isErr(v); };
   if (!step("key_created", await createOwnerKey())) return out;
   if (!step("enrolled", await enrollOwnerKey())) return out;
+  const orsd = await engineCall("GET", "/api/orsd");
+  const o = orsd.revisions[orsd.revisions.length - 1];
+  if (!step("orsd_accepted", await acceptOrsd({ revision: o.revision, digest: o.digest }))) return out;
+  for (const cq of await engineCall("GET", "/api/cqs")) {
+    const r = cq.revisions[cq.revisions.length - 1];
+    if (!step(`${cq.cq}_accepted`, await acceptCq({ cq: cq.cq, revision: r.revision, digest: r.digest }))) return out;
+  }
   const designs = await engineCall("GET", "/api/design");
   const d = designs[designs.length - 1];
   if (!step("design_approved", await approveDesign({ design: d.design, revision: d.revision, digest: d.digest }))) return out;
@@ -371,7 +379,7 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   const verify = j?.steps?.[3]?.result;
   out.pipeline_state = j?.state;
   out.signatures = verify?.signatures ?? null;
-  out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 2 && verify?.signatures?.checked === 2;
+  out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 4 && verify?.signatures?.checked === 4;
   return out;
 }
 
