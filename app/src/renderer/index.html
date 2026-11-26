@@ -10,27 +10,28 @@
 <body>
   <header class="masthead">
     <div class="brand">
-      <h1 id="app-title">OntologyBuilder AI</h1>
+      <span id="app-title" class="appname">OntologyBuilder AI</span>
       <span id="app-version" class="ver"></span>
     </div>
-    <button id="lang-toggle" class="ghost" type="button"></button>
+    <div class="actions">
+      <button id="btn-open" type="button" class="primary"></button>
+      <button id="btn-refresh" type="button" class="ghost"></button>
+      <button id="lang-toggle" class="ghost" type="button"></button>
+    </div>
   </header>
   <div id="origin-banner" class="origin" role="status"></div>
   <div id="fixture-badge" class="fixture" role="alert" hidden></div>
+  <div id="notice-box" class="noticebox" role="status" aria-live="polite" hidden></div>
   <div id="error-box" class="errorbox" role="alert" hidden></div>
-
-  <main>
-    <section class="actions" aria-label="actions">
-      <button id="btn-open" type="button" class="primary"></button>
-      <button id="btn-refresh" type="button" class="ghost"></button>
-    </section>
-
-    <section id="progress" class="card"></section>
-    <section id="owner" class="card"></section>
-    <section id="design" class="card"></section>
-    <section id="review" class="card"></section>
-    <section id="pipeline" class="card"></section>
-  </main>
-  <script src="renderer.js"></script>
+  <div class="layout">
+    <nav id="nav" class="nav"></nav>
+    <main id="screen"></main>
+  </div>
+  <script src="core.js"></script>
+  <script src="screens1.js"></script>
+  <script src="screens2.js"></script>
+  <script src="screens3.js"></script>
+  <script src="screens4.js"></script>
+  <script src="boot.js"></script>
 </body>
 </html>

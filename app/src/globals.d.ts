@@ -14,11 +14,14 @@ interface ObaiApproveGroupArgs {
 interface ObaiInfo {
   shellVersion: string;
   smoke: boolean;
+  smokeApprovals: boolean;
 }
 interface ObaiBridge {
   api(method: string, path: string, body?: unknown): Promise<any>;
   approveDesign(args: ObaiApproveDesignArgs): Promise<any>;
   approveGroup(args: ObaiApproveGroupArgs): Promise<any>;
+  acceptOrsd(args: { revision: number; digest: string }): Promise<any>;
+  acceptCq(args: { cq: string; revision: number; digest: string }): Promise<any>;
   ownerKeyInfo(): Promise<any>;
   createOwnerKey(): Promise<any>;
   enrollOwnerKey(): Promise<any>;

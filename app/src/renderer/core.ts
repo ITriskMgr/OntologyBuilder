@@ -1,0 +1,223 @@
+// Plain scripts (no imports/exports), loaded in order by index.html. They share one global scope and
+// talk only to window.obai; the renderer never touches the engine, a token or a key.
+type Dict = Record<string, string>;
+let LANG: "en" | "fr" = "en";
+let STR: { en: Dict; fr: Dict } = { en: {}, fr: {} };
+let shellVersion = "";
+let engineVersion = "";
+const SCREENS = ["overview", "requirements", "sources", "design", "review", "quality", "publish", "settings"] as const;
+type ScreenName = (typeof SCREENS)[number];
+let currentScreen: ScreenName = "overview";
+let lastError: { error: string; message: string } | null = null;
+// shared state
+let ownerInfo: any = null;
+let proj: any = null; // /api/status
+let designs: any[] = [];
+let review: any = null;
+let pipelineJob: any = null;
+let pipelineVerify: any = null;
+const screenRenderers: Record<string, () => Promise<void> | void> = {};
+const screenLoaders: Record<string, () => Promise<void>> = {}; // fetch what the screen needs (optional)
+
+const $ = (id: string): HTMLElement => document.getElementById(id)!;
+const t = (k: string): string => STR[LANG][k] ?? k;
+const has = (k: string): boolean => STR[LANG][k] !== undefined;
+// translate a value through a key prefix when a string exists, else show the raw value
+const tv = (prefix: string, v: unknown): string => (has(prefix + String(v)) ? t(prefix + String(v)) : String(v ?? ""));
+const short = (s: unknown, n = 8): string => String(s ?? "").slice(0, n);
+const isErr = (r: any): boolean => r && typeof r === "object" && !Array.isArray(r) && typeof r.error === "string";
+const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x ?? null));
+const uid = (): string =>
+  "ui-" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Record<string, any> = {},
+  ...kids: (Node | string | null | undefined | false)[]
+): HTMLElementTagNameMap[K] {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "onclick") n.addEventListener("click", v);
+    else if (k === "oninput") n.addEventListener("input", v);
+    else if (k === "onchange") n.addEventListener("change", v);
+    else if (k === "disabled" || k === "checked" || k === "value" || k === "selected") (n as any)[k] = v;
+    else n.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== undefined && c !== false) n.append(c);
+  return n;
+}
+
+function setError(e: any): void {
+  lastError = e && e.error ? { error: String(e.error), message: String(e.message ?? "") } : null;
+  const box = $("error-box");
+  box.hidden = !lastError;
+  box.textContent = lastError ? `${t("error.label")}: ${lastError.error} — ${lastError.message}` : "";
+}
+function setNotice(msg: string | null): void {
+  const box = $("notice-box");
+  box.hidden = !msg;
+  box.textContent = msg ?? "";
+}
+
+// engine call through the narrow bridge; shows an error and returns null on failure
+async function call(method: string, path: string, body?: unknown): Promise<any | null> {
+  const r = await window.obai.api(method, path, body);
+  if (isErr(r)) {
+    setError(r);
+    return null;
+  }
+  return r;
+}
+
+// ---- layout helpers
+function card(titleKey: string, ...kids: (Node | string | null | false)[]): HTMLElement {
+  return el("section", { class: "card" }, el("h2", {}, t(titleKey)), ...kids);
+}
+function table(headKeys: string[], rows: (Node | string)[][], cls = ""): HTMLElement {
+  return el("table", { class: cls },
+    el("thead", {}, el("tr", {}, ...headKeys.map((k) => el("th", { scope: "col" }, has(k) ? t(k) : k)))),
+    el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((c) => el("td", {}, c))))));
+}
+function btn(labelKey: string, onclick: () => void, opts: { primary?: boolean; disabled?: boolean; id?: string; ghost?: boolean; suffix?: string } = {}): HTMLButtonElement {
+  return el("button", {
+    type: "button", id: opts.id, class: opts.primary ? "primary" : opts.ghost ? "ghost" : "", disabled: opts.disabled, onclick,
+  }, t(labelKey) + (opts.suffix ?? ""));
+}
+const mono = (s: unknown): HTMLElement => el("span", { class: "digest" }, String(s ?? ""));
+const pill = (cls: string, text: string): HTMLElement => el("span", { class: "pill " + cls }, text);
+
+// ---- form fields. Editors keep their working copy in plain objects; fields write straight into them.
+function textField(labelKey: string, obj: any, key: string, opts: { type?: string; width?: string } = {}): HTMLElement {
+  const input = el("input", { type: opts.type ?? "text", value: obj[key] ?? "", "aria-label": t(labelKey), oninput: () => {
+    obj[key] = opts.type === "number" ? Number(input.value) : input.value;
+  } });
+  return el("label", { class: "field" }, el("span", { class: "flabel" }, t(labelKey)), input);
+}
+// comma-separated list <-> array
+function listField(labelKey: string, obj: any, key: string): HTMLElement {
+  const input = el("input", { type: "text", value: (obj[key] ?? []).join(", "), "aria-label": t(labelKey), oninput: () => {
+    obj[key] = input.value.split(",").map((x) => x.trim()).filter(Boolean);
+  } });
+  return el("label", { class: "field" }, el("span", { class: "flabel" }, t(labelKey)), input);
+}
+// Side-by-side EN | FR editing, independent of the UI language.
+function biField(labelKey: string, parent: any, key: string, multiline = false, rows = 2): HTMLElement {
+  if (!parent[key] || typeof parent[key] !== "object") parent[key] = { en: String(parent[key] ?? ""), fr: "" };
+  const obj = parent[key];
+  const mk = (lang: "en" | "fr"): HTMLElement => {
+    const common = { lang, "aria-label": `${t(labelKey)} (${lang.toUpperCase()})` };
+    if (multiline) {
+      const ta = el("textarea", { ...common, rows, oninput: () => { obj[lang] = ta.value; } });
+      ta.value = obj[lang] ?? "";
+      return ta;
+    }
+    const inp = el("input", { ...common, type: "text", value: obj[lang] ?? "", oninput: () => { obj[lang] = inp.value; } });
+    return inp;
+  };
+  return el("div", { class: "bi" }, el("div", { class: "flabel" }, t(labelKey)),
+    el("div", { class: "bicols" },
+      el("div", {}, el("span", { class: "lang" }, "EN"), mk("en")),
+      el("div", {}, el("span", { class: "lang" }, "FR"), mk("fr"))));
+}
+function jsonArea(labelKey: string, holder: { text: string }, rows = 8): HTMLElement {
+  const ta = el("textarea", { class: "mono", rows, spellcheck: "false", "aria-label": t(labelKey), oninput: () => { holder.text = ta.value; } });
+  ta.value = holder.text;
+  return el("label", { class: "field" }, el("span", { class: "flabel" }, t(labelKey)), ta);
+}
+function parseJson(labelKey: string, holder: { text: string }, kind: "array" | "object"): any | null {
+  try {
+    const v = JSON.parse(holder.text);
+    const okType = kind === "array" ? Array.isArray(v) : v !== null && typeof v === "object" && !Array.isArray(v);
+    if (!okType) throw new Error(t(kind === "array" ? "json.need_array" : "json.need_object"));
+    return v;
+  } catch (e) {
+    setError({ error: "invalid_json", message: `${t(labelKey)}: ${(e as Error).message}` });
+    return null;
+  }
+}
+const pretty = (v: unknown): string => JSON.stringify(v ?? null, null, 2);
+
+function findingsList(findings: any[]): HTMLElement {
+  if (!findings || !findings.length) return el("p", { class: "muted" }, t("findings.none"));
+  return el("ul", { class: "findings" }, ...findings.map((f) => el("li", {},
+    el("b", {}, String(f.item ?? f.id ?? "")), " — ", String(f.consequence ?? f.message ?? ""),
+    f.severity ? el("span", { class: "muted" }, ` [${f.severity}]`) : null,
+    f.action ? el("div", { class: "muted" }, `${t("findings.action")}: ${f.action}`) : null)));
+}
+
+// ---- data shared by several screens
+async function loadShared(): Promise<void> {
+  const h = await call("GET", "/api/health");
+  if (!h) return;
+  engineVersion = String(h.version ?? "");
+  ownerInfo = await window.obai.ownerKeyInfo();
+  if (isErr(ownerInfo)) { setError(ownerInfo); ownerInfo = null; }
+  if (!h.project) { proj = null; designs = []; review = null; return; }
+  const [s, d, r] = await Promise.all([
+    window.obai.api("GET", "/api/status"),
+    window.obai.api("GET", "/api/design"),
+    window.obai.api("GET", "/api/review/terms/core"),
+  ]);
+  for (const x of [s, d, r]) if (isErr(x)) { setError(x); return; }
+  proj = s; designs = d; review = r;
+}
+const canApprove = (): boolean => !!(ownerInfo && ownerInfo.match);
+const approveHint = (): HTMLElement | null => canApprove() ? null : el("p", { class: "muted", id: "approve-hint" }, t("owner.hint"));
+const needProject = (): HTMLElement | null => proj ? null : el("p", { class: "muted" }, t("origin.none"));
+
+function renderChrome(): void {
+  document.documentElement.lang = LANG;
+  $("app-title").textContent = t("app.title");
+  $("app-version").textContent = `${t("app.version")} ${shellVersion}`;
+  $("lang-toggle").textContent = t("lang.switch");
+  $("btn-open").textContent = t("btn.open_example");
+  $("btn-refresh").textContent = t("btn.refresh");
+  $("nav").setAttribute("aria-label", t("nav.label"));
+  const nav = $("nav");
+  nav.replaceChildren(...SCREENS.map((s) => el("button", {
+    type: "button", id: "nav-" + s, class: "navbtn" + (s === currentScreen ? " current" : ""),
+    "aria-current": s === currentScreen ? "page" : null, onclick: () => { void showScreen(s); },
+  }, t("nav." + s))));
+  const origin = $("origin-banner");
+  origin.replaceChildren(el("b", {}, t("origin.label")), proj ? String(proj.data_origin ?? "?") : t("origin.none"));
+  const fx = $("fixture-badge");
+  fx.hidden = !(proj && proj.fixture === true);
+  fx.textContent = "⚠ " + t("fixture.warning");
+}
+
+// Render the current screen from state (no refetch).
+async function renderScreen(): Promise<void> {
+  renderChrome();
+  const main = $("screen");
+  main.replaceChildren(el("h1", { class: "screen-title", tabindex: "-1", id: "screen-title" }, t("nav." + currentScreen)));
+  await screenRenderers[currentScreen]();
+}
+// Switch screen: reload shared data, then render.
+async function showScreen(name: ScreenName, keepNotice = false): Promise<void> {
+  currentScreen = name;
+  if (!keepNotice) { setError(null); setNotice(null); }
+  await loadShared();
+  if (screenLoaders[name]) await screenLoaders[name]();
+  await renderScreen();
+}
+
+// roving focus with arrow keys in the navigation
+function wireNav(): void {
+  $("nav").addEventListener("keydown", (ev) => {
+    const k = (ev as KeyboardEvent).key;
+    if (k !== "ArrowDown" && k !== "ArrowUp") return;
+    const btns = Array.from($("nav").querySelectorAll("button")) as HTMLButtonElement[];
+    const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    ev.preventDefault();
+    btns[(i + (k === "ArrowDown" ? 1 : btns.length - 1)) % btns.length].focus();
+  });
+}
+
+function selectField(labelKey: string, obj: any, key: string, options: string[], optPrefix = ""): HTMLElement {
+  const sel = el("select", { "aria-label": t(labelKey), onchange: () => { obj[key] = sel.value; } },
+    ...options.map((o) => el("option", { value: o, selected: obj[key] === o }, optPrefix ? tv(optPrefix, o) : o)));
+  return el("label", { class: "field" }, el("span", { class: "flabel" }, t(labelKey)), sel);
+}

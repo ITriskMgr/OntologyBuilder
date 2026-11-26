@@ -6,14 +6,16 @@ Read this before changing anything. `CLAUDE.md` points here.
 OntologyBuilder AI: a local macOS app (Electron shell + Python engine) that turns registered sources into an owner-approved OWL ontology with executable competency questions and a verifiable release bundle. The specification is `docs/spec/OntologyBuilder_AI_Claude_Code_Specification.md` (rev 0.2; D1–D14 baseline). Increment A (offline walking skeleton) is built; see `docs/handoff/increment-A.md`.
 
 ## Layout
-- `engine/obai/` — all business rules. `service.py` (ApplicationService) is the single entry point used by `cli.py` (`obai`), `api.py` (local HTTP for the shell) and the tests.
+- `engine/obai/` — all business rules. `service.py` (ApplicationService) is the single entry point used by `cli.py` (`obai`), `api.py` (local HTTP for the shell), `mcp_server.py` (agents) and the tests. It mixes in `governance.py` (event hash chain, signed decisions, ORSD/CQ revisions), `imports.py` (import lock, baselines), `editing.py` (design fork/diff, trace matrix); `quality.py` is the gate (ROBOT, pyshacl); `compat.py` the compatibility report.
+- `tools/owner-key/` — Secure Enclave owner-key helper (Swift); `tools/robot.lock` — pinned ROBOT version and SHA-256 (the jar lives in git-ignored `.tools/`).
 - `app/` — Electron + plain TypeScript shell. No business rules here; it calls the engine API.
-- `examples/dependency-demo/` — synthetic EN/FR fixture, recorded provider, CQ-001 fixtures. Never put real project material (CRGO, FCGO, CAO, AAO, Obsidian, AgentFlow+) in fixtures.
+- `examples/dependency-demo/` — synthetic EN/FR fixture, recorded provider, CQ-001 fixtures, original upper vocabulary (`imports/`). `examples/extension-demo/` — synthetic baseline ontology with its own query, for extension mode. Never put real project material (CRGO, FCGO, CAO, AAO, Obsidian, AgentFlow+) in fixtures.
 - `scripts/` — `setup.sh`, `demo.sh`, `check.sh`, `make_recording.py`.
 - `workspace/` — generated demo/check projects (git-ignored).
 
 ## Rules
 1. **Approvals are the owner's.** Owner decisions are accepted only as signatures by the project's enrolled owner key (Secure Enclave, Touch ID or password per signature; `tools/owner-key`, `engine/obai/ownerkey.py`). The engine verifies every signature itself and build re-verifies all events. Never add a flag, environment variable, header, name check, start-up option or API route that accepts an owner decision without a valid signature. `obai.testing` (scripted fixture owner) works only on `fixture: true` projects and is test-fixture behavior.
+1b. **Requirements are owner decisions too.** ORSD and CQ revisions are drafts until the owner accepts them with a signature; checks and releases use accepted revisions only. Never let a draft (or an agent's edit) change a test oracle that a release relies on.
 2. **Deterministic build.** `obai build` never calls a model, fetches a dependency or allocates IDs. Same inputs → byte-identical `ontology/core.ttl` and release bundle.
 3. **Every write** goes through `ProjectStore.mutate` with a request ID and expected revision. Nothing authoritative lives in `.obai/` (index and lock only).
 4. **Sources are registered in place and never modified.** Restricted sources (identifiers-only, private, confidential) never reach a public projection; the release leak scan must stay.
@@ -27,7 +29,9 @@ OntologyBuilder AI: a local macOS app (Electron shell + Python engine) that turn
 .venv/bin/obai --project DIR mcp   # MCP server for agents (read, propose, validate, preview)
 scripts/setup.sh                 # once, from a clean checkout (network for pip/npm)
 scripts/demo.sh                  # offline demo, scripted fixture owner
-scripts/demo.sh --interactive    # you approve in the terminal
+scripts/demo.sh --interactive    # you decide in the terminal (typed digest, then Touch ID or password)
+scripts/demo-releases.sh         # part 7 releases 0.2.0 (editorial) and 0.3.0 (breaking, needs a migration note)
+scripts/demo-extension.sh        # extension mode beside a pinned synthetic baseline
 scripts/check.sh                 # all checks (tests, sandboxed offline demo, verify, smoke)
 scripts/package-spike.sh         # unsigned .app with the frozen engine + packaged smoke (spike, not a release)
 ```

@@ -115,12 +115,25 @@ async function engineCall(method: string, p: string, body?: unknown): Promise<an
 
 // ---------------------------------------------------------------- allowlist
 
-const GET_EXACT = new Set(["/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key", "/api/orsd", "/api/cqs"]);
-const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline"]);
-const JOB_RE = /^\/api\/jobs\/JOB-[0-9a-f]{1,32}$/;
+const GET_EXACT = new Set([
+  "/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key",
+  "/api/orsd", "/api/cqs", "/api/trace", "/api/quality", "/api/releases", "/api/imports",
+]);
+const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork"]);
+const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}";
+const GET_PATTERNS = [
+  /^\/api\/jobs\/JOB-[0-9a-f]{1,32}$/,
+  /^\/api\/orsd\/[0-9]{1,6}$/,
+  new RegExp(`^/api/cqs/CQ-[A-Za-z0-9_-]{1,36}/[0-9]{1,6}$`),
+  new RegExp(`^/api/design/${ID}/[0-9]{1,6}$`),
+  new RegExp(`^/api/design/${ID}/diff\\?a=[0-9]{1,6}&b=[0-9]{1,6}$`),
+  /^\/api\/imports\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/inventory$/,
+];
+// Everything under /api/owner/ except the read-only key view stays refused: owner decisions go only
+// through the dedicated IPC handlers below, which sign with the owner's key.
 
 function allowed(method: string, p: string): boolean {
-  if (method === "GET") return GET_EXACT.has(p) || JOB_RE.test(p);
+  if (method === "GET") return GET_EXACT.has(p) || GET_PATTERNS.some((re) => re.test(p));
   if (method === "POST") return POST_EXACT.has(p);
   return false;
 }
@@ -308,6 +321,7 @@ function registerIpc(): void {
   ipcMain.handle("obai:info", () => ({
     shellVersion: readVersion(),
     smoke: SMOKE,
+    smokeApprovals: SMOKE_APPROVALS,
   }));
   ipcMain.handle("obai:i18n", () => ({
     en: JSON.parse(fs.readFileSync(path.join(__dirname, "i18n", "en.json"), "utf8")),
@@ -379,7 +393,11 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   const verify = j?.steps?.[3]?.result;
   out.pipeline_state = j?.state;
   out.signatures = verify?.signatures ?? null;
-  out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 4 && verify?.signatures?.checked === 4;
+  if (win) {
+    out.after_chain_screens = await win.webContents.executeJavaScript("window.smokeRerender()");
+  }
+  out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 4 && verify?.signatures?.checked === 4 &&
+    out.after_chain_screens?.rendered?.length === 8 && out.after_chain_screens?.errors?.length === 0;
   return out;
 }
 
@@ -399,6 +417,10 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     sandbox: prefs.sandbox === true,
     renderer_has_node: r.renderer_has_node ?? null,
     disallowed_path_refused: r.disallowed_path_refused === true,
+    screens_rendered: r.screens_rendered ?? [],
+    render_errors: r.render_errors ?? ["renderer did not report"],
+    draft_roundtrip: r.draft_roundtrip ?? null,
+    fr_rendered: r.fr_rendered === true,
     workspace,
     renderer_error: r.renderer_error ?? null,
     approvals,
@@ -414,6 +436,10 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     result.sandbox &&
     result.renderer_has_node === false &&
     result.disallowed_path_refused &&
+    result.screens_rendered.length === 8 &&
+    result.render_errors.length === 0 &&
+    result.draft_roundtrip?.ok === true &&
+    result.fr_rendered &&
     (!SMOKE_APPROVALS || approvals.ok === true);
   const out = process.env.OBAI_SMOKE_OUT || path.join(__dirname, "..", "out", "smoke.json");
   fs.mkdirSync(path.dirname(out), { recursive: true });

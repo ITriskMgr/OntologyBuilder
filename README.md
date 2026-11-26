@@ -2,13 +2,15 @@
 
 Local macOS tool that turns registered sources into an owner-approved OWL ontology, with competency questions executed as exact-answer SPARQL tests and a release bundle a consumer can verify. Electron shell + Python engine; the engine is also usable headless (`obai`).
 
-**Status: increment A, offline walking skeleton (0.1.x).** Not released. Licence not chosen yet. Do not use for real ontologies.
+**Status: increment B (0.1.x): owner-signed decisions, quality gate (ROBOT/HermiT/ELK, SHACL), import lock, releases with compatibility reports, extension mode, editing screens.** Not released. Licence not chosen yet. Do not use for real ontologies.
 
 ## Quick start (macOS, Python 3.12, Node)
 ```bash
 scripts/setup.sh                 # venv + pinned deps; npm ci for the shell (network needed once)
 scripts/demo.sh                  # part 7 dependency demo, offline, scripted fixture owner
-scripts/demo.sh --interactive    # same, but you approve in the terminal by typing the digest
+scripts/demo.sh --interactive    # same, but you decide: typed digest, then Touch ID or your password
+scripts/demo-releases.sh         # second and third releases with compatibility reports
+scripts/demo-extension.sh        # an additive module beside an unchanged, pinned baseline
 scripts/check.sh                 # all checks: tests, sandboxed offline demo, verify, Electron smoke
 cd app && npm start              # desktop shell: open the example, create/enrol your owner key, approve, build/check/release
 .venv/bin/obai owner self-test   # one Touch ID/password prompt: checks real Secure Enclave signing on this Mac

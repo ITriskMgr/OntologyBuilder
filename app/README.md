@@ -1,8 +1,23 @@
 # OntologyBuilder AI desktop shell (increment A)
 
-Minimal Electron + plain TypeScript shell around the local Python engine. One screen:
-open the example, see progress, approve the design and the `terms/core` group (Touch ID),
-and run build / check / release with live job status.
+Electron + plain TypeScript shell around the local Python engine, with a left navigation of eight screens
+(keyboard-operable; arrow keys move between entries). The UI language (EN/FR, Settings or the header button) is independent
+of content editing: ORSD, CQ question and design title text is always edited side by side, EN | FR.
+
+## Screens
+1. **Overview**: status checklist (including requirements and CQs accepted), owner-key card, pipeline button and results.
+2. **Requirements**: ORSD editor (decision, consumer, use cases, requirements, languages, excluded questions), revisions
+   with draft/accepted status and findings, owner "Accept revision N"; CQ editor (question EN|FR, query, oracle, scenarios and
+   bindings as validated JSON, fixtures add/remove). Saving writes a draft; drafts are not used by checks or releases until the
+   owner accepts them (shown as "pending draft").
+3. **Sources**: registered-source count, pinned imports (id, version, role, SHA-256, licence) with problems, and the inventory
+   of a baseline (counts, unsupported constructs, downstream queries). Read-only.
+4. **Design**: revisions with status, rendered document, edit = fork a new draft revision (title EN|FR, sections, decisions and
+   trace as validated JSON), diff of two revisions, owner "Approve design".
+5. **Build / Review**: `terms/core` review table, owner "Approve group", proposals list.
+6. **Quality**: gate checks (blocking ones highlighted), CQ scenarios, trace matrix with findings.
+7. **Publish**: pipeline button and releases (version, parent, compatibility, changes, quality, approvals, notice).
+8. **Settings**: UI language, owner-key card, engine and shell version.
 
 ## Run
 ```
@@ -11,7 +26,9 @@ npm install
 npm run build        # tsc + copy html/css/i18n into out/
 npm start            # build, then launch the app
 npm run smoke        # headless-ish self test, writes out/smoke.json (or $OBAI_SMOKE_OUT), 60 s timeout
-npm run i18n-check   # en.json and fr.json must have the same keys
+# approvals chain with the software stand-in signer (no Touch ID):
+OBAI_SMOKE=1 OBAI_SMOKE_APPROVALS=1 OBAI_OWNER_KEY_HELPER=<repo>/tools/testing/soft-owner-key npx --no-install electron .
+npm run i18n-check   # en.json and fr.json must have the same keys, and every literal key used by the renderer must exist
 ```
 Workspace: `$OBAI_WORKSPACE` or `<repo>/workspace/app`. Smoke mode uses a fresh temp workspace.
 The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --session-from-stdin`
@@ -28,19 +45,37 @@ The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --s
   Flow: main POSTs `/api/owner/statement` to get the exact bytes, the helper signs them, main POSTs the
   approval with `signature`. The engine rebuilds the statement and verifies the signature against the
   project's enrolled public key, so a stale or altered view is rejected and a compromised shell cannot approve.
-- `window.obai` exposes only `api`, `approveDesign`, `approveGroup`, `ownerKeyInfo`, `createOwnerKey`,
-  `enrollOwnerKey`, `info`, `i18n`, `smokeReport`. The generic `api()` forwards only GET `/api/health`, `/api/status`,
-  `/api/proposals`, `/api/design`, `/api/review/terms/core`, `/api/owner/key`, `/api/jobs/JOB-<hex>`; POST
-  `/api/example/open`, `/api/jobs/pipeline`. Everything else (all other `/api/owner/*`) is refused in main.
+- `window.obai` exposes only `api`, `approveDesign`, `approveGroup`, `acceptOrsd`, `acceptCq`, `ownerKeyInfo`, `createOwnerKey`,
+  `enrollOwnerKey`, `info`, `i18n`, `smokeReport`. The generic `api()` forwards only these, with tight patterns:
+  GET `/api/health`, `/status`, `/proposals`, `/design`, `/review/terms/core`, `/owner/key`, `/orsd`, `/orsd/<n>`, `/cqs`,
+  `/cqs/CQ-<id>/<n>`, `/design/<id>/<n>`, `/design/<id>/diff?a=<n>&b=<n>`, `/trace`, `/quality`, `/releases`, `/imports`,
+  `/imports/<id>/inventory`, `/jobs/JOB-<hex>`; POST `/example/open`, `/jobs/pipeline`, `/orsd`, `/cqs`, `/design`, `/design/fork`.
+  Everything else, in particular every other `/api/owner/*` route, is refused in main (`path_not_allowed`). Owner decisions
+  (accept ORSD / CQ, approve design / group, enrol) exist only as dedicated IPC handlers that sign with the owner's key.
 - Key file: `$OBAI_OWNER_KEY_FILE` or `~/Library/Application Support/OntologyBuilder/owner-key.json`.
   Smoke mode points it at a non-existent temp path and never calls `sign` or `create`.
+
+## Smoke
+Renders all eight screens (`screens_rendered`, `render_errors`), switches to French, checks the bridge refuses
+`/api/owner/decide`, `/statement`, `/enroll`, `/design/approve` and path-traversal variants, and does one ORSD draft round-trip
+(save via the bridge, expect status `draft`, revision 2). With `OBAI_SMOKE_APPROVALS` the draft round-trip is skipped
+(`draft_roundtrip.skipped`): a new ORSD draft would move the accepted-ORSD basis the example design was built on, and the signed
+chain accepts the latest ORSD revision. In that mode the screens are rendered again after the pipeline has run, so releases,
+quality and trace are drawn with real data (`approvals.after_chain_screens`). Smoke never calls `sign` unless the stand-in
+helper is given.
 
 ## Not verified by automation
 The real Secure Enclave prompts, key creation, enrolment and approvals (owner only). Manual check:
 1. `scripts/setup.sh` (builds the helper), then `npm start`; click "Open example".
 2. Owner key card: click "Create owner key" (no prompt). This Mac's fingerprint appears.
 3. Click "Enrol this Mac's key": Touch ID; the enrolled fingerprint appears and "Match" says yes.
-4. Click "Approve design (Touch ID)"; cancel once (error `owner_cancelled`, nothing changes), then approve.
-5. Click "Approve group (Touch ID)"; the table empties.
-6. Click "Build, check, release"; the verify result should show signatures checked 2 / valid 2.
+4. Requirements: edit a text in EN and FR side by side, "Save draft": a new revision appears as draft, with the note that
+   drafts are unused until accepted. "Accept revision N" (Touch ID); do the same for the CQ (edit the question, scenarios JSON
+   with a deliberate syntax error should be refused before saving).
+5. Design: view a revision, change the title, "Save as new draft revision", compare the two revisions, then
+   "Approve design (Touch ID)"; cancel once (error `owner_cancelled`, nothing changes), then approve.
+6. Build / Review: "Approve group (Touch ID)"; the table empties.
+7. Overview or Publish: "Build, check, release"; Quality shows the gate and trace; the verify result lists the signatures
+   checked and valid, and Publish shows the release with its approvals.
+8. Keyboard: Tab to the navigation, move with the arrow keys, Enter opens a screen; all buttons and fields are reachable by Tab.
 Packaging, signing, and notarization are out of scope.

@@ -71,3 +71,17 @@ def test_stdio_round_trip(tmp_path):
     sources = json.loads(replies[1]["result"]["content"][0]["text"])
     assert [s["source_id"] for s in sources] == ["SRC-001", "SRC-002"]
     assert "origin" not in sources[0] and "CANARY" not in r.stdout
+
+
+def test_agent_can_propose_a_term_but_it_stays_proposed(tmp_path):
+    svc = build_demo(tmp_path / "p", approve=False, fixture=False)
+    srv = McpServer(str(svc.store.root))
+    payload = {"kind": "class", "name": "SkillCatalogue", "labels": {"en": "skill catalogue", "fr": "catalogue"},
+               "definitions": {"en": "A collection of skills.", "fr": "Une collection de compétences."},
+               "parent": "https://example.org/obuv/Artifact"}
+    err, res = call(srv, "propose_term", {"payload": payload, "evidence": [{"source": "SRC-001", "block": 2}]})
+    assert not err and res["status"] == "proposed"
+    st = {s["name"]: s for s in svc.proposal_states()}
+    assert st["SkillCatalogue"]["status"] == "proposed" and st["SkillCatalogue"]["term_id"] is None
+    err, inv = call(srv, "inspect_import", {"import_id": "obuv"})
+    assert not err and inv["counts"]["classes"] == 2

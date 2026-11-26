@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.14 — 2026-11-26 — Increment B round 2, item 7: editing screens (checkpoint 2)
+- Shell: eight screens (Overview, Requirements with ORSD and CQ editors EN|FR side by side, Sources, Design with fork and diff, Build/Review, Quality with gate, CQ results and trace matrix, Publish, Settings); owner decisions only through signing IPC (accept ORSD, accept CQ, approve design, approve group, enrol); bridge allowlist extended with tight patterns, every other `/api/owner/` route refused. Renderer split into modules; 235 i18n keys in sync.
+- Smoke: renders all screens, French render, ORSD draft round-trip, refusal of owner routes; approvals smoke re-renders every screen after the signed chain.
+- Packaging spike collects pyshacl; the frozen engine runs SHACL and reports ROBOT checks not_run.
+- MCP tests for `propose_term` and `inspect_import`; AGENTS.md and README updated; handoff `docs/handoff/increment-B-checkpoint-2.md`.
+
 ## 0.1.13 — 2026-11-26 — Increment B round 2, item 6: editing API
 - HTTP: `POST /api/orsd` and `POST /api/cqs` (draft revisions), `GET /api/orsd/{rev}`, `GET /api/cqs/{id}/{rev}`, `GET /api/design/{id}/{rev}`, `POST /api/design`, `POST /api/design/fork` (revision + patch, null removes a key), `GET /api/design/{id}/diff`, `GET /api/trace`, `GET /api/quality`, `GET /api/releases`.
 - CLI: `obai design diff ID A B`, `obai design fork ID --revision N --patch FILE`, `obai trace`.
