@@ -127,6 +127,11 @@ def cmd_design(args):
         return svc.submit_design(yaml.safe_load(Path(args.file).read_text(encoding="utf-8")), **_w(args, svc))
     if args.action == "list":
         return svc.design_revisions()
+    if args.action == "diff":
+        return svc.design_diff(args.id, args.a, args.b)
+    if args.action == "fork":
+        patch = yaml.safe_load(Path(args.patch).read_text(encoding="utf-8")) if args.patch else {}
+        return svc.fork_design(args.id, args.revision, patch, **_w(args, svc))
     if args.action == "export":
         revs = [d for d in svc.design_revisions() if d["design"] == args.id]
         d = revs[-1] if args.revision is None else next(x for x in revs if x["revision"] == args.revision)
@@ -246,6 +251,10 @@ def cmd_owner(args):
                    public_key=local["public_key"], origin=f"{local.get('origin', 'undeclared')} (reported by helper)")
 
 
+def cmd_trace(args):
+    return _svc(args).trace_matrix()
+
+
 def cmd_build(args):
     return _svc(args).build()
 
@@ -330,8 +339,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_source)
 
     p = sub.add_parser("design")
-    p.add_argument("action", choices=["submit", "list", "export", "approve"])
-    p.add_argument("id", nargs="?", help="design ID (export/approve) or YAML file (submit)")
+    p.add_argument("action", choices=["submit", "list", "export", "approve", "diff", "fork"])
+    p.add_argument("id", nargs="?", help="design ID (export/approve/diff/fork) or YAML file (submit)")
+    p.add_argument("a", nargs="?", type=int, help="diff: from revision")
+    p.add_argument("b", nargs="?", type=int, help="diff: to revision")
+    p.add_argument("--patch", help="fork: YAML patch applied to --revision (null removes a key)")
     p.add_argument("--revision", type=int)
     p.add_argument("--rationale")
     p.set_defaults(fn=lambda a: cmd_design(_alias(a, "file", "id")))
@@ -388,6 +400,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["create-key", "enroll", "show", "self-test"])
     p.set_defaults(fn=cmd_owner)
 
+    sub.add_parser("trace", help="trace matrix: requirement → use case → decision → CQ/check → status").set_defaults(
+        fn=cmd_trace)
     sub.add_parser("build").set_defaults(fn=cmd_build)
     sub.add_parser("check").set_defaults(fn=cmd_check)
 

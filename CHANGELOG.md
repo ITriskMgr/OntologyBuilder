@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.13 — 2026-11-26 — Increment B round 2, item 6: editing API
+- HTTP: `POST /api/orsd` and `POST /api/cqs` (draft revisions), `GET /api/orsd/{rev}`, `GET /api/cqs/{id}/{rev}`, `GET /api/design/{id}/{rev}`, `POST /api/design`, `POST /api/design/fork` (revision + patch, null removes a key), `GET /api/design/{id}/diff`, `GET /api/trace`, `GET /api/quality`, `GET /api/releases`.
+- CLI: `obai design diff ID A B`, `obai design fork ID --revision N --patch FILE`, `obai trace`.
+- Trace matrix: requirement → use cases → design decisions → CQs/checks → acceptance and latest test status, with findings (item, consequence, action) for missing links.
+
 ## 0.1.12 — 2026-11-26 — Increment B round 2, item 5: extension mode (B exit criterion)
 - `obai baseline add|inspect`: a baseline is a pinned, read-only dependency (role `baseline`) with its own queries, fixtures and expected answers pinned beside it; the inventory lists IRIs, counts, import closure, constructs the table model cannot round-trip (they make it an unowned module that is never regenerated) and downstream queries.
 - QA-BASELINE-01: the baseline's own queries are rerun against baseline + extension; a changed answer fails only this check.

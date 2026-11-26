@@ -82,6 +82,76 @@ def create_app(state: EngineState) -> FastAPI:
         return {"latest": latest, "accepted": svc.accepted_orsd(), "revisions": svc.orsd_revisions(),
                 "findings": svc._orsd_findings(latest or {})}
 
+    @app.post("/api/orsd")
+    async def save_orsd(request: Request):
+        b = await request.json()
+        return state.svc().save_orsd(b["orsd"], request_id=b["request_id"], expected_revision=b.get("expected_revision"))
+
+    @app.get("/api/orsd/{revision}")
+    def orsd_revision(revision: int):
+        svc = state.svc()
+        d = svc.store.read_yaml(f"requirements/orsd/r{revision}.yaml")
+        if d is None:
+            raise ObaiError("not_found", f"no ORSD revision {revision}")
+        st = next(r for r in svc.orsd_revisions() if r["revision"] == revision)
+        return {"orsd": d, **st, "findings": svc._orsd_findings(d)}
+
+    @app.post("/api/cqs")
+    async def save_cq(request: Request):
+        b = await request.json()
+        return state.svc().save_cq(b["cq"], b["query"], b.get("fixtures", {}), request_id=b["request_id"],
+                                   expected_revision=b.get("expected_revision"))
+
+    @app.get("/api/cqs/{cq_id}/{revision}")
+    def cq_revision(cq_id: str, revision: int):
+        svc = state.svc()
+        c = svc._cq_content(cq_id, revision)
+        if c is None:
+            raise ObaiError("not_found", f"no {cq_id} revision {revision}")
+        st = next(r for r in svc.cq_revisions(cq_id) if r["revision"] == revision)
+        return {**c, "status": st["status"]}
+
+    @app.get("/api/design/{design_id}/diff")
+    def design_diff(design_id: str, a: int, b: int):
+        return state.svc().design_diff(design_id, a, b)
+
+    @app.get("/api/design/{design_id}/{revision}")
+    def design_revision(design_id: str, revision: int):
+        return state.svc().design_content(design_id, revision)
+
+    @app.post("/api/design")
+    async def submit_design(request: Request):
+        b = await request.json()
+        return state.svc().submit_design(b["design"], request_id=b["request_id"],
+                                         expected_revision=b.get("expected_revision"))
+
+    @app.post("/api/design/fork")
+    async def fork_design(request: Request):
+        b = await request.json()
+        return state.svc().fork_design(b["design"], int(b["from_revision"]), b.get("patch", {}),
+                                       request_id=b["request_id"], expected_revision=b.get("expected_revision"))
+
+    @app.get("/api/trace")
+    def trace():
+        return state.svc().trace_matrix()
+
+    @app.get("/api/quality")
+    def quality_report():
+        return state.svc().store.read_yaml("reports/quality.json") or {"checks": None, "note": "run the pipeline first"}
+
+    @app.get("/api/releases")
+    def releases():
+        import json as _json
+        svc = state.svc()
+        out = []
+        for v in svc.releases():
+            m = _json.loads(svc.store.read_bytes(f"releases/{v}/manifest.json"))
+            comp = svc.store.read_yaml(f"releases/{v}/compatibility.json")
+            out.append({"version": v, "parent": m.get("parent_release"), "graph_digest": m["graph_digest"],
+                        "compatibility": m.get("compatibility"), "changes": (comp or {}).get("changes", []),
+                        "quality": m["quality"].get("checks"), "approvals": m["approvals"]})
+        return out
+
     @app.get("/api/cqs")
     def cqs():
         svc = state.svc()

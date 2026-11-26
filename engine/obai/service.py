@@ -24,6 +24,7 @@ from . import sources as S
 from . import ownerkey
 from .authority import AUTHORITY_FIXTURE, AUTHORITY_SIGNED
 from .governance import GovernanceMixin
+from .editing import EditingMixin
 from .imports import ImportsMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
@@ -74,7 +75,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-class ApplicationService(GovernanceMixin, ImportsMixin):
+class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
@@ -195,7 +196,8 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
     # ======================================================================
     # design (ODS)
     # ======================================================================
-    def submit_design(self, design: dict, *, request_id: str, expected_revision: int | None = None) -> dict:
+    def submit_design(self, design: dict, *, parent: str | None = None, request_id: str,
+                      expected_revision: int | None = None) -> dict:
         orsd = self.orsd()
         if orsd is None:
             raise ObaiError("missing_dependency", "save an ORSD before submitting a design")
@@ -209,7 +211,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin):
             revs = [int(Path(p).stem.split("@")[1]) for p in existing if Path(p).stem.startswith(did + "@")]
             rev = max(revs) + 1 if revs else 1
             data = dict(design)
-            data.update({"revision": rev, "parent": f"{did}@{rev - 1}" if rev > 1 else None,
+            data.update({"revision": rev, "parent": parent or (f"{did}@{rev - 1}" if rev > 1 else None),
                          "orsd": {"revision": orsd["revision"], "digest": digest(orsd)},
                          "corpus": {"digest": self.corpus_digest()}, "profile": self.config()["profile"],
                          "imports": self.lock_snapshot()})
