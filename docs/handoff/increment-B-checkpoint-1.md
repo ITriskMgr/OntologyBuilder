@@ -4,6 +4,8 @@
 
 Scope agreed on 2026-11-26: the owner-key fix for BACKLOG 9 (Secure Enclave key, user presence = Touch ID or login password), the packaging spike, and a read/propose-only MCP server, then stop for this checkpoint. The rest of B (reasoner/SHACL via Java, ORSD and design editing, import locks, extension mode) waits for a short decision round.
 
+> **Superseded in part by `increment-B-checkpoint-2.md` (0.1.8–0.1.15):** BACKLOG 16 (replay) is fixed by the event hash chain. Owner decisions now also include accepting the ORSD and each CQ, so a full flow has 4 signed decisions, not 2. The §5 click-through steps are replaced by checkpoint 2 §6.
+
 ## 0. Read first: what has not been proven
 - **Real Secure Enclave signing: verified by the owner on 2026-11-26.** `obai owner self-test` returned `"ok": true`, with `signature_verified: true`, `tampered_message_rejected: true` and `origin: secure-enclave`. The throw-away key was deleted and the owner key was not used. Still not exercised with your real key: enrolment and approvals in the app or in `demo.sh --interactive`. Those paths are tested end to end only with the software stand-in signer, so §5 steps 2–5 remain.
 - **Enrolment is trust-on-first-use (BACKLOG 11).** On a project with no enrolled key, an agent can enrol a key it controls and approve. Enrol your key as soon as a project exists, and check the fingerprint.

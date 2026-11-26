@@ -385,7 +385,7 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   if (!step("group_approved", await approveGroup({ group: "terms/core", members: v.members, design_digest: v.design.digest }))) return out;
   const job = await engineCall("POST", "/api/jobs/pipeline");
   let j: any = null;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 600; i++) { // up to 60 s: the pipeline runs the full gate (two ROBOT passes)
     j = await engineCall("GET", `/api/jobs/${job.job}`);
     if (j.state !== "running") break;
     await new Promise((res) => setTimeout(res, 100));

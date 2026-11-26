@@ -1,6 +1,6 @@
 # Increment B — checkpoint 2 (rest of B)
 
-**Version 0.1.14 · 2026-11-26 · local commits only (nothing pushed, no tag, no paid model run)**
+**Version 0.1.15 · 2026-11-26 · local commits only (nothing pushed, no tag, no paid model run)**
 
 Decisions taken on 2026-11-26:
 - ROBOT 1.9.11 runs on the installed Java 17, and its download was approved.
@@ -10,14 +10,20 @@ Decisions taken on 2026-11-26:
 - Accepting an ORSD or CQ revision is a signed owner decision.
 
 ## 0. Read first
-- **Spec exit criterion B: met.** An approved additive module loads beside an unchanged, pinned baseline. It reuses a baseline IRI, and the baseline's own query keeps its answer (QA-BASELINE-01). Positive and targeted negative fixtures give the expected diagnostics: one injected defect per check, and exactly that check fires. All of this runs in tests and in `check.sh` with network access denied.
+- **Spec exit criterion B: met.** An approved additive module loads beside an unchanged, pinned baseline. It reuses a baseline IRI, and the baseline's own query keeps its answer (QA-BASELINE-01). Positive and targeted negative fixtures give the expected diagnostics: one injected defect per check, and exactly that check fires. These run in pytest and in `check.sh`. Network access is denied only for the demo scripts (`sandbox-exec`); the injected-defect tests run in plain pytest. The extension module and the demo releases were approved by the **scripted fixture owner**, not by you.
 - **Still not exercised with your real key:** enrolment, ORSD/CQ acceptance, design and group approval in the app and in `demo.sh --interactive`. These paths run end to end only with the software stand-in signer. A real Secure Enclave signature itself is verified (your self-test, 0.1.7).
 - **Open limits:**
   - BACKLOG 11: enrolment is trust-on-first-use.
-  - BACKLOG 17: event truncation before the first release is not detected.
+  - BACKLOG 17: event truncation before the first release is not detected. After a release it is detected only while that release folder is intact.
   - BACKLOG 19: hand-written shapes are not owner-bound.
   - BACKLOG 21: the compatibility analysis covers asserted changes only.
   - BACKLOG 20: the packaged app has no ROBOT or JRE, so its reasoner checks report `not_run`.
+
+## 0b. Review findings fixed in 0.1.15 (before this report)
+- **Path traversal (serious):** a CQ or design ID such as `../../../x` in a request body wrote files outside the project folder. That could happen through the CLI, the API, MCP, and the new screens, which forward those bodies. Now every store read and write must resolve inside the project root. IDs that become path segments must match `[A-Za-z0-9][A-Za-z0-9_-]{0,39}`, and fixture names and import versions are checked. `tests/test_hardening.py`.
+- **Baseline oracle not owner-bound:** editing a baseline's expected answer together with its lock checksum went unnoticed. The design's lock snapshot now includes a digest of the companion files, so the approval binds them, and the build stops.
+- **ORSD drift:** accepting a new ORSD after the design was approved let a release pair ORSD r2 with a design built on r1. QA-REQ-01 now fails until a design built on the accepted ORSD is approved.
+- Design revisions sort numerically (`@10` after `@2`). Pipeline poll windows widened to 60 s.
 
 ## 1. What changed
 | Item | Version | Result |
@@ -42,8 +48,8 @@ scripts/package-spike.sh    # unsigned .app with the frozen engine
 
 ## 3. Results
 - `scripts/check.sh` in the repo passes. It runs:
-  - 85 engine tests;
-  - the sandboxed offline demos producing 0.1.0, 0.2.0, 0.3.0 and the extension release, all five bundles verified;
+  - 90 engine tests;
+  - the sandboxed offline demos producing 0.1.0, 0.2.0, 0.3.0 and the extension release, all four bundles verified;
   - the example-sources-untouched check;
   - the Electron smoke: 8 screens rendered, FR render, ORSD draft round-trip, owner routes refused;
   - the approvals smoke: enrol, ORSD, CQ, design, group and pipeline, 4 of 4 signatures, all 8 screens re-rendered with real data.
@@ -52,15 +58,16 @@ scripts/package-spike.sh    # unsigned .app with the frozen engine
 - The frozen engine runs the gate with SHACL passing and the four ROBOT checks `not_run`, so a release from the packaged app is blocked until D (BACKLOG 20).
 - Every gate check passes on the demo and extension projects with real ROBOT 1.9.11 on Zulu 17.
 
-### 3a. Fresh clone (commit 0.1.14)
-`scripts/check.sh` alone in a new clone passes. It ran `setup.sh`, which downloaded robot.jar 1.9.11 and verified its SHA-256 against `tools/robot.lock`. Then 85 tests, the sandboxed demos, verification of all bundles, the untouched-sources check and both Electron smokes passed. `git status` in the clone afterwards: clean.
+### 3a. Fresh clone
+`scripts/check.sh` alone in a new clone (commit 0.1.15) passes, with 90 tests. All four release bundles (0.1.0, 0.2.0, 0.3.0 and the extension's 0.1.0) are **byte-identical** to the ones built in the working repo. It ran `setup.sh`, which downloaded robot.jar 1.9.11 and verified its SHA-256 against `tools/robot.lock`. Then the tests, the sandboxed demos, verification of all four bundles, the untouched-sources check and both Electron smokes passed. `git status` in the clone afterwards: clean.
 
 ## 4. Evidence: real, simulated, pending
 | Claim | Evidence | Kind |
 |---|---|---|
 | A replayed old approval, an inserted earlier enrolment, or an in-place edit of an accepted CQ breaks verification and stops the build | `tests/test_chain.py` | real |
 | Swapping rows in `src/ids.tsv` doesn't change any IRI | `test_swapping_id_rows_does_not_change_iris` | real |
-| Truncation after a release blocks the next release | `test_truncation_after_a_release_blocks_the_next_release` | real |
+| Truncation after a release blocks the next release (while that release folder is intact) | `test_truncation_after_a_release_blocks_the_next_release` | real |
+| IDs and paths cannot leave the project; a forged baseline answer plus lock is caught; ORSD drift blocks the release | `tests/test_hardening.py` | real |
 | Truncation before the first release is not detected | `test_limit_17_…` | real (known limit) |
 | A draft oracle edit leaves checks and the release unchanged | `test_draft_oracle_edit_does_not_change_checks_or_release` | real |
 | A decision prepared against an old chain head gives a conflict | `test_stale_prev_is_a_conflict_not_a_silent_success` | real |

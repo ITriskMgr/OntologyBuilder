@@ -25,3 +25,7 @@ Findings and deferred work. Numbered; never renumber.
 | 19 | Hand-written SHACL shapes (`shapes/*.ttl`) are plain files: an agent could weaken or delete one and a release would pass. Bind them to an owner decision (e.g. part of the accepted design or a signed shapes revision). | Increment B round 2 | open |
 | 20 | The frozen engine in the packaged app has no robot.jar or JRE, so its reasoner and profile checks report not_run until increment D bundles them. | Increment B round 2 | open (D) |
 | 21 | Compatibility analysis covers asserted changes and consumer queries only; inferred changes (reasoner diff) and tighter shapes are not analysed yet. | Increment B round 2 | open |
+| 22 | Path traversal through IDs in request bodies (files written outside the project). Fixed in 0.1.15: store confines every path to the project root; path-bearing IDs validated. | Checkpoint 2 review | fixed |
+| 23 | Baseline companion files (expected answers) were not bound by the design approval. Fixed in 0.1.15 (companion digest in the lock snapshot). | Checkpoint 2 review | fixed |
+| 24 | A newly accepted ORSD could be released with a design approved on the previous ORSD. Fixed in 0.1.15 (QA-REQ-01). | Checkpoint 2 review | fixed |
+| 25 | Screens: no per-source list route; CQ save/accept, design fork/diff and JSON validation from the screens are not exercised by any automated run. | Checkpoint 2 | open |

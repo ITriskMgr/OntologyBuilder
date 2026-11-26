@@ -28,7 +28,7 @@ from .editing import EditingMixin
 from .imports import ImportsMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
-from .util import (Clock, FixedClock, ObaiError, digest, dump_yaml, load_yaml, pretty_json, sha256_bytes,
+from .util import (Clock, FixedClock, ObaiError, check_id, digest, dump_yaml, load_yaml, pretty_json, sha256_bytes,
                    sha256_file)
 
 OWL = "http://www.w3.org/2002/07/owl#"
@@ -201,7 +201,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin):
         orsd = self.orsd()
         if orsd is None:
             raise ObaiError("missing_dependency", "save an ORSD before submitting a design")
-        did = design["id"]
+        did = check_id(design.get("id"), "design id")
         for key in ("sections", "decisions", "trace"):
             if key not in design:
                 raise ObaiError("schema_validation", f"design needs {key}")
@@ -245,7 +245,9 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin):
     def design_revisions(self) -> list[dict]:
         out = []
         events = self.valid_events()
-        for p in self.store.list("design/revisions", ".yaml"):
+        files = self.store.list("design/revisions", ".yaml")
+        files.sort(key=lambda p: (Path(p).stem.split("@")[0], int(Path(p).stem.split("@")[1])))
+        for p in files:
             d = self.store.read_yaml(p)
             dg = digest(d)
             approved = any(e["type"] == "design.approve" and e["design"]["digest"] == dg for e in events)
@@ -420,6 +422,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin):
         allowed = {"labels", "definitions", "translation", "domain", "range", "parent"}
         if not set(changes) <= allowed:
             raise ObaiError("unsupported_construct", f"increment A can revise only {sorted(allowed)}")
+        check_id(pid, "proposal id")
         prop = self.store.read_yaml(f"src/proposals/{pid}.yaml")
         if prop is None:
             raise ObaiError("not_found", f"no proposal {pid}")
@@ -660,6 +663,14 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin):
                   "orsd_accepted": acc["revision"] if acc else None, "cq_status": self.cq_status()}
         if acc is None:
             report["ok"] = False
+        design = self.approved_design()
+        if acc is not None and design is not None:
+            d = self.store.read_yaml(f"design/revisions/{design['design']}@{design['revision']}.yaml")
+            if d["orsd"]["digest"] != digest(acc):
+                report["design_orsd_mismatch"] = (f"the approved design {design['design']}@{design['revision']} builds on "
+                                                  f"ORSD r{d['orsd']['revision']}, but the accepted ORSD is "
+                                                  f"r{acc['revision']}; approve a design revision built on it")
+                report["ok"] = False
         for st in report["cq_status"]:
             if st["accepted_revision"] is None:
                 report["ok"] = False  # an unaccepted CQ cannot serve as a test oracle

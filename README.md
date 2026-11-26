@@ -23,5 +23,5 @@ The demo data is **synthetic** (original EN/FR text in `examples/dependency-demo
 ## Documents
 - `AGENTS.md` — rules for anyone (human or agent) changing the code.
 - `docs/spec/` — product specification (rev 0.2) with the owner's 0.1 baseline.
-- `docs/handoff/increment-A.md` — what increment A delivers, evidence, limits and the proposed increment B.
+- `docs/handoff/increment-A.md`, `increment-B-checkpoint-1.md`, `increment-B-checkpoint-2.md` — what each round delivered, evidence (real, simulated, pending), limits and the next round.
 - `CHANGELOG.md`, `BACKLOG.md`.

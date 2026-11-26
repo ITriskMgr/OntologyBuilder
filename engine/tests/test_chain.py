@@ -111,7 +111,8 @@ def test_draft_oracle_edit_does_not_change_checks_or_release(tmp_path):
     assert [s["status"] for s in after["cqs"][0]["scenarios"]] == [s["status"] for s in before["cqs"][0]["scenarios"]]
     assert after["cqs"][0]["revision"] == 1 and after["cq_status"][0]["pending_draft"] is True
     rel = svc.prepare_release()
-    assert "skillS_release1\"]]" not in (svc.store.path(rel["path"]) / "expected/CQ-001.json").read_text()
+    from pathlib import Path
+    assert "skillS_release1\"]]" not in (Path(rel["path"]) / "expected/CQ-001.json").read_text()
 
 
 def test_editing_an_accepted_cq_in_place_stops_the_build(tmp_path):

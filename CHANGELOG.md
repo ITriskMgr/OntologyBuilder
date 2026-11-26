@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.15 — 2026-11-26 — Checkpoint 2 review fixes
+- Store: every read and write path must resolve inside the project root; IDs used as path segments (CQ, design, proposal) must match `[A-Za-z0-9][A-Za-z0-9_-]{0,39}`; fixture names and import versions validated (BACKLOG 22: a crafted CQ or design ID could write outside the project).
+- Design lock snapshots include a digest of baseline companion files, so the approval binds a baseline's expected answers (BACKLOG 23).
+- QA-REQ-01 fails when the approved design was built on an ORSD other than the accepted one (BACKLOG 24).
+- Design revisions sort numerically; pipeline poll windows 60 s; handoff wording corrected; checkpoint 1 marked superseded.
+
 ## 0.1.14 — 2026-11-26 — Increment B round 2, item 7: editing screens (checkpoint 2)
 - Shell: eight screens (Overview, Requirements with ORSD and CQ editors EN|FR side by side, Sources, Design with fork and diff, Build/Review, Quality with gate, CQ results and trace matrix, Publish, Settings); owner decisions only through signing IPC (accept ORSD, accept CQ, approve design, approve group, enrol); bridge allowlist extended with tight patterns, every other `/api/owner/` route refused. Renderer split into modules; 235 i18n keys in sync.
 - Smoke: renders all screens, French render, ORSD draft round-trip, refusal of owner routes; approvals smoke re-renders every screen after the signed chain.
@@ -16,7 +22,7 @@
 - QA-BASELINE-01: the baseline's own queries are rerun against baseline + extension; a changed answer fails only this check.
 - `propose_term` (`obai proposal add`, `POST /api/proposals`, MCP `propose_term`): author a proposal directly with source-block evidence; it stays proposed until the owner approves. MCP also gets `inspect_import`.
 - Extension terms reuse baseline IRIs (here `skillcat:SC_0000002`); reusing an undeclared IRI, minting in the baseline namespace or a changed baseline companion are refused.
-- `scripts/demo-extension.sh` (synthetic skill-catalogue baseline in `examples/extension-demo/`); `check.sh` now runs the releases and extension demos in the offline sandbox and verifies all five bundles.
+- `scripts/demo-extension.sh` (synthetic skill-catalogue baseline in `examples/extension-demo/`); `check.sh` now runs the releases and extension demos in the offline sandbox and verifies all four bundles.
 
 ## 0.1.11 — 2026-11-26 — Increment B round 2, item 4: oracle kinds, releases 2–3, compatibility
 - CQ oracle kinds: unordered or ordered rows, ASK (boolean), count with an explicit numeric tolerance; a wrong query kind is an execution error.

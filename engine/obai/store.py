@@ -39,9 +39,7 @@ class Transaction:
     def write(self, rel: str, data: bytes | str) -> None:
         if isinstance(data, str):
             data = data.encode("utf-8")
-        rel = str(Path(rel))
-        if rel.startswith("..") or Path(rel).is_absolute():
-            raise ObaiError("policy_denied", f"path escapes project: {rel}")
+        rel = self.store.safe_rel(rel)
         self.files[rel] = data
 
     def write_yaml(self, rel: str, obj: Any) -> None:
@@ -81,9 +79,21 @@ class ProjectStore:
         (root / ".gitignore").write_text(".obai/\nrelease-staging/\nprivate/\nmeta/txn/\n", encoding="utf-8")
         return cls(root)
 
+    # ---------- paths ----------
+    def safe_rel(self, rel: str) -> str:
+        """Every project path is relative, has no '..' or empty segment, and resolves inside the root."""
+        rel = str(rel)
+        parts = Path(rel).parts
+        if not rel or Path(rel).is_absolute() or any(p in ("..", "") for p in parts) or "\x00" in rel:
+            raise ObaiError("policy_denied", f"path escapes the project: {rel!r}")
+        resolved = (self.root / rel).resolve()
+        if resolved != self.root and self.root not in resolved.parents:
+            raise ObaiError("policy_denied", f"path escapes the project: {rel!r}")
+        return str(Path(*parts))
+
     # ---------- reads ----------
     def path(self, rel: str) -> Path:
-        return self.root / rel
+        return self.root / self.safe_rel(rel)
 
     def exists(self, rel: str) -> bool:
         return self.path(rel).exists()

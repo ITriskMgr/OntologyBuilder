@@ -73,3 +73,15 @@ class FixedClock(Clock):
 
     def now(self) -> str:
         return self.value
+
+
+import re as _re
+
+_ID = _re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+
+
+def check_id(value, what: str) -> str:
+    """IDs that become file or path segments: letters, digits, '_' and '-', at most 40 characters."""
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise ObaiError("schema_validation", f"{what} must match [A-Za-z0-9][A-Za-z0-9_-]{{0,39}}: {value!r}")
+    return value

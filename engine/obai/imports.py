@@ -15,7 +15,7 @@ from pathlib import Path
 
 import rdflib
 
-from .util import ObaiError, sha256_bytes
+from .util import ObaiError, digest, sha256_bytes
 
 LOCK = "imports/lock.yaml"
 OWL = rdflib.OWL
@@ -34,6 +34,8 @@ class ImportsMixin:
             raise ObaiError("schema_validation", "role must be import or baseline")
         if not re.fullmatch(r"[a-z][a-z0-9-]{1,30}", import_id):
             raise ObaiError("schema_validation", "import id: lowercase letters, digits and hyphens")
+        if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,31}", str(version)) or ".." in str(version):
+            raise ObaiError("schema_validation", "version: letters, digits, '.', '+' and '-' only")
         src = Path(path).resolve()
         if not src.is_file():
             raise ObaiError("not_found", f"no file {path}")
@@ -77,7 +79,8 @@ class ImportsMixin:
 
     def lock_snapshot(self) -> list[dict]:
         """What a design records (and its approval binds)."""
-        return [{k: e[k] for k in ("id", "version", "role", "version_iri", "sha256")} for e in self.lock()]
+        return [{**{k: e[k] for k in ("id", "version", "role", "version_iri", "sha256")},
+                 "companions_digest": digest(e.get("companions", []))} for e in self.lock()]
 
     def locked_import_texts(self) -> list[str]:
         return [self.store.read_bytes(e["file"]).decode("utf-8") for e in self.lock()
@@ -96,8 +99,9 @@ class ImportsMixin:
         design = self.approved_design()
         if design is not None:
             d = self.store.read_yaml(f"design/revisions/{design['design']}@{design['revision']}.yaml")
-            want = {(i["id"], i["version"], i["sha256"]) for i in d.get("imports", [])}
-            have = {(e["id"], e["version"], e["sha256"]) for e in self.lock()}
+            want = {(i["id"], i["version"], i["sha256"], i.get("companions_digest", digest([])))
+                    for i in d.get("imports", [])}
+            have = {(e["id"], e["version"], e["sha256"], digest(e.get("companions", []))) for e in self.lock()}
             for i in sorted(have - want):
                 out.append(f"{i[0]} {i[1]}: locked but not in the approved design (approve a design that includes it)")
             for i in sorted(want - have):

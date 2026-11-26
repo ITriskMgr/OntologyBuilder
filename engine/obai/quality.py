@@ -177,6 +177,8 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
         req_items.append("ORSD has no accepted revision")
     req_items += [f"{s['cq']} has no accepted revision" for s in cq_report.get("cq_status", [])
                   if s["accepted_revision"] is None]
+    if cq_report.get("design_orsd_mismatch"):
+        req_items.append(cq_report["design_orsd_mismatch"])
     checks.append(result("QA-REQ-01", "fail" if req_items else "pass", "", req_items))
     cq_items = [f"{c['cq']}/{s['scenario']}: expected {s['expected_status']}, got {s['status']}"
                 for c in cq_report.get("cqs", []) for s in c["scenarios"] if not s["check_ok"]]

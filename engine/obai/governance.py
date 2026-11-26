@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import ownerkey
 from .authority import AUTHORITY_FIXTURE, AUTHORITY_SIGNED, require_owner
-from .util import ObaiError, digest, sha256_bytes
+from .util import ObaiError, check_id, digest, sha256_bytes
 
 EVENTS_DIR = "reviews/events"
 GENESIS = "genesis"
@@ -372,13 +372,14 @@ class GovernanceMixin:
     def save_cq(self, cq: dict, query_template: str, fixtures: dict[str, str], *, request_id: str,
                 expected_revision: int | None = None) -> dict:
         """Save a draft CQ revision: question, oracle, scenarios, bindings, query and fixtures."""
-        cid = cq["id"]
+        cid = check_id(cq.get("id"), "CQ id")
         for key in ("question", "oracle", "scenarios", "bindings"):
             if key not in cq:
                 raise ObaiError("schema_validation", f"CQ needs {key}")
         for name in fixtures:
-            if "/" in name or name.startswith("."):
-                raise ObaiError("schema_validation", f"bad fixture name {name}")
+            if not isinstance(name, str) or not __import__("re").fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", name) \
+                    or ".." in name:
+                raise ObaiError("schema_validation", f"bad fixture name {name!r}")
 
         def fn(tx):
             revs = self._cq_revision_numbers(cid)
@@ -411,6 +412,7 @@ class GovernanceMixin:
         return sorted(int(p.name[1:]) for p in d.iterdir() if p.is_dir() and p.name[1:].isdigit())
 
     def _cq_content(self, cid: str, rev: int) -> dict | None:
+        check_id(cid, "CQ id")
         base = self.store.path(f"{CQ_DIR}/{cid}/r{rev}")
         if not (base / "cq.yaml").exists():
             return None

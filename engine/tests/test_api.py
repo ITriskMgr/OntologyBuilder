@@ -121,7 +121,7 @@ def test_pipeline_job_builds_checks_releases_and_verifies_signatures(tmp_path):
     assert decide(c, key, "design", "d", **design_params(c)).status_code == 200
     assert decide(c, key, "group", "g", **group_params(c)).status_code == 200
     jid = c.post("/api/jobs/pipeline").json()["job"]
-    for _ in range(100):
+    for _ in range(600):  # up to 60 s: the pipeline runs the full gate twice
         job = c.get(f"/api/jobs/{jid}").json()
         if job["state"] != "running":
             break

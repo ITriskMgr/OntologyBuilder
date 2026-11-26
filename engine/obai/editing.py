@@ -31,6 +31,8 @@ def _by_id(items, key="id"):
 class EditingMixin:
     # ------------------------------------------------------------------ design
     def design_content(self, design_id: str, revision: int) -> dict:
+        from .util import check_id
+        check_id(design_id, "design id")
         d = self.store.read_yaml(f"design/revisions/{design_id}@{int(revision)}.yaml")
         if d is None:
             raise ObaiError("not_found", f"no design {design_id}@{revision}")
