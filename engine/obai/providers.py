@@ -383,9 +383,11 @@ class Provider:
         msg = (d.get("choices") or [{}])[0].get("message", {})
         u = d.get("usage") or {}
         if not (msg.get("content") or "").strip() and (msg.get("reasoning_content") or msg.get("reasoning")):
-            raise ObaiError("schema_validation", f"{self.id} returned only reasoning and no answer: turn the model's "
-                                                 "thinking off or raise its output limit",
-                            {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)})
+            raise ObaiError("unavailable_provider", f"{self.id} returned only reasoning and no answer: pick a model "
+                                                    f"without thinking (obai providers configure {self.id} --model NAME) "
+                                                    "or turn thinking off in the server",
+                            {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0),
+                             "fatal": True})
         return (msg.get("content") or ""), {"input_tokens": u.get("prompt_tokens", 0),
                                             "output_tokens": u.get("completion_tokens", 0)}, d.get("model")
 

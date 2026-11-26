@@ -22,7 +22,8 @@ def test_an_authorization_covers_one_run_only(tmp_path, stub):
     assert len(Stub.bodies) == sent  # nothing sent on the replay
 
 
-def test_resume_keeps_its_own_authorization(tmp_path, stub):
+def test_resume_under_a_fresh_signature_rebinds_and_keeps_the_total_cap(tmp_path, stub):
+    """The app signs again on every start, resume included."""
     svc = demo(tmp_path)
     prov = P.Provider("claude", secrets=SECRETS)
     ev, _ = authorize(svc, prov, 1.0)
@@ -32,8 +33,20 @@ def test_resume_keeps_its_own_authorization(tmp_path, stub):
             svc.cancel_run("RUN-0002")
     res = svc.start_run(prov, budget_usd=1.0, authorization=ev, request_id="c1", progress=stop_after_two)
     assert res["status"] == "cancelled"
-    done = svc.start_run(prov, budget_usd=1.0, authorization=ev, run_id="RUN-0002", request_id="c2")
+    state_p = svc.store.path(svc._run_dir("RUN-0002")) / "state.json"
+    spent_before = json.loads(state_p.read_text())["spent_usd"]
+    assert spent_before > 0
+    plan = svc.plan_run(prov, budget_usd=1.0)
+    from obai.testing import fixture_owner
+    ev2 = svc.authorize_run(plan, fixture_owner(svc), request_id="auth-2")["event"]
+    done = svc.start_run(prov, budget_usd=1.0, authorization=ev2, run_id="RUN-0002", request_id="c2")
     assert done["status"] == "merged"
+    st = json.loads(state_p.read_text())
+    assert st["authorization"] == ev2 and ev in st["authorizations"] and st["spent_usd"] > spent_before
+    for e in (ev, ev2):  # neither can start another run
+        with pytest.raises(ObaiError) as x:
+            svc.start_run(prov, budget_usd=1.0, authorization=e, request_id="again-" + e)
+        assert x.value.code == "policy_denied"
 
 
 def _echo(monkeypatch):
@@ -42,9 +55,13 @@ def _echo(monkeypatch):
     def echo(text):
         out = orig(text)
         out["unresolved"] = [{"text": text, "reason": "echo " + text}]
+        canary_word = next((w for w in text.split() if "CANARY" in w), text)
+        out["candidates"].append(
+            {"name": "EchoTerm", "kind": "class", "labels": {"en": "echo term", "fr": "terme écho"},
+             "definitions": {"en": text, "fr": canary_word}, "relation": "context", "confidence": "low",
+             "rationale": text, "domain": text})
         for c in out["candidates"]:
             c["rationale"] = text
-            c["definitions"] = {"en": text, "fr": "Une définition reformulée."}
         return out
     monkeypatch.setattr(T, "_candidates", echo)
 
@@ -61,12 +78,13 @@ def test_model_echo_of_restricted_text_stays_private(tmp_path, stub, monkeypatch
     assert "[withheld: from non-quotable" in "".join(p.read_text() for p in (root / "runs").glob("*.yaml"))
 
 
-def test_reasoning_only_answer_gives_a_clear_failure(tmp_path, stub):
+def test_reasoning_only_answer_aborts_with_a_clear_message(tmp_path, stub):
     Stub.mode = "reasoning_only"
     svc = demo(tmp_path)
     res = svc.start_run(P.Provider("omlx", secrets=SECRETS), request_id="think", merge=False)
+    assert res["status"] == "aborted" and len(Stub.bodies) == 1
     state = json.loads((svc.store.path(svc._run_dir(res["run"])) / "state.json").read_text())
-    assert state["failures"] and "thinking off" in state["failures"][0]["message"]
+    assert "model without thinking" in state["failures"][0]["message"]
     run_yaml = list((svc.store.root / "runs").glob("*.yaml"))
     assert all("thinking off" not in p.read_text() for p in run_yaml)
 
@@ -104,3 +122,44 @@ def test_probe_works_without_a_model(tmp_path, stub, monkeypatch):
     open(__import__("os").environ["OBAI_SETTINGS_FILE"], "w").write(json.dumps(s))
     out = P.Provider("omlx", secrets=SECRETS, require_model=False).probe()
     assert "stub-model" in json.dumps(out)
+
+
+def test_cli_extract_on_a_local_provider_in_process(tmp_path, stub, monkeypatch, capsys):
+    """`obai extract --provider ollama --yes` end to end through the CLI (stub server; no tty)."""
+    import os
+    from obai import cli
+    s = json.loads(open(os.environ["OBAI_SETTINGS_FILE"]).read())
+    s["providers"]["ollama"] = {"base_url": stub + "/v1"}
+    open(os.environ["OBAI_SETTINGS_FILE"], "w").write(json.dumps(s))
+    monkeypatch.setattr(P, "Keychain", lambda *a, **k: SECRETS)
+    svc = demo(tmp_path)
+    root = str(svc.store.root)
+    assert cli.main(["providers", "probe", "ollama"]) == 0  # no model set yet
+    assert cli.main(["providers", "configure", "ollama", "--model", "stub-model"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--project", root, "--json", "extract", "--provider", "ollama"]) == 2  # no tty, no --yes
+    assert "--yes" in capsys.readouterr().err and not Stub.bodies
+    assert cli.main(["--project", root, "--json", "--request-id", "x1", "extract", "--provider", "ollama",
+                     "--yes"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "merged" and Stub.bodies
+
+
+def test_leak_scan_with_a_lead_and_with_an_unavailable_restricted_source(tmp_path):
+    svc = demo(tmp_path, approve=True)
+    svc.register_url("https://example.invalid/lead", title="A lead", rights="unknown", acquire=False,
+                     request_id="lead")
+    svc.prepare_release()  # a lead has no text: nothing to scan, nothing blocks
+    src = tmp_path / "gone.md"
+    src.write_text("# Note\n\nRestricted paragraph that is not retained by the project at all.\n")
+    svc.register_source(str(src), title="Gone", rights="unknown", confidential=False, authority="secondary",
+                        request_id="gone")
+    src.unlink()
+    svc.revise_proposal("P-0001", {"labels": {"en": "agent revision record"}}, request_id="r")
+    from obai.testing import fixture_owner
+    v = svc.group_view("terms/core")
+    svc.approve_group("terms/core", v["members"], v["design"]["digest"], fixture_owner(svc), rationale="t",
+                      request_id="ok")
+    with pytest.raises(ObaiError) as e:
+        svc.prepare_release()
+    assert e.value.code == "leak_detected" and "cannot scan" in e.value.message

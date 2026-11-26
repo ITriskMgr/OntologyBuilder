@@ -325,10 +325,9 @@ async function doRun(resume?: string): Promise<void> {
 }
 async function doCancel(): Promise<void> {
   setError(null);
-  const list = (await call("GET", "/api/runs")) ?? [];
-  const running = list.filter((x: any) => x.status === "running");
-  if (!running.length) { setNotice(t("runs.nothing_running")); return; }
-  for (const x of running) await call("POST", `/api/runs/${x.id}/cancel`, {});
+  const rid = runJobState?.run;  // the job knows its run; no guessing
+  if (!rid) { setNotice(t("runs.nothing_running")); return; }
+  await call("POST", `/api/runs/${rid}/cancel`, {});
   setNotice(t("runs.cancel_requested"));
 }
 

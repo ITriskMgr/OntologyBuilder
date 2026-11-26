@@ -146,7 +146,11 @@ class RunsMixin:
             "run": rid, "plan_digest": plan["plan_digest"], "status": "running", "spent_usd": 0.0, "failures": [],
             "authorization": authorization}
         if plan["price"] is not None and state.get("authorization") != authorization:
-            raise ObaiError("policy_denied", f"{rid} was authorized by {state.get('authorization')}, not {authorization}")
+            # resume under a fresh owner signature of the same plan (the app signs again on every start): rebind.
+            # The cap applies to the run's total spend, which carries over in spent_usd.
+            state["authorizations"] = sorted({*state.get("authorizations", []), *([state["authorization"]]
+                                              if state.get("authorization") else [])})
+            state["authorization"] = authorization
         state_p.write_text(json.dumps(state, sort_keys=True))  # claims the authorization for this run
         if state["plan_digest"] != plan["plan_digest"]:
             raise ObaiError("conflict", f"{rid} was planned differently (sources, provider or prompt changed); "
@@ -232,8 +236,10 @@ class RunsMixin:
         cache = self.store.path("private/run-cache")
         for d in sorted(cache.iterdir()) if cache.is_dir() else []:
             st = d / "state.json"
-            if st.exists() and json.loads(st.read_text()).get("authorization") == event_id:
-                return d.name
+            if st.exists():
+                s = json.loads(st.read_text())
+                if s.get("authorization") == event_id or event_id in s.get("authorizations", []):
+                    return d.name
         return None
 
     def cancel_run(self, rid: str) -> dict:

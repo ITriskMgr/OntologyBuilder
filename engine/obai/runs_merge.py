@@ -6,7 +6,7 @@ not merged. An unknown domain/range name is dropped and reported as a finding.
 """
 from __future__ import annotations
 
-from . import sources as S  # noqa: F401
+from . import sources as S
 from .util import sha256_bytes
 
 
@@ -19,6 +19,8 @@ def _copies(text: str, passage_text: str, run: int = 8) -> bool:
     """True when text repeats a run of `run` consecutive words of the passage (verbatim copying)."""
     words = " ".join(text.split()).lower().split(" ")
     hay = " " + " ".join(passage_text.split()).lower() + " "
+    if len(words) < run:  # a short text copies when it appears whole in the passage
+        return len(" ".join(words)) >= 12 and " " + " ".join(words) + " " in hay
     return any(" " + " ".join(words[i:i + run]) + " " in hay for i in range(0, max(0, len(words) - run + 1)))
 
 
@@ -30,7 +32,7 @@ def merge_candidates(svc, tx, responses: list, rid: str) -> dict:
         row, anchor = passage["row"], passage["anchor"]
         # Model free text may echo the passage. For sources that may not be quoted (or are confidential),
         # it stays in the private run cache; tracked files get a hash and a pointer.
-        quotable = row.get("perm_quote") == "yes" and row.get("confidential") != "yes"
+        quotable = row.get("perm_quote") == "yes" and not S.is_confidential(row)
 
         def keep(text: str) -> str:
             if quotable:
@@ -57,7 +59,7 @@ def merge_candidates(svc, tx, responses: list, rid: str) -> dict:
                 if c.get(ref):
                     target = by_name.get(c[ref])
                     if target is None:
-                        findings.append({"candidate": c["name"], "field": ref, "unknown": c[ref],
+                        findings.append({"candidate": c["name"], "field": ref, "unknown": c[ref] if quotable else keep(c[ref]),
                                          "action": "dropped; propose the missing term or set it on review"})
                     else:
                         payload[ref] = target["id"]

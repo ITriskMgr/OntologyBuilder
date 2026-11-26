@@ -1,6 +1,6 @@
 {
   "name": "ontologybuilder-ai-shell",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "private": true,
   "description": "Desktop shell for OntologyBuilder AI (increment A, offline walking skeleton)",
   "main": "out/main.js",

@@ -119,6 +119,10 @@ def validate_rights(rights: str) -> None:
         raise ObaiError("schema_validation", f"rights must be one of {sorted(RIGHTS)}")
 
 
+def is_confidential(row: dict) -> bool:
+    return str(row.get("confidential", "")).strip().lower() in ("yes", "true", "1")
+
+
 def is_restricted(row: dict) -> bool:
     """Restricted sources may never have their text in a public projection."""
     return row.get("perm_redistribute", "no") != "yes" or row.get("confidential") == "yes"

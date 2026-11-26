@@ -777,8 +777,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             if S.is_restricted(r) and r.get("sha256"):
                 try:
                     blocks = self._blocks(r["source_id"], int(r["revision"]))
-                except ObaiError:
-                    blocks = []  # not retained and unavailable: nothing of it can be in a bundle we build
+                except ObaiError as e:  # fail closed: text accepted from it earlier could be in the bundle
+                    raise ObaiError("leak_detected", f"cannot scan for restricted {r['source_id']}: its text is not "
+                                                     f"retained and the original is unavailable ({e.message}); "
+                                                     "restore or re-register it before releasing") from None
                 for b in blocks:
                     if b["kind"] != "paragraph":
                         continue

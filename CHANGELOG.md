@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.21 — 2026-11-26 — Increment C: second review round
+- Resume under a fresh owner signature (the app signs again on every start) rebinds the run to the new authorization; the cap applies to the run's total spend, which carries over; every authorization the run used stays spent.
+- Release leak scan fails closed: a restricted source whose text is not retained and whose original is gone blocks the release ("cannot scan"); URL leads (no text) pass.
+- Echo guard widened: confidentiality read through `sources.is_confidential`; a short definition that appears whole in a non-quotable passage is withheld; unknown domain/range names from such passages are withheld in findings. The echo test now makes the model return a candidate for every passage with the passage as its definition.
+- A reasoning-only answer aborts the run after the first call and says to pick a model without thinking or turn thinking off in the server.
+- The Runs screen cancels the job's own run (no guessing from the run list).
+- In-process CLI test: `obai providers probe ollama` with no model, then `obai extract --provider ollama` refused without a terminal or `--yes`, then merged with `--yes` (stub server).
+
 ## 0.1.20 — 2026-11-26 — Increment C: hardening after the final review
 - A run authorization covers one run. The run claims its authorization event in its private state when it starts; a second run with the same event is refused before anything is sent; resuming the same run keeps working (`tests/test_run_hardening.py`).
 - Model free text from non-quotable or confidential sources (candidate rationale, unresolved text and reason, a definition that copies 8 or more consecutive words of the passage) is replaced in tracked files (`runs/`, `src/proposals/`, `meta/requests/`) by a withheld marker with a hash; the full text stays in `private/run-cache/`. Failure messages are kept out of `runs/RUN-*.yaml` (private run state only). A planted canary echoed by the model now appears only under `private/`.
