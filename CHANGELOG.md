@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4 — 2026-11-26 — Increment B, item 3: MCP server (closes BACKLOG 2)
+- `obai --project DIR mcp`: MCP over stdio (JSON-RPC 2.0, protocol 2025-06-18), hand-written, no new dependency.
+- Tools: project_status, coverage_report, list_sources, list_proposals, get_proposal, search_terms (read); propose_revision (propose); run_checks (validate; rewrites the derived ontology/core.ttl and reports/quality.json); preview_release (preview; writes no release).
+- No tool approves, enrols a key, prepares or publishes a release, or touches Git; asking for one returns policy_denied. Tests also assert the module has no code path to those service calls.
+
 ## 0.1.3 — 2026-11-26 — Increment B, item 1: owner-key signatures (closes BACKLOG 9)
 - `tools/owner-key`: Swift helper that creates a Secure Enclave P-256 key (user presence: Touch ID or password per signature) and signs statements; built by `scripts/setup.sh`.
 - Engine: project schema 2 with `project_id`; `obai owner create-key | enroll | show`; design and group approvals require a signature over a canonical statement (project, design digest, exact members); events are verified on read and build stops on any invalid event; the scripted fixture owner still works on fixture projects only.

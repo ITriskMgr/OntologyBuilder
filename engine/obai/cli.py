@@ -194,6 +194,12 @@ def cmd_index(args):
     return rebuild(_svc(args))
 
 
+def cmd_mcp(args):
+    from .mcp_server import McpServer
+    McpServer(args.project).serve()
+    return None
+
+
 def cmd_serve(args):
     from .api import serve
     serve(workspace=args.workspace, project=args.project_dir, port=args.port, session_from_stdin=args.session_from_stdin)
@@ -283,6 +289,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("index")
     p.add_argument("action", choices=["rebuild"])
     p.set_defaults(fn=cmd_index)
+
+    sub.add_parser("mcp", help="MCP server on stdio for agents: read, propose, validate, preview only").set_defaults(
+        fn=cmd_mcp)
 
     p = sub.add_parser("serve", help="local HTTP API on 127.0.0.1 (used by the Electron shell)")
     p.add_argument("--workspace", required=True)

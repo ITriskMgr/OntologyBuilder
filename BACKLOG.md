@@ -5,7 +5,7 @@ Findings and deferred work. Numbered; never renumber.
 | # | Item | Source | Status |
 |---|---|---|---|
 | 1 | Packaging spike: unsigned .app bundling the Python engine (first item of increment B, full packaging in D). | Grilling Q6 | open |
-| 2 | MCP server (`obai-mcp`) with read/propose/validate/preview only, on the same ApplicationService. | Grilling Q5 | open (B) |
+| 2 | MCP server with read/propose/validate/preview only, on the same ApplicationService. | Grilling Q5 | done in 0.1.4 (`obai mcp`) |
 | 3 | Same-user processes can fake a terminal (`script`, pty) or spawn their own engine with their own owner secret; owner authority stops name/flag/env impersonation, not a hostile same-user process. Consider a signed-helper or Keychain-bound owner key. | Increment A | open |
 | 4 | Term tables (`classes.tsv`, `labels.tsv`) from D5 are not generated yet; proposals + approval events are canonical and the build reads them. Decide in B whether the TSV tables become an authored source or a projection. | Increment A | open |
 | 5 | Only Markdown sources are normalized; SRC-01 formats (PDF, DOCX, HTML, CSV/XLSX, URLs) arrive in C. | Increment A | open |

@@ -24,6 +24,7 @@ OntologyBuilder AI: a local macOS app (Electron shell + Python engine) that turn
 
 ## Commands
 ```bash
+.venv/bin/obai --project DIR mcp   # MCP server for agents (read, propose, validate, preview)
 scripts/setup.sh                 # once, from a clean checkout (network for pip/npm)
 scripts/demo.sh                  # offline demo, scripted fixture owner
 scripts/demo.sh --interactive    # you approve in the terminal
