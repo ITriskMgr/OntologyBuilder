@@ -29,3 +29,4 @@ Findings and deferred work. Numbered; never renumber.
 | 23 | Baseline companion files (expected answers) were not bound by the design approval. Fixed in 0.1.15 (companion digest in the lock snapshot). | Checkpoint 2 review | fixed |
 | 24 | A newly accepted ORSD could be released with a design approved on the previous ORSD. Fixed in 0.1.15 (QA-REQ-01). | Checkpoint 2 review | fixed |
 | 25 | Screens: no per-source list route; CQ save/accept, design fork/diff and JSON validation from the screens are not exercised by any automated run. | Checkpoint 2 | open |
+| 26 | In the owner click-through, two ORSD "Save draft" clicks were recorded as `unchanged` (the content sent matched revision 1). The form save path passes an automated check (FR edit, then revision 2). Need the owner's exact steps to reproduce. | Owner click-through 2026-11-26 | open |

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.16 — 2026-11-26 — Owner click-through recorded
+- The owner ran the full decision flow with the real Secure Enclave key in the desktop app: 5 signed events, release 0.1.0 verified with 4 of 4 signatures, all gate checks passing (handoff §0a).
+- Electron smoke saves the ORSD draft through the form (types into an FR field, clicks Save draft) instead of through the bridge directly; passes. BACKLOG 26 records two click-through saves that came back unchanged.
+
 ## 0.1.15 — 2026-11-26 — Checkpoint 2 review fixes
 - Store: every read and write path must resolve inside the project root; IDs used as path segments (CQ, design, proposal) must match `[A-Za-z0-9][A-Za-z0-9_-]{0,39}`; fixture names and import versions validated (BACKLOG 22: a crafted CQ or design ID could write outside the project).
 - Design lock snapshots include a digest of baseline companion files, so the approval binds a baseline's expected answers (BACKLOG 23).

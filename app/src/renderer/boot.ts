@@ -46,16 +46,27 @@ async function smoke(skipDraft: boolean): Promise<void> {
       // a new ORSD draft would move the accepted-ORSD basis the example design was built on, which the approvals chain needs
       out.draft_roundtrip = { skipped: "approvals chain", ok: true };
     } else {
-      const before = await window.obai.api("GET", "/api/orsd");
-      const body = clone(before.latest);
-      delete body.revision;
-      body.decision = { ...body.decision, en: String(body.decision.en) + " (smoke draft)" };
-      const saved = await window.obai.api("POST", "/api/orsd", { orsd: body, request_id: uid() });
-      const after = await window.obai.api("GET", "/api/orsd");
-      const last = after.revisions[after.revisions.length - 1];
+      // Through the form, as the owner does: type into the decision's FR field, click Save draft.
+      await showScreen("requirements");
+      const fr = $("screen").querySelector('textarea[lang="fr"], input[lang="fr"]') as HTMLTextAreaElement | null;
+      const marker = " (brouillon smoke)";
+      if (fr) {
+        fr.value = fr.value + marker;
+        fr.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      (document.getElementById("btn-save-orsd") as HTMLButtonElement | null)?.click();
+      let after: any = null;
+      for (let i = 0; i < 50; i++) {
+        await new Promise((res) => setTimeout(res, 100));
+        after = await window.obai.api("GET", "/api/orsd");
+        if (after?.revisions?.length > 1) break;
+      }
+      const last = after?.revisions?.[after.revisions.length - 1];
+      const stored = after?.latest?.decision?.fr ?? "";
       out.draft_roundtrip = {
-        saved_status: saved.status, saved_revision: saved.orsd_revision, listed_status: last?.status, listed_revision: last?.revision,
-        ok: saved.status === "draft" && saved.orsd_revision === 2 && last?.status === "draft" && last?.revision === 2,
+        via: "form", field_found: !!fr, listed_status: last?.status, listed_revision: last?.revision,
+        fr_saved: String(stored).endsWith(marker),
+        ok: !!fr && last?.status === "draft" && last?.revision === 2 && String(stored).endsWith(marker),
       };
     }
     // UI language switch re-renders in the other language without error

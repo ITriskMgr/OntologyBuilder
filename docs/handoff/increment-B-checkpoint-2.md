@@ -1,6 +1,6 @@
 # Increment B — checkpoint 2 (rest of B)
 
-**Version 0.1.15 · 2026-11-26 · local commits only (nothing pushed, no tag, no paid model run)**
+**Version 0.1.16 · 2026-11-26 · local commits only (nothing pushed, no tag, no paid model run)**
 
 Decisions taken on 2026-11-26:
 - ROBOT 1.9.11 runs on the installed Java 17, and its download was approved.
@@ -18,6 +18,21 @@ Decisions taken on 2026-11-26:
   - BACKLOG 19: hand-written shapes are not owner-bound.
   - BACKLOG 21: the compatibility analysis covers asserted changes only.
   - BACKLOG 20: the packaged app has no ROBOT or JRE, so its reasoner checks report `not_run`.
+
+## 0a. Owner click-through with the real key (2026-11-26) — done
+In `workspace/app/dependency-example`, through the desktop app:
+- **Five signed events, chain intact, no problems:** enrol, accept ORSD r1, accept CQ-001 r1, approve ODS-001@1, approve terms/core. All are signed by the owner's Secure Enclave key `d0af:d390:babc:41e8:76ca:2d32` (origin "secure-enclave (reported by helper)", matching this Mac).
+- **Terms:** all 4 approved as OB_0000001–OB_0000004, the IDs fixed by the signature.
+- **Release 0.1.0:**
+  - `obai release verify` is ok, with **4 of 4 signatures valid** and no scripted-owner notice.
+  - All gate checks pass, with real ROBOT. SHACL-03 and BASELINE-01 are not applicable.
+  - The CQ-001 scenarios behave as designed.
+  - The manifest records chain length 5.
+  - No local paths or restricted text in the bundle.
+- **Not confirmed from disk:**
+  - The Touch ID cancel. A cancelled attempt sends no request, so nothing is recorded.
+  - The design fork and diff. Only revision 1 exists.
+- **Open:** the owner's two ORSD draft saves were recorded as `unchanged` (requests 10 and 11): the app sent content identical to revision 1. The editor's save path through the form now has an automated check (FR edit, then Save draft, stored as revision 2). It passes, so the cause is not yet known (BACKLOG 26).
 
 ## 0b. Review findings fixed in 0.1.15 (before this report)
 - **Path traversal (serious):** a CQ or design ID such as `../../../x` in a request body wrote files outside the project folder. That could happen through the CLI, the API, MCP, and the new screens, which forward those bodies. Now every store read and write must resolve inside the project root. IDs that become path segments must match `[A-Za-z0-9][A-Za-z0-9_-]{0,39}`, and fixture names and import versions are checked. `tests/test_hardening.py`.
@@ -82,7 +97,9 @@ scripts/package-spike.sh    # unsigned .app with the frozen engine
 | The shell's own decision chain: enrol, ORSD, CQ, design, group, pipeline, 4 of 4 signatures | approvals smoke in `check.sh` (stand-in signer) | **simulated** (signer) |
 | Screens render and draft round-trips work | Electron smoke: `screens_rendered` lists 8, `draft_roundtrip.ok`, `fr_rendered`, `disallowed_path_refused` (owner decide, statement, enroll and traversal variants) | real (headless smoke) |
 | Editor interactions beyond the ORSD draft: CQ save and accept from the screen, design fork and diff from the screen, JSON validation errors, adding and removing rows | engine routes covered by `tests/test_editing.py`; the screen code itself is not exercised | **pending** |
-| Real-window rendering, keyboard order, Touch ID prompts for the new decisions | owner steps §6 | **pending** |
+| Real-key decisions in the real window: enrol, ORSD, CQ, design, group, pipeline, 4 of 4 signatures | owner click-through, checked on disk (§0a) | **real (owner-run)** |
+| ORSD draft from the form: typing in an FR field, then Save draft, gives a stored revision | Electron smoke `draft_roundtrip.via = form` | real (headless) |
+| Touch ID cancel, design fork and diff in the window, keyboard order | owner | **pending** |
 
 ### Known gaps in the screens
 - The Sources screen shows only the registered-source count and the import lock. There is no per-source list route yet.
