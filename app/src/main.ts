@@ -481,18 +481,13 @@ async function pickFolder(smokeName: string): Promise<string | null> {
 }
 
 // Smoke only: a reviewer's filled-in workbook (one comment row), made with the engine's own openpyxl.
+// Uses obai.testing fill-workbook: the frozen engine in a packaged app, the checkout's venv otherwise.
 function smokeFillWorkbook(src: string, dst: string): Promise<void> {
-  const code = [
-    "import sys, openpyxl",
-    "wb = openpyxl.load_workbook(sys.argv[1]); ws = wb['Review']",
-    "h = [c.value for c in ws[1]]",
-    "ws.cell(row=2, column=h.index('action') + 1, value='comment')",
-    "ws.cell(row=2, column=h.index('comment') + 1, value='smoke review comment')",
-    "ws.cell(row=2, column=h.index('reviewer') + 1, value='Smoke Reviewer')",
-    "wb.save(sys.argv[2])",
-  ].join("\n");
+  const [cmd, args] = PACKAGED
+    ? [path.join(RES, "obai-engine", "obai-engine"), ["fixture-owner", "fill-workbook", src, dst]]
+    : [path.join(REPO, ".venv", "bin", "python"), ["-m", "obai.testing", "fill-workbook", src, dst]];
   return new Promise((resolve, reject) => {
-    const c = spawn(path.join(REPO, ".venv", "bin", "python"), ["-c", code, src, dst], { stdio: "ignore" });
+    const c = spawn(cmd, args, { stdio: "ignore" });
     c.on("error", reject);
     c.on("close", (n) => (n === 0 ? resolve() : reject(new Error("fill failed"))));
   });

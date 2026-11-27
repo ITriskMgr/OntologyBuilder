@@ -45,7 +45,23 @@ def accept_requirements(svc: ApplicationService, owner: OwnerAuthority) -> list[
     return out
 
 
+def fill_workbook(src: str, dst: str) -> None:
+    """Test helper: a reviewer's filled-in review workbook (one comment row)."""
+    import openpyxl
+    wb = openpyxl.load_workbook(src)
+    ws = wb["Review"]
+    h = [c.value for c in ws[1]]
+    ws.cell(row=2, column=h.index("action") + 1, value="comment")
+    ws.cell(row=2, column=h.index("comment") + 1, value="smoke review comment")
+    ws.cell(row=2, column=h.index("reviewer") + 1, value="Smoke Reviewer")
+    wb.save(dst)
+
+
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["fill-workbook"] and len(argv) == 3:
+        fill_workbook(argv[1], argv[2])
+        return 0
     ap = argparse.ArgumentParser(prog="python -m obai.testing", description=BANNER)
     ap.add_argument("--project", required=True)
     sub = ap.add_subparsers(dest="cmd", required=True)
