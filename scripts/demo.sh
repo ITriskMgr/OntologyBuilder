@@ -50,6 +50,7 @@ step "3b. Pin the original upper vocabulary in the import lock (copy + checksum)
 ob --request-id demo-import import add "$DEMO/imports/obuv-0.1.0.ttl" --id obuv --version 0.1.0 --license CC0-1.0
 step "4. Submit design revision ODS-001 (it snapshots the import lock)"
 ob --request-id demo-design design submit "$DEMO/inputs/design.yaml"
+ob --request-id demo-publication publish metadata "$DEMO/inputs/publication.yaml"
 step "5. Owner approves the design"
 if [[ $MODE == scripted ]]; then
   "${FIX[@]}" --project "$OUT" approve-design ODS-001
@@ -73,6 +74,16 @@ ob check >/dev/null && echo "CQ checks: all scenarios as expected"
 ob release prepare
 step "10. Verify the bundle as a consumer would"
 "$OBAI" release verify "$OUT/releases/0.1.0"
+if [[ $MODE == scripted ]]; then
+  step "11. Publication: clean tree, owner authorization, local folder destination, consumer verification"
+  ob --request-id demo-pub-prepare publish prepare 0.1.0 | grep -E '"commit"|"files"'
+  SITE="$(dirname "$OUT")/demo-site"
+  if [[ -d "$SITE" ]]; then rm -rf "${SITE:?}"; fi
+  AUTH="$("${FIX[@]}" --project "$OUT" authorize-publication 0.1.0 "folder:$SITE" | sed -n 's/.*"event": "\(EV-[0-9]*\)".*/\1/p' | head -1)"
+  ob --request-id demo-pub-submit publish submit 0.1.0 --authorization "$AUTH" | grep -E '"state"'
+  "$OBAI" publish verify "$SITE" | grep -E '"ok"' | head -1
+  echo "Site:    $SITE (docs/index-en.html, docs/index-fr.html)"
+fi
 step "Done"
 echo "Project: $OUT"
 echo "Bundle:  $OUT/releases/0.1.0"

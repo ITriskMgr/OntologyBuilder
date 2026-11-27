@@ -20,6 +20,7 @@ step "Register the baseline read-only (pinned ontology + its own query, fixture 
 ob --request-id e-base baseline add "$X/baseline" --id skillcat --version 1.0.0 --license CC0-1.0
 ob baseline inspect skillcat | "$PY" -c "import json,sys; i=json.load(sys.stdin); print('inventory:', i['counts'], '| unsupported:', len(i['unsupported_constructs']), '|', i['ownership'])"
 ob --request-id e-design design submit "$X/inputs/design.yaml" >/dev/null
+ob --request-id e-publication publish metadata "$X/inputs/publication.yaml" >/dev/null
 "$PY" -m obai.testing --project "$OUT" accept-requirements >/dev/null
 "$PY" -m obai.testing --project "$OUT" approve-design ODS-001 >/dev/null
 step "Propose the extension terms (the range reuses the baseline's SC_0000002)"

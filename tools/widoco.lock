@@ -1,0 +1,6 @@
+# WIDOCO (dgarijo/Widoco), Apache-2.0. Bilingual ontology documentation, run offline on the bundled Java 17.
+# Pinned version and checksum (GitHub release asset digest), verified by scripts/setup.sh and at run time.
+version=1.4.26
+url=https://github.com/dgarijo/Widoco/releases/download/v1.4.26/widoco-1.4.26-jar-with-dependencies_JDK-17.jar
+sha256=6cb1efc20c213206bb2bcf0591a8c73c16c64765acb8ad411225e619b5d77b66
+size=25891315

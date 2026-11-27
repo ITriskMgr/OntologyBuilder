@@ -36,6 +36,7 @@ def build_demo(root: Path, *, approve: bool = True, fixture: bool = True, src_di
     svc.add_import(str(DEMO / "imports/obuv-0.1.0.ttl"), import_id="obuv", version="0.1.0", license="CC0-1.0",
                    request_id="t-import")
     svc.submit_design(read("inputs/design.yaml"), request_id="t-design")
+    svc.set_publication_metadata(read("inputs/publication.yaml"), request_id="t-publication")
     svc.run_extraction(RecordedProvider(DEMO / "recordings/term-extraction@1.json"), request_id="t-extract")
     if approve:
         from obai.testing import accept_requirements

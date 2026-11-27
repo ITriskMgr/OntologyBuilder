@@ -75,6 +75,9 @@ def _decide(args, svc, kind: str, summary: str, confirm: str, reason: str, **par
     if kind == "apply":
         return svc.apply_import(params["import"], params.get("rows"), signature=sig, prev=st["prev"],
                                 rationale=why, **w)
+    if kind == "publish":
+        return svc.authorize_publication(params["version"], params["destination"], params.get("tag", False),
+                                         signature=sig, prev=st["prev"], **w)
     return svc.approve_group(params["group"], params["members"], params["design_digest"], signature=sig,
                              prev=st["prev"], rationale=why, **w)
 
@@ -157,6 +160,46 @@ def cmd_backup(args):
     if args.action == "create":
         return _svc(args).backup(args.file, include_private=args.include_private)
     return ApplicationService.restore(args.file, args.dest)
+
+
+def _dest(spec: str) -> dict:
+    kind, _, target = spec.partition(":")
+    if not target:
+        raise ObaiError("schema_validation", "destination is KIND:TARGET, e.g. folder:/path or git:/path/repo.git")
+    return {"kind": kind, "target": target}
+
+
+def cmd_publish(args):
+    a = args.action
+    if a == "verify":
+        from .publish import PublishMixin
+        rep = PublishMixin.verify_publication(args.arg)
+        args._exit = 0 if rep["ok"] else 1
+        return rep
+    svc = _svc(args)
+    if a == "metadata":
+        import yaml
+        return svc.set_publication_metadata(yaml.safe_load(Path(args.arg).read_text(encoding="utf-8")), **_w(args, svc))
+    if a == "prepare":
+        return svc.prepare_publication(args.arg, **_w(args, svc))
+    if a == "show":
+        return svc.publication(args.arg)
+    if a == "authorize":
+        dest = _dest(args.to or "")
+        body = svc.publication_body(args.arg, dest, args.tag)
+        summary = (f"Authorize publication {args.arg}\n  destination: {body['destination']['kind']} "
+                   f"{body['destination']['target']}\n  commit {body['publication']['commit']}\n"
+                   f"  tag v{args.arg}: {'yes' if args.tag else 'no'}")
+        st = svc.statement_for("publish", version=args.arg, destination=dest, tag=args.tag)
+        return _decide(args, svc, "publish", summary, st["sha256"], f"publish {args.arg} to {body['destination']['kind']}",
+                       version=args.arg, destination=dest, tag=args.tag)
+    if a == "submit":
+        if not args.authorization:
+            raise ObaiError("schema_validation", "give the authorization event with --authorization EV-…")
+        return svc.submit_publication(args.arg, args.authorization, **_w(args, svc))
+    if a == "rules":
+        return {"htaccess": svc.redirect_rules(args.arg)}
+    raise ObaiError("invalid_request", "metadata, prepare, show, authorize, submit, verify or rules")
 
 
 def cmd_doctor(args):
@@ -592,6 +635,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dest", nargs="?")
     p.add_argument("--include-private", action="store_true", help="add retained private evidence")
     p.set_defaults(fn=cmd_backup)
+
+    p = sub.add_parser("publish", help="publication metadata, prepare a clean publication, authorize (owner), "
+                                       "submit to a local destination, verify as a consumer")
+    p.add_argument("action", choices=["metadata", "prepare", "show", "authorize", "submit", "verify", "rules"])
+    p.add_argument("arg", help="metadata YAML (metadata), version (prepare/show/authorize/submit/rules) or folder (verify)")
+    p.add_argument("--to", help="destination KIND:TARGET (folder:PATH, git:PATH; github/zenodo/w3id are prepare-only)")
+    p.add_argument("--tag", action="store_true", help="allow creating tag v<version> (git destinations)")
+    p.add_argument("--authorization", help="the owner's publication.authorize event ID (submit)")
+    p.set_defaults(fn=cmd_publish)
 
     sub.add_parser("doctor", help="runtime diagnostics: Java, ROBOT, MiniLM, OCR, versions, checksums").set_defaults(
         fn=cmd_doctor)

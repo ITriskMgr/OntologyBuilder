@@ -44,7 +44,9 @@ ROBOT_VER="$(sed -n 's/^version=//p' tools/robot.lock)"
 mkdir -p "$RT/robot/$ROBOT_VER"; cp -p ".tools/robot/$ROBOT_VER/robot.jar" "$RT/robot/$ROBOT_VER/robot.jar"
 REV="$(sed -n 's/^revision=//p' tools/models.lock)"
 mkdir -p "$RT/models"; if [[ -d "$RT/models/minilm-${REV:0:7}" ]]; then rm -rf "${RT:?}/models/minilm-${REV:0:7}"; fi; cp -Rp ".tools/models/minilm-${REV:0:7}" "$RT/models/"
-cp -p tools/robot.lock tools/models.lock "$RT/"
+WID_VER="$(sed -n 's/^version=//p' tools/widoco.lock)"
+mkdir -p "$RT/widoco/$WID_VER"; cp -p ".tools/widoco/$WID_VER/widoco.jar" "$RT/widoco/$WID_VER/widoco.jar"
+cp -p tools/robot.lock tools/models.lock tools/widoco.lock "$RT/"
 echo "== verify the bundled runtime against its locks"
 OBAI_RUNTIME_DIR="$ROOT/$RT" OBAI_JAVA= .venv/bin/obai doctor > build/runtime-doctor.json || { cat build/runtime-doctor.json; exit 1; }
 
@@ -62,6 +64,7 @@ PYI_SIGN=(); [[ $SIGN == 1 ]] && PYI_SIGN=(--codesign-identity "$ID" --osx-entit
   --collect-submodules docx --collect-data docx --collect-submodules openpyxl \
   --add-data "$ROOT/engine/obai/prompts:obai/prompts" --add-data "$ROOT/VERSION:." \
   --add-data "$ROOT/tools/robot.lock:tools" --add-data "$ROOT/tools/models.lock:tools" \
+  --add-data "$ROOT/tools/widoco.lock:tools" \
   tools/packaging/obai_entry.py
 fi
 

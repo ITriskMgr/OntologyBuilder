@@ -10,6 +10,20 @@ fi
 "$ROOT/.venv/bin/pip" install -q --upgrade pip
 "$ROOT/.venv/bin/pip" install -q -r "$ROOT/engine/requirements.lock"
 "$ROOT/.venv/bin/pip" install -q --no-deps -e "$ROOT/engine"
+# WIDOCO (bilingual ontology documentation): pinned in tools/widoco.lock, verified by SHA-256.
+WIDOCO_VER="$(sed -n 's/^version=//p' "$ROOT/tools/widoco.lock")"
+WIDOCO_URL="$(sed -n 's/^url=//p' "$ROOT/tools/widoco.lock")"
+WIDOCO_SHA="$(sed -n 's/^sha256=//p' "$ROOT/tools/widoco.lock")"
+WIDOCO_JAR="$ROOT/.tools/widoco/$WIDOCO_VER/widoco.jar"
+if [[ ! -f "$WIDOCO_JAR" ]]; then
+  mkdir -p "$(dirname "$WIDOCO_JAR")"
+  echo "downloading widoco.jar $WIDOCO_VER from $WIDOCO_URL"
+  curl -fsSL --max-time 600 -o "$WIDOCO_JAR.part" "$WIDOCO_URL"
+  mv "$WIDOCO_JAR.part" "$WIDOCO_JAR"
+fi
+if [[ "$(shasum -a 256 "$WIDOCO_JAR" | cut -d' ' -f1)" != "$WIDOCO_SHA" ]]; then
+  echo "widoco.jar checksum mismatch (expected $WIDOCO_SHA); remove $WIDOCO_JAR and rerun" >&2; exit 1
+fi
 # ROBOT (HermiT, ELK, profile checks): pinned in tools/robot.lock, verified by SHA-256; never run unverified.
 ROBOT_VER="$(sed -n 's/^version=//p' "$ROOT/tools/robot.lock")"
 ROBOT_URL="$(sed -n 's/^url=//p' "$ROOT/tools/robot.lock")"

@@ -273,6 +273,9 @@ def create_app(state: EngineState) -> FastAPI:
             return svc.deprecate_term(b["term"], b["note"], b.get("replacement"), signature=sig, prev=prev, **common)
         if kind == "apply":
             return svc.apply_import(b["import"], b.get("rows"), signature=sig, prev=prev, rationale=why, **common)
+        if kind == "publish":
+            return svc.authorize_publication(b["version"], b["destination"], bool(b.get("tag")), signature=sig,
+                                             prev=prev, **common)
         raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, deprecate "
                                            "or apply")
 
@@ -374,6 +377,36 @@ def create_app(state: EngineState) -> FastAPI:
     async def backup(request: Request):
         b = await request.json()
         return state.svc().backup(b["path"], include_private=bool(b.get("include_private")))
+
+    # ---------------------------------------------------------------- publication (increment E)
+    @app.get("/api/publication/metadata")
+    def publication_metadata():
+        from .docs import LICENCES
+        return {"metadata": state.svc().publication_metadata(),
+                "licences": {k: {"iri": v[0], "name": v[1]} for k, v in LICENCES.items()}}
+
+    @app.post("/api/publication/metadata")
+    async def publication_metadata_set(request: Request):
+        b = await request.json()
+        return state.svc().set_publication_metadata(b["metadata"], **_common(b))
+
+    @app.post("/api/publications/{version}/prepare")
+    async def publication_prepare(version: str, request: Request):
+        b = await request.json()
+        return state.svc().prepare_publication(version, **_common(b))
+
+    @app.get("/api/publications/{version}")
+    def publication_show(version: str):
+        return state.svc().publication(version)
+
+    @app.post("/api/publications/{version}/submit")
+    async def publication_submit(version: str, request: Request):
+        b = await request.json()
+        return state.svc().submit_publication(version, b["authorization"], **_common(b))
+
+    @app.get("/api/publications/{version}/rules")
+    def publication_rules(version: str):
+        return {"htaccess": state.svc().redirect_rules(version)}
 
     @app.post("/api/restore")
     async def restore(request: Request):

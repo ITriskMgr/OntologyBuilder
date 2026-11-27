@@ -99,6 +99,8 @@ class GovernanceMixin:
             return {"term": e["term"], "replacement": e["replacement"], "note": e["note"], "version": e["version"]}
         if etype == "workbook.apply":
             return {"import": e["import"], "rows": e["rows"]}
+        if etype == "publication.authorize":
+            return {"publication": e["publication"], "destination": e["destination"], "tag": e["tag"]}
         raise ObaiError("unsupported_construct", f"unknown event type {etype}")
 
     def _event_statement(self, e: dict) -> bytes:
@@ -151,9 +153,12 @@ class GovernanceMixin:
                                                                                   p["note"]))
         elif kind == "apply":
             msg = self._statement("workbook.apply", prev, **self.apply_body(p["import"], p.get("rows")))
+        elif kind == "publish":
+            msg = self._statement("publication.authorize", prev,
+                                  **self.publication_body(p["version"], p["destination"], p.get("tag", False)))
         else:
             raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, "
-                                               "deprecate or apply")
+                                               "deprecate, apply or publish")
         return {"statement": msg.decode("utf-8"), "sha256": sha256_bytes(msg), "prev": prev, **extra}
 
     # convenience wrappers (CLI, tests): statement bytes against the current chain head

@@ -70,6 +70,10 @@ def main(argv=None) -> int:
     d.add_argument("design")
     g = sub.add_parser("approve-group")
     g.add_argument("group")
+    pa = sub.add_parser("authorize-publication")
+    pa.add_argument("version")
+    pa.add_argument("destination", help="KIND:TARGET, e.g. folder:/path")
+    pa.add_argument("--tag", action="store_true")
     args = ap.parse_args(argv)
     svc = ApplicationService(args.project)
     try:
@@ -82,6 +86,11 @@ def main(argv=None) -> int:
                                      rationale="Scripted fixture approval for the offline demo.",
                                      request_id=f"fixture-approve-{cur['design']}@{cur['revision']}",
                                      expected_revision=svc.store.revision())
+        elif args.cmd == "authorize-publication":
+            kind, _, target = args.destination.partition(":")
+            res = svc.authorize_publication(args.version, {"kind": kind, "target": target}, args.tag, owner,
+                                            request_id=f"fixture-publish-{args.version}-{kind}-{abs(hash(target)) % 10**8}",
+                                            expected_revision=svc.store.revision())
         else:
             view = svc.group_view(args.group)
             res = svc.approve_group(args.group, view["members"], view["design"]["digest"], owner,

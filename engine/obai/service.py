@@ -31,6 +31,8 @@ from .review import ReviewMixin
 from .workbooks import WorkbooksMixin
 from .ops import OpsMixin
 from .views import ViewsMixin
+from .docs import DocsMixin
+from .publish import PublishMixin
 from .imports import ImportsMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
@@ -41,6 +43,7 @@ OWL = "http://www.w3.org/2002/07/owl#"
 RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 DCTERMS = "http://purl.org/dc/terms/"
+VANN = "http://purl.org/vocab/vann/"
 DCT = "http://purl.org/dc/terms/"
 
 IDS_PATH = "src/ids.tsv"
@@ -83,7 +86,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 
 class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin, RunsMixin, ReviewMixin,
-                         WorkbooksMixin, OpsMixin, ViewsMixin):
+                         WorkbooksMixin, OpsMixin, ViewsMixin, DocsMixin, PublishMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
@@ -502,6 +505,24 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         add(onto, RDFS + "label", lit(f"{cfg['name']} — core", "en"))
         add(onto, RDFS + "label", lit(f"{cfg['name']} — noyau", "fr"))
         add(onto, gov + "designRevision", lit(f"{design['design']}@{design['revision']} sha256:{design['digest']}"))
+        meta = self.publication_metadata()
+        if meta:  # publication metadata: licence, title, description, creators, prior version
+            add(onto, DCTERMS + "license", iri(meta["licence"]["iri"]))
+            for lang, text in sorted(meta["title"].items()):
+                add(onto, DCTERMS + "title", lit(text, lang))
+            for lang, text in sorted(meta.get("description", {}).items()):
+                add(onto, DCTERMS + "description", lit(text, lang))
+            for c in meta["creators"]:
+                add(onto, DCTERMS + "creator", iri(c["orcid"]) if c.get("orcid") else lit(c["name"]))
+            parent = self.parent_release(ver)
+            if parent:
+                add(onto, OWL + "priorVersion", iri(f"{base}{parent}/core"))
+            for p in ("license", "title", "description", "creator"):
+                add(DCTERMS + p, RDF_TYPE, iri(OWL + "AnnotationProperty"))
+            add(onto, VANN + "preferredNamespacePrefix", lit(cfg.get("id_prefix", "ob").lower()))
+            add(onto, VANN + "preferredNamespaceUri", lit(base))
+            for p in ("preferredNamespacePrefix", "preferredNamespaceUri"):
+                add(VANN + p, RDF_TYPE, iri(OWL + "AnnotationProperty"))
         for e in self.lock():
             add(onto, OWL + "imports", iri(e["version_iri"] or e["ontology_iri"]))
         add(SKOS + "definition", RDF_TYPE, iri(OWL + "AnnotationProperty"))  # OWL 2 DL: declare it
@@ -549,8 +570,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                 add(gov + gp, RDF_TYPE, iri(OWL + "AnnotationProperty"))
             add(DCTERMS + "isReplacedBy", RDF_TYPE, iri(OWL + "AnnotationProperty"))
         prefixes = {"owl": OWL, "rdfs": RDFS, "skos": SKOS, "xsd": XSD, "gov": gov, "ob": base}
-        if deprecated:
+        if deprecated or meta:
             prefixes["dcterms"] = DCTERMS
+        if meta:
+            prefixes["vann"] = VANN
         writer = Writer(prefixes)
         ttl = writer.serialize(T, first_subject=onto)
         # Self-check: the canonical text parses back to an isomorphic graph.
@@ -697,6 +720,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         version = cfg["version"]
         parent = self.parent_release(version)
         self._check_descent(parent)
+        meta = self.publication_metadata()
+        if not meta or not meta.get("licence"):
+            raise ObaiError("policy_denied", "choose the ontology's licence and creators before releasing "
+                                             "(obai publish metadata FILE, or Publish → Metadata)")
         build = self.build()
         report = self.check()
         if not report["ok"]:
@@ -707,6 +734,16 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         shutil.rmtree(staging, ignore_errors=True)
         files: dict[str, bytes] = {"ontology/core.ttl": self.store.read_bytes(ONTOLOGY_OUT),
                                    "ontology/shapes.ttl": self.store.read_bytes(SHAPES_OUT)}
+        formats = self.serializations(files["ontology/core.ttl"])
+        files.update({f"ontology/{k}": v for k, v in formats.items()})
+        docs = self.widoco_docs(files["ontology/core.ttl"], formats, version, parent)
+        if docs["status"] != "pass":
+            raise ObaiError("missing_dependency", f"bilingual documentation {docs['status']}: {docs['detail']}; "
+                                                  "release blocked", {"check": "QA-DOCS-01"})
+        problems = self.docs_problems(docs["files"])
+        if problems:
+            raise ObaiError("conflict", "documentation would load remote resources or lacks a language", problems)
+        files.update(docs["files"])
         for e in self.lock():
             files[e["file"]] = self.store.read_bytes(e["file"])
             for c in e.get("companions", []):
@@ -777,12 +814,18 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             "excluded": {"pending_proposals": build["pending_excluded"],
                          "restricted_sources": sorted(r["source_id"] for r in self.sources() if S.is_restricted(r))},
             "data_origin": cfg.get("data_origin", "not declared"),
+            "licence": meta["licence"], "creators": meta["creators"], "title": meta["title"],
+            "release_date": self.release_date(),
+            "formats": {"text/turtle": "ontology/core.ttl", "application/rdf+xml": "ontology/core.owl",
+                        "application/ld+json": "ontology/core.jsonld", "application/n-triples": "ontology/core.nt"},
+            "docs": {"generator": f"WIDOCO {docs['version']}", "languages": ["en", "fr"],
+                     "index": {"en": "docs/index-en.html", "fr": "docs/index-fr.html"}},
             "quality": {"ok": report["ok"], "cqs": {c["cq"]: [s["scenario"] + ":" + s["status"] for s in c["scenarios"]]
                                                     for c in report["cqs"]},
                         "checks": {c["id"]: c["status"] for c in report["gate"]["checks"]},
                         "robot": report["gate"]["robot"]},
             "tools": {"obai": __version__, "python": platform.python_version(), "rdflib": rdflib.__version__,
-                      "pyoxigraph": _pyox_version()},
+                      "pyoxigraph": _pyox_version(), "widoco": docs["version"]},
             "status": "prepared-local (not published)",
         }
         file_list = [{"path": k, "sha256": sha256_bytes(v)} for k, v in sorted(files.items())]

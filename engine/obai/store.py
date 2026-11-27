@@ -27,7 +27,7 @@ JOURNAL_DIR = "meta/txn"
 REQUESTS_DIR = "meta/requests"
 # Authoritative files: edits to these outside OntologyBuilder stop the next write until reconciled.
 AUTH_DIRS = ("requirements", "design", "sources", "src", "reviews", "runs", "imports", "prompt-registry", "shapes",
-             "docs/migrations", "meta/requests")
+             "docs/migrations", "meta/requests", "publication", "publications")
 TREE = ".obai/tree.json"  # last known (size, mtime_ns, sha256) per authoritative file; rebuildable baseline
 
 

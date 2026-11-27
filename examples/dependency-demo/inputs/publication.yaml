@@ -1,0 +1,11 @@
+# Publication metadata for the synthetic demo (increment E). Licence and creators are required before a release.
+licence: CC0-1.0
+creators:
+  - name: Demo owner
+title:
+  en: Agent skill dependency demo ontology
+  fr: Ontologie de démonstration des dépendances de compétences d'agents
+description:
+  en: Synthetic fixture ontology for OntologyBuilder AI tests. Not for real use.
+  fr: Ontologie synthétique de jeu d'essai pour les tests d'OntologyBuilder AI. Pas pour un usage réel.
+keywords: [test fixture, agent skills, dependency]

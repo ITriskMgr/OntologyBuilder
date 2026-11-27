@@ -1,0 +1,11 @@
+# Publication metadata for the synthetic extension demo (increment E).
+licence: CC0-1.0
+creators:
+  - name: Demo owner
+title:
+  en: Agent dependency extension (demo)
+  fr: Extension des dépendances d'agents (démonstration)
+description:
+  en: Synthetic additive module beside a pinned synthetic baseline, for OntologyBuilder AI tests.
+  fr: Module additif synthétique à côté d'une base synthétique figée, pour les tests d'OntologyBuilder AI.
+keywords: [test fixture, extension]

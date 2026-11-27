@@ -43,6 +43,7 @@ def build_extension(root: Path, approve=True):
     svc.add_import(str(EXT / "baseline/skill-catalogue-1.0.0.ttl"), import_id="skillcat", version="1.0.0",
                    license="CC0-1.0", role="baseline", companions_dir=str(EXT / "baseline"), request_id="baseline")
     svc.submit_design(yaml.safe_load((EXT / "inputs/design.yaml").read_text()), request_id="design")
+    svc.set_publication_metadata(yaml.safe_load((EXT / "inputs/publication.yaml").read_text()), request_id="pub-meta")
     owner = fixture_owner(svc)
     accept_requirements(svc, owner)
     d = svc.design_revisions()[-1]

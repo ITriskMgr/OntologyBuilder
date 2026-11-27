@@ -44,5 +44,6 @@ def open_example(workspace: Path | str, owner: str = "Project owner") -> Path:
     svc.add_import(str(DEMO / "imports/obuv-0.1.0.ttl"), import_id="obuv", version="0.1.0", license="CC0-1.0",
                    request_id="example-import")
     svc.submit_design(rd("inputs/design.yaml"), request_id="example-design")
+    svc.set_publication_metadata(rd("inputs/publication.yaml"), request_id="example-publication")
     svc.run_extraction(RecordedProvider(DEMO / "recordings/term-extraction@1.json"), request_id="example-extract")
     return root
