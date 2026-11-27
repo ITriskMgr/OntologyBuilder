@@ -1,6 +1,6 @@
 # Increment F — checkpoint and release readiness
 
-**Version 0.1.32 · 2026-11-27 · local commits only (nothing pushed, uploaded or sent to any model provider)**
+**Version 0.1.33 · 2026-11-27 · local commits only (nothing pushed, uploaded or sent to any model provider)**
 
 Decisions taken on 2026-11-27:
 - **Benchmark:** CRGO 0.11.2 instead of FCGO.
@@ -26,9 +26,10 @@ Decisions taken on 2026-11-27:
 | Review round | 0.1.32 | **Domain/range agreement** replaces hierarchy agreement, which can't be measured (term-extraction@1 has no parent field). **Recall by source family**, with a declared calibration and held-out split. Alignment rules and engine version are recorded per run, and runs aligned under different rules are not compared. **Re-aligning a run** now actually rewrites the result. **Unmerged runs** keep a summary, so report rows show provider, model, status and passages. **A cloud run stopped by its cap** resumes under a new signed total cap. **The full CLI path** is tested on the stub. **The guides' dependence on CRGO** is disclosed. |
 | Accessibility | 0.1.31 | axe-core on 36–38 states in EN and FR. Two critical, three serious and one minor rule fixed; now 0 violations and 0 focus failures. |
 
-**Checks at 0.1.31:**
+**Checks at 0.1.33:**
 - `scripts/check.sh` passes in the repo and in a fresh clone: 166 engine tests, the offline demos, and both smokes including accessibility.
-- `scripts/package-app.sh`: signed, pre-flight clean (188 Mach-O files), release smoke and doctor pass; 825 MB app; axe-core is not in the package.
+- A smoke race fixed in 0.1.33: under load, the approvals smoke read the remote panel before it had rendered.
+- `scripts/package-app.sh`: signed; pre-flight clean (188 Mach-O files); release smoke and doctor pass; 825 MB app; axe-core is not in the package.
 - `scripts/vm-install-test.sh`: **FRESH-MAC TEST PASSED.**
 
 ## 2. Benchmark (CRGO 0.11.2, founding + IAM)
