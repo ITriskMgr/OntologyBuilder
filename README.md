@@ -2,7 +2,7 @@
 
 Local macOS tool that turns registered sources into an owner-approved OWL ontology, with competency questions executed as exact-answer SPARQL tests and a release bundle a consumer can verify. Electron shell + Python engine; the engine is also usable headless (`obai`).
 
-**Status: increment D (0.1.x): review workflow (named reviewer notes, signed reject/deprecate, split/merge, XLSX review workbooks with per-row outcomes, keyboard review, graph/tree/diffs), conflict recovery and backup, and a signed macOS app (Apple silicon, macOS 26+) with bundled Java, ROBOT and MiniLM, tested on a fresh VM; on top of C: mixed-format corpus with OCR, rights at dispatch, six selectable model providers (Claude, OpenAI, Gemini, oMLX, Ollama, LM Studio), budgeted resumable runs with signed authorization for paid runs, lexical + semantic review hints; on top of B (owner-signed decisions, quality gate, releases, extension mode).** Live model runs not yet made. Not released. Licence not chosen yet. Do not use for real ontologies.
+**Status: increment E (0.1.x): releases with licence metadata, RDF/XML, JSON-LD and N-Triples, offline EN/FR documentation (WIDOCO), clean reproducible publication repositories, owner-signed publication to local destinations with receipts, consumer verification and persistent-identifier rules; GitHub, Zenodo and w3id prepared only. On top of D: review workflow (named reviewer notes, signed reject/deprecate, split/merge, XLSX review workbooks with per-row outcomes, keyboard review, graph/tree/diffs), conflict recovery and backup, and a signed macOS app (Apple silicon, macOS 26+) with bundled Java, ROBOT and MiniLM, tested on a fresh VM; on top of C: mixed-format corpus with OCR, rights at dispatch, six selectable model providers (Claude, OpenAI, Gemini, oMLX, Ollama, LM Studio), budgeted resumable runs with signed authorization for paid runs, lexical + semantic review hints; on top of B (owner-signed decisions, quality gate, releases, extension mode).** Live model runs not yet made. Not released. Licence not chosen yet. Do not use for real ontologies.
 
 ## Quick start (macOS, Python 3.12, Node)
 ```bash
@@ -23,5 +23,5 @@ The demo data is **synthetic** (original EN/FR text in `examples/dependency-demo
 ## Documents
 - `AGENTS.md` — rules for anyone (human or agent) changing the code.
 - `docs/spec/` — product specification (rev 0.2) with the owner's 0.1 baseline.
-- `docs/handoff/increment-A.md`, `increment-B-checkpoint-1.md`, `increment-B-checkpoint-2.md`, `increment-C-checkpoint.md`, `increment-D-checkpoint.md` — what each round delivered, evidence (real, simulated, pending), limits and the next round.
+- `docs/handoff/increment-A.md`, `increment-B-checkpoint-1.md`, `increment-B-checkpoint-2.md`, `increment-C-checkpoint.md`, `increment-D-checkpoint.md`, `increment-E-checkpoint.md` — what each round delivered, evidence (real, simulated, pending), limits and the next round.
 - `CHANGELOG.md`, `BACKLOG.md`.
