@@ -28,6 +28,7 @@ from .provider import load_prompt
 from .util import ObaiError, digest, pretty_json, sha256_bytes
 
 REPO = Path(__file__).resolve().parents[2]
+MAX_TRANSIENT_IN_A_ROW = 5  # this many unanswered calls in a row (offline, asleep) stops the run; resume it later
 
 
 def price_for(model: str, override: dict | None = None) -> dict | None:
@@ -111,6 +112,11 @@ class RunsMixin:
     def _run_dir(self, rid: str) -> str:
         return f"private/run-cache/{rid}"
 
+    def require_run(self, rid: str | None) -> None:
+        """A resume names a run that was started on this project (RUN-0001…), not a placeholder."""
+        if not rid or not (self.store.path(self._run_dir(rid)) / "state.json").exists():
+            raise ObaiError("not_found", f"no run {rid} to resume in this project; start a new run instead")
+
     def _new_run_id(self) -> str:
         nums = []
         for d in (self.store.path("runs"), self.store.path("private/run-cache")):
@@ -122,7 +128,11 @@ class RunsMixin:
     def start_run(self, provider, *, prompt_version: str = "term-extraction@1", budget_usd: float | None = None,
                   price_override: dict | None = None, source_ids: list[str] | None = None, run_id: str | None = None,
                   merge: bool = True, request_id: str, expected_revision: int | None = None,
-                  progress=None, authorization: str | None = None) -> dict:
+                  progress=None, authorization: str | None = None, resume: bool = False) -> dict:
+        if resume:
+            self.require_run(run_id)
+        if hasattr(provider, "check_key"):  # a missing or malformed key stops before anything is planned or sent
+            provider.check_key()
         plan = self.plan_run(provider, prompt_version=prompt_version, budget_usd=budget_usd,
                              price_override=price_override, source_ids=source_ids)
         if plan["price"] is not None:  # a paid (cloud) run is an owner decision bound to this exact plan
@@ -158,11 +168,18 @@ class RunsMixin:
         if state["status"] == "merged":
             return {"run": rid, "status": "merged", "note": "already merged; nothing to do"}
         state["status"] = "running"
+        state.pop("stop_detail", None)
+        if state["failures"]:  # a resume retries the failed passages: the log restarts with this attempt
+            state["failures_before_resume"] = state.get("failures_before_resume", 0) + len(state["failures"])
+            state["failures"] = []
+            for f in cache.glob("*.failed"):
+                f.unlink()
         price = plan["price"]
         passages = {p["key"]: p for p in self._passages(source_ids)}
         outbound = cache / "outbound.jsonl"
         cancel_flag = self.store.path(f".obai/cancel/{rid}")
         done = 0
+        in_a_row = 0  # transient failures in a row (offline, asleep, rate limited, server errors)
         for item in plan["planned"]:
             out_p = cache / f"{item['key']}.json"
             if out_p.exists():
@@ -196,6 +213,7 @@ class RunsMixin:
                                             ensure_ascii=False, sort_keys=True), encoding="utf-8")
                 meta.update(status="ok", usage=usage, cost_usd=round(cost, 6))
                 done += 1
+                in_a_row = 0
             except ObaiError as e:
                 usage = e.details if isinstance(e.details, dict) else {}
                 cost = _cost(usage.get("input_tokens", 0), usage.get("output_tokens", 0), price)
@@ -204,16 +222,19 @@ class RunsMixin:
                                           "error": e.code, "message": e.message[:300]})
                 meta.update(status="failed", error=e.code, usage=usage, cost_usd=round(cost, 6))
                 (cache / f"{item['key']}.failed").write_text(e.message[:500], encoding="utf-8")
+                in_a_row = in_a_row + 1 if usage.get("transient") else 0
                 if usage.get("fatal"):  # bad key, bad request, unknown model: stop instead of failing every passage
                     state["status"] = "aborted"
                     state["stop_detail"] = f"aborted on a configuration error: {e.message[:200]}"
-                    with open(outbound, "a", encoding="utf-8") as fh:
-                        fh.write(json.dumps(meta, sort_keys=True, ensure_ascii=False) + "\n")
-                    state_p.write_text(json.dumps(state, sort_keys=True))
-                    break
+                elif in_a_row >= MAX_TRANSIENT_IN_A_ROW:  # offline or asleep: stop, and resume later
+                    state["status"] = "interrupted"
+                    state["stop_detail"] = (f"stopped after {in_a_row} failed calls in a row ({e.message[:160]}); "
+                                            f"fix the cause, then resume {rid}")
             with open(outbound, "a", encoding="utf-8") as fh:  # metadata only: never passage text
                 fh.write(json.dumps(meta, sort_keys=True, ensure_ascii=False) + "\n")
             state_p.write_text(json.dumps(state, sort_keys=True))
+            if state["status"] != "running":
+                break
             if progress:
                 progress(done, len(plan["planned"]))
         failed_keys = {f["key"] for f in state["failures"]}

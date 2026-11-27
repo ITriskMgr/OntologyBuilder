@@ -466,6 +466,10 @@ def create_app(state: EngineState) -> FastAPI:
         svc = state.svc()
         prov = _prov(b)
         jid = f"JOB-{uuid.uuid4().hex[:8]}"
+        if b.get("resume"):
+            svc.require_run(b["resume"])
+        if hasattr(prov, "check_key"):
+            prov.check_key()
         rid = b.get("resume") or svc._new_run_id()
         svc.store.path(f"private/run-cache/{rid}").mkdir(parents=True, exist_ok=True)  # reserve the run ID
         job = {"id": jid, "state": "running", "kind": "run", "run": rid, "progress": {"done": 0, "total": None},
@@ -476,6 +480,7 @@ def create_app(state: EngineState) -> FastAPI:
             try:
                 job["result"] = svc.start_run(prov, budget_usd=b.get("budget_usd"), price_override=b.get("price"),
                                               authorization=b.get("authorization"), run_id=rid,
+                                              resume=bool(b.get("resume")),
                                               request_id=b["request_id"],
                                               progress=lambda d, n: job["progress"].update(done=d, total=n))
                 job["state"] = "done"

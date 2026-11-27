@@ -114,13 +114,26 @@ def configure(provider_id: str, *, model: str | None = None, base_url: str | Non
 
 
 # ----------------------------------------------------------------------------- secrets
+def _connection_error(target: str, cause) -> ObaiError:
+    """A request that never got an answer. A malformed header (a key with a space or a line break) is a
+    configuration error that stops the run; anything else (offline, asleep, timeout) is transient."""
+    import httpx
+    if isinstance(cause, httpx.LocalProtocolError) or type(cause).__name__ == "LocalProtocolError":
+        return ObaiError("unavailable_provider", f"the request to {target} could not be built (a header such as "
+                                                 "the API key contains a character HTTP does not allow); store the "
+                                                 "key again with `obai secrets set`", {"fatal": True})
+    why = type(cause).__name__ if cause is not None else "no answer"
+    return ObaiError("unavailable_provider", f"cannot reach {target} ({why}); check the network, and that the Mac "
+                                             "is awake", {"transient": True})
+
+
 class Keychain:
     """macOS Keychain via /usr/bin/security. The owner types keys; nothing here echoes them."""
 
     def get(self, name: str) -> str | None:
         r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", name, "-w"],
                            capture_output=True, text=True)
-        return r.stdout.rstrip("\n") if r.returncode == 0 and r.stdout.strip() else None
+        return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None  # a pasted space is not part of a key
 
     def present(self, name: str) -> bool:
         r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", name],
@@ -263,11 +276,20 @@ class Provider:
     def _key(self) -> str | None:
         if not self.spec["secret"]:
             return None
-        key = self.secrets.get(self.spec["secret"])
+        name = self.spec["secret"]
+        key = (self.secrets.get(name) or "").strip()
         if not key:
-            raise ObaiError("unavailable_provider", f"no {self.spec['secret']} key in the Keychain; run "
-                                                    f"`obai secrets set {self.spec['secret']}` in a terminal")
+            raise ObaiError("unavailable_provider", f"no {name} key in the Keychain; run "
+                                                    f"`obai secrets set {name}` in a terminal", {"fatal": True})
+        if any(c.isspace() or not 32 < ord(c) < 127 for c in key):
+            raise ObaiError("unavailable_provider", f"the stored {name} key contains a space, a line break or another "
+                                                    "character an API key cannot have; store it again with "
+                                                    f"`obai secrets set {name}`", {"fatal": True})
         return key
+
+    def check_key(self) -> None:
+        """Pre-flight before a run is signed or started: a missing or malformed key stops here, not per passage."""
+        self._key()
 
     # -- probe
     def probe(self) -> dict:
@@ -345,12 +367,13 @@ class Provider:
         except anthropic.AuthenticationError:
             raise ObaiError("unavailable_provider", "Anthropic rejected the API key", {"fatal": True}) from None
         except anthropic.RateLimitError:
-            raise ObaiError("unavailable_provider", "Anthropic rate limit; try again later") from None
+            raise ObaiError("unavailable_provider", "Anthropic rate limit; try again later", {"transient": True}) from None
         except anthropic.APIStatusError as e:
             raise ObaiError("unavailable_provider", f"Anthropic API error {e.status_code}: {e.message}",
-                            {"fatal": 400 <= e.status_code < 500 and e.status_code != 429}) from None
-        except anthropic.APIConnectionError:
-            raise ObaiError("unavailable_provider", "cannot reach the Anthropic API") from None
+                            {"fatal": 400 <= e.status_code < 500 and e.status_code != 429,
+                             "transient": e.status_code >= 500 or e.status_code == 429}) from None
+        except anthropic.APIConnectionError as e:
+            raise _connection_error("the Anthropic API", e.__cause__) from None
         usage = {"input_tokens": msg.usage.input_tokens, "output_tokens": msg.usage.output_tokens}
         if msg.stop_reason == "refusal":
             raise ObaiError("unavailable_provider", "the model declined this passage (refusal)", usage)
@@ -372,13 +395,14 @@ class Provider:
                 body.pop("response_format")
                 r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=headers, timeout=300)
         except httpx.HTTPError as e:
-            raise ObaiError("unavailable_provider", f"cannot reach {self.id}: {type(e).__name__}") from None
+            raise _connection_error(self.id, e) from None
         if r.status_code in (401, 403):
             raise ObaiError("unavailable_provider", f"{self.id} rejected the credentials ({r.status_code})",
                             {"fatal": True})
         if r.status_code != 200:
             raise ObaiError("unavailable_provider", f"{self.id} answered HTTP {r.status_code}: {r.text[:200]}",
-                            {"fatal": 400 <= r.status_code < 500 and r.status_code != 429})
+                            {"fatal": 400 <= r.status_code < 500 and r.status_code != 429,
+                             "transient": r.status_code >= 500 or r.status_code == 429})
         d = r.json()
         msg = (d.get("choices") or [{}])[0].get("message", {})
         u = d.get("usage") or {}
@@ -400,12 +424,13 @@ class Provider:
             r = httpx.post(f"{self.base_url}/models/{self.model}:generateContent", json=body,
                            headers={"x-goog-api-key": self._key() or ""}, timeout=300)
         except httpx.HTTPError as e:
-            raise ObaiError("unavailable_provider", f"cannot reach Gemini: {type(e).__name__}") from None
+            raise _connection_error("Gemini", e) from None
         if r.status_code in (401, 403):
             raise ObaiError("unavailable_provider", f"Gemini rejected the key ({r.status_code})", {"fatal": True})
         if r.status_code != 200:
             raise ObaiError("unavailable_provider", f"Gemini answered HTTP {r.status_code}: {r.text[:200]}",
-                            {"fatal": 400 <= r.status_code < 500 and r.status_code != 429})
+                            {"fatal": 400 <= r.status_code < 500 and r.status_code != 429,
+                             "transient": r.status_code >= 500 or r.status_code == 429})
         d = r.json()
         parts = ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
         u = d.get("usageMetadata") or {}

@@ -14,7 +14,13 @@ OBAI="$ROOT/.venv/bin/obai"
 W="${OBAI_BENCH_DIR:-$HOME/ClaudeCodeProjects/OntologyBuilder-benchmark/crgo}"
 [[ -f "$W/benchmark/manifest.yaml" ]] || { echo "no frozen benchmark at $W (obai benchmark init)" >&2; exit 2; }
 ob() { "$OBAI" --project "$W" "$@"; }
-run_id() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("run",""))'; }
+enrol() {  # the owner key signs paid runs: enrol it in the benchmark workspace once (Touch ID or password)
+  if ! ob --json owner show | grep -q '"matches_this_mac": true'; then
+    echo "== enrol your owner key in the benchmark workspace (Touch ID or password)"
+    "$OBAI" owner show >/dev/null 2>&1 || true
+    ob owner enroll
+  fi
+}
 MODE="${1:-}"
 case "$MODE" in
   estimate)
@@ -31,19 +37,18 @@ case "$MODE" in
   cloud)
     [[ -t 0 ]] || { echo "Run this in a terminal: it asks for your signed authorization." >&2; exit 2; }
     CAP="${2:?usage: benchmark-run.sh cloud CAP_USD}"
-    if ! ob --json owner show | grep -q '"matches_this_mac": true'; then
-      echo "== enrol your owner key in the benchmark workspace (Touch ID or password)"
-      "$OBAI" owner show >/dev/null 2>&1 || true
-      ob owner enroll
-    fi
+    enrol
     echo "== Claude Haiku 5.5, cap US\$$CAP: plan, typed digest, Touch ID, run (no merge)"
     ob extract --provider claude --model claude-haiku-5-5 --budget-usd "$CAP" --no-merge | tee "$W/.last-run.txt"
     RID="$(grep -oE 'RUN-[0-9]+' "$W/.last-run.txt" | tail -1)"
     ob --json benchmark align --run "$RID"; ob benchmark report >/dev/null; echo "report: $W/benchmark/report.md" ;;
   resume)
     RID="${2:?usage: benchmark-run.sh resume RUN-ID [NEW_TOTAL_CAP_USD]}"
+    [[ "$RID" =~ ^RUN-[0-9]+$ ]] || { echo "RUN-ID is the ID a run printed, such as RUN-0003" >&2; exit 2; }
+    [[ -f "$W/private/run-cache/$RID/state.json" ]] || { echo "no run $RID in $W; start one with: cloud CAP or local MODEL" >&2; exit 2; }
     if [[ -n "${3:-}" ]]; then
       [[ -t 0 ]] || { echo "Run this in a terminal: a paid resume asks for your signed authorization." >&2; exit 2; }
+      enrol
       echo "== resume $RID on Claude Haiku 5.5 with a new TOTAL cap of US\$$3 (spending so far counts; you sign it)"
       ob extract --provider claude --model claude-haiku-5-5 --budget-usd "$3" --resume "$RID" --no-merge
     else ob extract --provider omlx --resume "$RID" --no-merge; fi

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.34 — 2026-11-27 — Runs stop on key and connection problems; resume fixes
+Found on the owner's first CRGO benchmark run, where a key stored with a trailing space made every call fail and the run kept going through all 7,517 passages (nothing was sent or charged).
+- Keys are trimmed when read from the Keychain. A key that is missing, or still holds a space, line break or non-ASCII character, is refused before the owner is asked to sign and before a run directory exists (`Provider.check_key`, called by `obai extract`, the API and `start_run`).
+- A request that cannot be built (an HTTP header such as the key is malformed) is a configuration error: the run stops as `aborted` on the first passage, with a message that points at the key instead of "cannot reach".
+- Unanswered calls (offline, the Mac asleep, rate limits, 5xx) are transient: after 5 in a row the run stops as `interrupted`, with the command to resume it. A model refusal or a schema error does not count.
+- `--resume` names a run of this project: `RUN-ID` or an unknown run is refused before any prompt (CLI, API, `start_run(resume=True)`). A resume retries the failed passages with a fresh failure log; the earlier count is kept as `failures_before_resume`. Resume shows progress.
+- `scripts/benchmark-run.sh resume` checks the run ID and enrols the owner key in the workspace before a paid resume, like `cloud`.
+- Tests: `tests/test_run_stops.py` (11).
+
 ## 0.1.33 — 2026-11-27 — Smoke fix
 - The approvals smoke waited only for the publication record before reading the remote panel and the rules text, which render afterwards; under load (two smokes at once) it read an empty panel. It now waits for both.
 

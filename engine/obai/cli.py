@@ -406,6 +406,9 @@ def cmd_extract(args):
     prov = _provider(args)
     price = {"input": args.price_in, "output": args.price_out} if args.price_in is not None else None
     if args.resume:
+        svc.require_run(args.resume)  # before any prompt: a placeholder or a run of another project is refused
+        if hasattr(prov, "check_key"):
+            prov.check_key()
         auth = args.authorization
         if auth is None and args.budget_usd is not None:
             plan = svc.plan_run(prov, budget_usd=args.budget_usd, price_override=price)
@@ -416,10 +419,13 @@ def cmd_extract(args):
                               model=plan["provider"]["model"], budget_usd=plan["budget_usd"])
                 auth = res["event"]
         return svc.start_run(prov, budget_usd=args.budget_usd, price_override=price, run_id=args.resume,
-                             authorization=auth, merge=not args.no_merge, **_w(args, svc))
+                             authorization=auth, merge=not args.no_merge, resume=True,
+                             progress=_progress(args), **_w(args, svc))
     plan = svc.plan_run(prov, budget_usd=args.budget_usd, price_override=price)
     if args.plan_only:
         return {k: v for k, v in plan.items() if k not in ("planned",)}
+    if hasattr(prov, "check_key"):  # before the owner is asked to sign: a missing or malformed key stops here
+        prov.check_key()
     auth = None
     if plan["price"] is not None:  # paid cloud run: the owner signs this exact plan and cap
         res = _decide(args, svc, "run", "Authorize a PAID cloud run\n" + _print_plan(plan), plan["plan_digest"],
@@ -436,9 +442,11 @@ def cmd_extract(args):
         if input("Proceed? [y/N] ").strip().lower() != "y":
             raise ObaiError("policy_denied", "cancelled; nothing was sent")
     return svc.start_run(prov, budget_usd=args.budget_usd, price_override=price, authorization=auth,
-                         merge=not args.no_merge,
-                         progress=(lambda d, n: print(f"  {d}/{n}", flush=True)) if not args.json else None,
-                         **_w(args, svc))
+                         merge=not args.no_merge, progress=_progress(args), **_w(args, svc))
+
+
+def _progress(args):
+    return (lambda d, n: print(f"  {d}/{n}", flush=True)) if not args.json else None
 
 
 def cmd_providers(args):
