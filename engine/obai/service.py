@@ -56,6 +56,7 @@ DATA_ORIGIN = ("Synthetic fixture: original EN/FR text written for OntologyBuild
 
 GOV_PROPS = ["governanceStatus", "approvedBy", "approvalAuthority", "approvalDate", "approvalEvent",
              "evidenceSource", "proposalRevision", "introducedIn", "translationStatus", "designRevision"]
+RELEASE_EVENT_TYPES = {"orsd.accept", "cq.accept", "design.approve", "proposal.approve", "term.deprecate"}
 GOV_LABELS_FR = {"governanceStatus": "statut de gouvernance", "approvedBy": "approuvé par",
                  "approvalAuthority": "autorité d'approbation", "approvalDate": "date d'approbation",
                  "approvalEvent": "événement d'approbation", "evidenceSource": "source de preuve",
@@ -792,7 +793,9 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                     raise ObaiError("conflict", f"breaking changes since {parent}: write a consumer migration note in "
                                                 f"docs/migrations/{version}.md before releasing", compat)
                 files["MIGRATION.md"] = note.read_bytes()
-        events = [e for e in self.events() if e["type"] != "owner.enroll"]
+        # Only the decisions a release rests on are public: requirements, design, approvals and deprecations.
+        # Rejections, workbook applications, run budgets and publication targets stay in the private event log.
+        events = [e for e in self.events() if e["type"] in RELEASE_EVENT_TYPES]
         authorities = sorted({e["reviewer"]["authority"] for e in events})
         key = self.owner_key()
         signed = [{"event": e["id"], "statement": self._event_statement(e).decode("utf-8"), "signature": e["signature"]}

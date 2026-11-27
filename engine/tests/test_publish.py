@@ -64,8 +64,8 @@ def test_publication_tree_is_clean_and_reproducible(released, tmp_path):
     b = other.prepare_publication("0.1.0", request_id="p1")
     assert a["commit"] == b["commit"]  # same release, same files, fixed author and date
     tree = Path(a["tree"])
-    names = {p.relative_to(tree).as_posix() for p in tree.rglob("*") if p.is_file() and ".git" not in p.parts}
-    assert {"CITATION.cff", ".zenodo.json", "LICENSE.md", ".htaccess", "docs/index-fr.html",
+    names = {p.relative_to(tree).as_posix() for p in tree.rglob("*") if p.is_file()}
+    assert {"CITATION.cff", ".zenodo.json", "LICENSE.md", "w3id/.htaccess", "docs/index-fr.html",
             "ontology/core.jsonld", "approvals/approvals.json"} <= names
     blob = b"".join((tree / n).read_bytes() for n in names)
     for needle in (b"CANARY-OBAI-7F3Q-RESTRICTED", b"/Users/", b"background-note.md", str(released.store.root).encode()):
@@ -78,9 +78,11 @@ def test_exposure_scan_names_what_would_leak(released):
     pending = released.propose_term({"kind": "class", "name": "SecretPendingThing", "labels": {"en": "x"},
                                      "definitions": {"en": "x"}}, request_id="pp")
     assert pending
+    released.propose_term({"kind": "class", "name": "Release", "labels": {"en": "x"}, "definitions": {"en": "x"}},
+                          request_id="pp2")
     hits = released._exposure_scan({"a.txt": b"see SecretPendingThing", "b.txt": str(Path.home()).encode(),
-                                    "c.txt": b"from agent-a-manifest.md"})
-    assert {h["file"] for h in hits} == {"a.txt", "b.txt", "c.txt"}
+                                    "c.txt": b"from agent-a-manifest.md", "d.md": b"# Release notes\nSecretPendingThings"})
+    assert {h["file"] for h in hits} == {"a.txt", "b.txt", "c.txt"}  # "Release" is too common; no partial words
 
 
 def _authorize(svc, dest, tag=False, rid="a"):
@@ -97,10 +99,11 @@ def test_folder_destination_needs_authorization_and_is_verified(released, tmp_pa
     ev = _authorize(released, {"kind": "folder", "target": str(tmp_path / "site")})
     res = released.submit_publication("0.1.0", ev, request_id="s1")
     assert res["state"] == "externally-verified"
-    rep = PublishMixin.verify_publication(tmp_path / "site")
+    rep = PublishMixin.verify_publication(tmp_path / "site/0.1.0")
     assert rep["ok"] and rep["scenarios"] and set(rep["languages"]) == {"en", "fr"}
-    (tmp_path / "site/ontology/core.nt").write_text("<a> <b> <c> .\n")
-    assert not PublishMixin.verify_publication(tmp_path / "site")["ok"]
+    assert PublishMixin.verify_publication(tmp_path / "site/latest")["ok"]
+    (tmp_path / "site/0.1.0/ontology/core.nt").write_text("<a> <b> <c> .\n")
+    assert not PublishMixin.verify_publication(tmp_path / "site/0.1.0")["ok"]
 
 
 def test_git_destination_with_tag_resumes_from_its_receipt(released, tmp_path, monkeypatch):
@@ -127,15 +130,70 @@ def test_no_tag_without_its_own_authorization(released, tmp_path):
     assert gitlite.read_ref(remote, "refs/heads/main") and not any((remote / "refs/tags").iterdir())
 
 
-def test_changes_after_authorization_invalidate_it(released, tmp_path):
+def test_changes_to_what_was_signed_invalidate_it(released, tmp_path):
     released.prepare_publication("0.1.0", request_id="p")
     ev = _authorize(released, {"kind": "folder", "target": str(tmp_path / "site")})
     meta = released.publication_metadata()
-    released.set_publication_metadata({**meta, "licence": "CC-BY-4.0"}, request_id="m2")  # approved graph changes
+    released.set_publication_metadata({**meta, "title": {"en": "Renamed", "fr": "Renommé"}}, request_id="m2")
+    released.prepare_publication("0.1.0", request_id="p2")  # a different tree and commit for the same release
     with pytest.raises(ObaiError) as e:
         released.submit_publication("0.1.0", ev, request_id="s")
     assert e.value.code == "conflict" and "changed" in e.value.message
     assert not (tmp_path / "site").exists()
+
+
+def test_later_work_does_not_void_a_release_and_the_next_version_extends_both_destinations(released, tmp_path):
+    from obai import gitlite
+    released.prepare_publication("0.1.0", request_id="p1")
+    site, repo = tmp_path / "site", tmp_path / "repo.git"
+    ev_f = _authorize(released, {"kind": "folder", "target": str(site)}, rid="af1")
+    ev_g = _authorize(released, {"kind": "git", "target": str(repo)}, tag=True, rid="ag1")
+    # the project moves on: a new term approved, the version bumped
+    released.propose_term({"kind": "class", "name": "SkillChannel", "labels": {"en": "skill channel", "fr": "canal"},
+                           "definitions": {"en": "A channel.", "fr": "Un canal."}},
+                          evidence=[{"source": "SRC-001", "block": 4}], request_id="np")
+    released.set_version("0.2.0", request_id="v2")
+    v = released.group_view("terms/core")
+    released.approve_group("terms/core", v["members"], v["design"]["digest"], fixture_owner(released), rationale="t",
+                           request_id="ag")
+    assert released.submit_publication("0.1.0", ev_f, request_id="s1")["state"] == "externally-verified"
+    assert released.submit_publication("0.1.0", ev_g, request_id="s2")["state"] == "externally-verified"
+    # 0.2.0 to the same destinations: a new version folder, latest moves, main fast-forwards, tags stay
+    released.prepare_release()
+    p2 = released.prepare_publication("0.2.0", request_id="p2")
+    rec = released.publication("0.2.0")
+    assert rec["parent_commit"] == released.publication("0.1.0")["commit"]
+    ev_f2 = released.authorize_publication("0.2.0", {"kind": "folder", "target": str(site)}, False,
+                                           fixture_owner(released), request_id="af2")["event"]
+    ev_g2 = released.authorize_publication("0.2.0", {"kind": "git", "target": str(repo)}, True,
+                                           fixture_owner(released), request_id="ag2")["event"]
+    assert released.submit_publication("0.2.0", ev_f2, request_id="s3")["state"] == "externally-verified"
+    assert released.submit_publication("0.2.0", ev_g2, request_id="s4")["state"] == "externally-verified"
+    for sub in ("0.1.0", "0.2.0", "latest"):
+        assert PublishMixin.verify_publication(site / sub)["ok"], sub
+    assert json.loads((site / "latest/manifest.json").read_text())["release"] == "0.2.0"
+    assert gitlite.read_ref(repo, "refs/heads/main") == p2["commit"]
+    assert gitlite.read_ref(repo, "refs/tags/v0.1.0") == released.publication("0.1.0")["commit"]
+    assert released.publication("0.1.0")["commit"] in gitlite.ancestors(repo, p2["commit"])
+
+
+def test_a_signed_publication_never_leaks_into_later_releases(tmp_path):
+    """A real signature over a /Users/... destination stays in the private log (not in public approvals)."""
+    from softkey import SoftKey
+    svc = build_demo(tmp_path / "p")
+    key = SoftKey()
+    st = svc.statement_for("enroll", public_key=key.public_key)
+    svc.enroll_owner_key(key.public_key, key.sign(st["statement"].encode()), prev=st["prev"], request_id="enr")
+    svc.prepare_release()
+    svc.prepare_publication("0.1.0", request_id="p")
+    dest = {"kind": "folder", "target": "/Users/someone/Sites/ontology"}
+    st = svc.statement_for("publish", version="0.1.0", destination=dest, tag=False)
+    svc.authorize_publication("0.1.0", dest, False, signature=key.sign(st["statement"].encode()), prev=st["prev"],
+                              request_id="auth")
+    svc.set_version("0.2.0", request_id="v2")
+    svc.prepare_release()  # the leak scan would refuse /Users/ if the statement were published
+    pub = json.loads(svc.store.read_bytes("releases/0.2.0/approvals/approvals.json"))
+    assert all("publication.authorize" not in a["statement"] for a in pub["signed_approvals"])
 
 
 def test_remote_destinations_are_prepared_but_never_submitted(released):
@@ -150,8 +208,11 @@ def test_remote_destinations_are_prepared_but_never_submitted(released):
                                                                           "w3id": "prepared"}
 
 
-def test_redirect_rules_negotiate_formats_languages_and_versions(released):
-    rules = redirects.parse(released.redirect_rules("0.1.0"))
+def test_redirect_rules_negotiate_formats_languages_and_versions(released, tmp_path):
+    released.prepare_publication("0.1.0", request_id="p")
+    site = tmp_path / "site"
+    released.submit_publication("0.1.0", _authorize(released, {"kind": "folder", "target": str(site)}), request_id="s")
+    rules = redirects.parse((site / ".htaccess").read_text())
     cases = {("ontology/core", "text/turtle", ""): "latest/ontology/core.ttl",
              ("ontology/core", "application/rdf+xml", ""): "latest/ontology/core.owl",
              ("ontology/core", "text/html", "fr-CA,fr;q=0.9"): "latest/docs/index-fr.html",
@@ -162,6 +223,9 @@ def test_redirect_rules_negotiate_formats_languages_and_versions(released):
              ("OB_0000001", "text/turtle", ""): "latest/ontology/core.ttl"}
     for (path, accept, lang), want in cases.items():
         assert redirects.resolve(rules, path, accept, lang) == (303, want), (path, accept, lang)
+        assert (site / want.split("#")[0]).is_file(), want  # every redirect lands on a published file
+    w3 = redirects.parse(released.redirect_rules("0.1.0", "https://example.github.io/ob/"))
+    assert redirects.resolve(w3, "ontology/core", "text/turtle") == (303, "https://example.github.io/ob/latest/ontology/core.ttl")
     assert redirects.resolve(rules, "nothing/here", "text/html") is None
 
 
@@ -173,7 +237,7 @@ def test_gitlite_commits_are_real_git_commits(tmp_path):
         pytest.skip("no git to compare with")
     files = {"a.txt": b"one\n", "docs/index-en.html": b"<p>x</p>\n", "docs/sub/z.ttl": b"<a> <b> <c> .\n",
              "docs-x.txt": b"ordering check\n", ".htaccess": b"RewriteEngine on\n"}
-    oid = gitlite.commit_tree(tmp_path / "lite", files, "msg", "A U Thor", "a@example.invalid", "2026-11-26")
+    oid = gitlite.commit_tree(tmp_path / "lite.git", files, "msg", "A U Thor", "a@example.invalid", "2026-11-26")
     real = tmp_path / "real"
     real.mkdir()
     for k, v in files.items():
@@ -189,9 +253,9 @@ def test_gitlite_commits_are_real_git_commits(tmp_path):
     run("add", "-A")
     run("commit", "-q", "-m", "msg")
     assert run("rev-parse", "HEAD") == oid
-    run("fsck", "--strict", cwd=tmp_path / "lite")
+    run("fsck", "--strict", cwd=tmp_path / "lite.git")
     bare = tmp_path / "bare.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, env=env)
-    gitlite.push(tmp_path / "lite" / ".git", bare, oid, "refs/tags/v1")
+    gitlite.push(tmp_path / "lite.git", bare, oid, "refs/tags/v1")
     assert run("rev-parse", "v1", cwd=bare) == oid
     run("fsck", "--strict", cwd=bare)

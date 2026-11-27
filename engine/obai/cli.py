@@ -187,8 +187,16 @@ def cmd_publish(args):
     if a == "authorize":
         dest = _dest(args.to or "")
         body = svc.publication_body(args.arg, dest, args.tag)
+        rec = svc.publication(args.arg)
+        man = json.loads(svc.store.read_bytes(f"releases/{args.arg}/manifest.json"))
         summary = (f"Authorize publication {args.arg}\n  destination: {body['destination']['kind']} "
-                   f"{body['destination']['target']}\n  commit {body['publication']['commit']}\n"
+                   f"{body['destination']['target']}\n  commit {body['publication']['commit']}"
+                   f" (parent {(rec.get('parent_commit') or 'none')[:12]})\n"
+                   f"  licence: {man['licence']['name']} <{man['licence']['iri']}>\n"
+                   f"  approved terms: {man['approvals']['approved_terms']}; compatibility: "
+                   f"{man['compatibility']['classification']} ({man['compatibility']['changes']} changes)\n"
+                   f"  excluded: {len(man['excluded']['pending_proposals'])} pending proposal(s), "
+                   f"{len(man['excluded']['restricted_sources'])} restricted source(s)\n"
                    f"  tag v{args.arg}: {'yes' if args.tag else 'no'}")
         st = svc.statement_for("publish", version=args.arg, destination=dest, tag=args.tag)
         return _decide(args, svc, "publish", summary, st["sha256"], f"publish {args.arg} to {body['destination']['kind']}",
@@ -198,7 +206,7 @@ def cmd_publish(args):
             raise ObaiError("schema_validation", "give the authorization event with --authorization EV-…")
         return svc.submit_publication(args.arg, args.authorization, **_w(args, svc))
     if a == "rules":
-        return {"htaccess": svc.redirect_rules(args.arg)}
+        return {"htaccess": svc.redirect_rules(args.arg, args.site_base or "")}
     raise ObaiError("invalid_request", "metadata, prepare, show, authorize, submit, verify or rules")
 
 
@@ -643,6 +651,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to", help="destination KIND:TARGET (folder:PATH, git:PATH; github/zenodo/w3id are prepare-only)")
     p.add_argument("--tag", action="store_true", help="allow creating tag v<version> (git destinations)")
     p.add_argument("--authorization", help="the owner's publication.authorize event ID (submit)")
+    p.add_argument("--site-base", help="rules: make targets absolute under this https URL (w3id)")
     p.set_defaults(fn=cmd_publish)
 
     sub.add_parser("doctor", help="runtime diagnostics: Java, ROBOT, MiniLM, OCR, versions, checksums").set_defaults(

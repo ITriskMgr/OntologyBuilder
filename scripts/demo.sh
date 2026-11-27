@@ -81,8 +81,8 @@ if [[ $MODE == scripted ]]; then
   if [[ -d "$SITE" ]]; then rm -rf "${SITE:?}"; fi
   AUTH="$("${FIX[@]}" --project "$OUT" authorize-publication 0.1.0 "folder:$SITE" | sed -n 's/.*"event": "\(EV-[0-9]*\)".*/\1/p' | head -1)"
   ob --request-id demo-pub-submit publish submit 0.1.0 --authorization "$AUTH" | grep -E '"state"'
-  "$OBAI" publish verify "$SITE" | grep -E '"ok"' | head -1
-  echo "Site:    $SITE (docs/index-en.html, docs/index-fr.html)"
+  "$OBAI" publish verify "$SITE/0.1.0" | grep -E '"ok"' | head -1
+  echo "Site:    $SITE (0.1.0/, latest/, .htaccess; docs in latest/docs/index-en.html and index-fr.html)"
 fi
 step "Done"
 echo "Project: $OUT"

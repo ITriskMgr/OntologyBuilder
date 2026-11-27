@@ -55,9 +55,15 @@ def _tree(repo: Path, entries: dict) -> str:
     return _write_object(repo, "tree", b"".join(r[1] for r in rows))
 
 
-def commit_tree(repo_dir: Path, files: dict[str, bytes], message: str, author: str, email: str, date: str) -> str:
-    """Commit exactly `files` (posix paths → bytes) as the only commit on refs/heads/main."""
-    git = init(Path(repo_dir))
+def commit_tree(git: Path, files: dict[str, bytes], message: str, author: str, email: str, date: str,
+                parent: str | None = None, ref: str = "refs/heads/main") -> str:
+    """Commit exactly `files` (posix paths → bytes) in the repository whose git directory is `git` (created if
+    needed), with an optional parent, and point `ref` at it."""
+    git = Path(git)
+    if not (git / "HEAD").exists():
+        init(git, bare=True)
+    if parent and not (git / "objects" / parent[:2] / parent[2:]).exists():
+        raise FileNotFoundError(f"parent commit {parent} is not in {git}")
     nested: dict = {}
     for path, data in files.items():
         cur = nested
@@ -68,10 +74,33 @@ def commit_tree(repo_dir: Path, files: dict[str, bytes], message: str, author: s
     tree = _tree(git, nested)
     ts = int(datetime.fromisoformat(date).replace(tzinfo=timezone.utc).timestamp())
     who = f"{author} <{email}> {ts} +0000"
-    body = f"tree {tree}\nauthor {who}\ncommitter {who}\n\n{message}\n".encode()
+    parent_line = f"parent {parent}\n" if parent else ""
+    body = f"tree {tree}\n{parent_line}author {who}\ncommitter {who}\n\n{message}\n".encode()
     oid = _write_object(git, "commit", body)
-    (git / "refs/heads/main").write_text(oid + "\n")
+    (git / ref).parent.mkdir(parents=True, exist_ok=True)
+    (git / ref).write_text(oid + "\n")
     return oid
+
+
+def has(git: Path, oid: str) -> bool:
+    return (Path(git) / "objects" / oid[:2] / oid[2:]).exists()
+
+
+def ancestors(git: Path, oid: str) -> list[str]:
+    """oid and its first-parent ancestors, newest first."""
+    out = []
+    while oid and has(git, oid):
+        out.append(oid)
+        _, body = _read_object(git, oid)
+        nxt = None
+        for line in body.split(b"\n"):
+            if line.startswith(b"parent "):
+                nxt = line.split(b" ")[1].decode()
+                break
+            if not line:
+                break
+        oid = nxt
+    return out
 
 
 def _reachable(repo: Path, oid: str, seen: set[str]) -> None:
@@ -97,6 +126,13 @@ def push(src_git: Path, dst_bare: Path, commit: str, ref: str) -> None:
     """Copy every object reachable from `commit` into a bare repository, then point `ref` at it."""
     if not (dst_bare / "HEAD").exists() or not (dst_bare / "objects").is_dir():
         raise FileNotFoundError(f"{dst_bare} is not a bare git repository")
+    current = read_ref(dst_bare, ref)
+    if current and current != commit:
+        if ref.startswith("refs/tags/"):
+            raise ValueError(f"{ref} already points at {current[:12]}; tags are never moved")
+        if current not in ancestors(src_git, commit):
+            raise ValueError(f"{ref} is at {current[:12]}, which is not an ancestor of {commit[:12]}; "
+                             "refusing to overwrite history")
     seen: set[str] = set()
     _reachable(src_git, commit, seen)
     for oid in sorted(seen):

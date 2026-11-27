@@ -69,6 +69,10 @@ class DocsMixin:
                  "title": {"en": title["en"], "fr": title["fr"]},
                  "description": {k: v for k, v in (meta.get("description") or {}).items() if k in ("en", "fr")},
                  "keywords": [str(k)[:60] for k in (meta.get("keywords") or [])][:20]}
+        if meta.get("site_base"):
+            if not re.fullmatch(r"https://[^\s\"']+", str(meta["site_base"])):
+                raise ObaiError("schema_validation", "site_base is the https URL where the published site is hosted")
+            clean["site_base"] = str(meta["site_base"]).rstrip("/") + "/"
 
         def fn(tx):
             tx.write_yaml(META, clean)

@@ -37,7 +37,7 @@ t0=$(date +%s)
 OBAI_BIN="$ENG" OBAI_EXAMPLES_DIR="$APP/Contents/Resources/examples/dependency-demo" OBAI_DEMO_DIR="$W/demo-project" \
   bash "$SHARE/demo.sh" > "$W/journey.log" 2>&1; rc=$?
 say journey "$(tf $rc)" "part 7 journey (fixture owner) in $(( $(date +%s) - t0 )) s; $(tail -4 "$W/journey.log" | tr '\n' ' ')"
-SITE="$W/demo-site"
+SITE="$W/demo-site/0.1.0"
 "$ENG" publish verify "$SITE" > "$W/publish-verify.json" 2>&1; rc=$?
 say publication "$(tf $rc)" "folder destination verified as a consumer: $(grep -o '"ok": [a-z]*' "$W/publish-verify.json" | head -1), languages $(tr -d '\n ' < "$W/publish-verify.json" | grep -o '"languages":\[[^]]*\]')"
 ok=0

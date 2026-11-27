@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.29 — 2026-11-27 — Increment E: review round
+- Public approvals carry only the decisions a release rests on (requirements, design, term approvals, deprecations). Rejections, workbook applications, run budgets and publication destinations (which hold local paths) stay in the private log; before this, one real signed publish to a folder under /Users would have blocked every later release at the leak scan (`test_a_signed_publication_never_leaks_into_later_releases`).
+- A publication authorization is bound to the immutable release bundle, the publication tree and commit, the destination and a verifying event chain, not to the working graph: new approvals, a version bump or next-release metadata no longer void an existing release's authorization.
+- Publication history: one repository (`private/publication/history.git`); each version's commit is the child of the previous version's, so a git destination fast-forwards `main`, tags are never moved, and pushing over unrelated history is refused.
+- Folder destination is a web root: `<version>/` (never changed once published), `latest/` (replaced exactly, newest version only) and the generated `.htaccess`; a folder that is not empty and not an OntologyBuilder site is refused. Redirect rules match any version, and every redirect lands on a published file (the test follows them); `obai publish rules VERSION --site-base URL` and metadata `site_base` give absolute targets for w3id (`w3id/.htaccess` in the tree; the w3id row says when the site base is missing).
+- Exposure scan: source file names need 8+ characters and are not generic (LICENSE.md, index.html…); pending names are checked as whole camel-case words only.
+- CLI authorization summary shows the licence, approved terms, compatibility, excluded items and the parent commit (all bound through the publication digest).
+- `obai doctor` checks WIDOCO; the app verifies `<site>/<version>`.
+- Tests: `tests/test_publish.py` (14).
+
 ## 0.1.28 — 2026-11-27 — Increment E, items 6–7: Publish screen, publication without a git executable
 - Publish screen (Sonnet subagent, `app/src/renderer/screens7.ts`): metadata form (licence presets or custom IRI, creators with ORCID, EN/FR title and description, keywords), "Open docs (EN/FR)" from inside the project's releases folder, prepare publication (commit, files, withheld, or the leak list), folder and local Git destinations through the owner decision "publish" (tag checkbox), receipts and retry, "needs a new authorization", remote panel (GitHub, Zenodo, w3id: prepared) with the .htaccess text, consumer verification. 681 i18n keys. The approvals smoke prepares, publishes to a folder and a bare repository with a tag, and verifies as a consumer.
 - `gitlite.py`: publication writes Git objects itself (blob, tree, commit, refs), so a Mac without developer tools can publish; commit ids equal git's for the same files, author and date, and `git fsck --strict` accepts the result (`test_gitlite_commits_are_real_git_commits`). A new or empty git destination is initialised as a bare repository.

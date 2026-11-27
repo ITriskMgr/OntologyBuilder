@@ -574,7 +574,7 @@ async function publishAuthorize(a: { version: string; kind: string; tag?: boolea
     `OntologyBuilder: publish ${a.version} to ${a.kind} ${target} (tag: ${tag ? "yes" : "no"})`);
   if (isErr(d)) return d;
   if (!d || typeof d.event !== "string") return { error: "owner_authorization_missing", message: "the engine did not return an authorization event" };
-  if (a.kind === "folder") lastFolderDest = target;
+  if (a.kind === "folder") lastFolderDest = path.join(target, a.version);  // the site keeps <version>/ and latest/
   return { event: d.event, kind: a.kind, target, tag };
 }
 
@@ -582,7 +582,7 @@ async function publishAuthorize(a: { version: string; kind: string; tag?: boolea
 async function verifyConsumer(a: { useLast?: boolean }): Promise<any> {
   let folder: string | null = null;
   if (a && a.useLast && lastFolderDest) folder = lastFolderDest;
-  else if (SMOKE) folder = path.join(smokeDir(), "publish-folder");
+  else if (SMOKE) folder = path.join(smokeDir(), "publish-folder", "latest");  // the site keeps <version>/ and latest/
   else {
     const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory"] });
     folder = r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
