@@ -286,6 +286,17 @@ def create_app(state: EngineState) -> FastAPI:
         return state.svc().inbox(status=status, group=group, kind=kind, q=q, changes_requested=changes_requested,
                                  sort=sort, offset=offset, limit=limit)
 
+    @app.get("/api/proposals/{pid}")
+    def proposal_detail(pid: str):
+        """One proposal with every revision, its evidence anchors (no passage text) and current state."""
+        from .util import check_id
+        svc = state.svc()
+        check_id(pid, "proposal id")
+        p = svc.store.read_yaml(f"src/proposals/{pid}.yaml")
+        if p is None:
+            raise ObaiError("not_found", f"no proposal {pid}")
+        return {**p, "state": svc._state_of(pid), "revision_of_project": svc.store.revision()}
+
     @app.get("/api/proposals/{pid}/notes")
     def notes_list(pid: str):
         return {"notes": state.svc().notes(pid)}

@@ -1,4 +1,4 @@
-// Sources, Design, Build/Review.
+// Design (Sources are in screens5, Build/Review in screens6).
 
 // ------------------------------------------------------------------ Design
 let dsView: any = null; // GET /api/design/{id}/{rev} + id/revision
@@ -111,33 +111,4 @@ screenRenderers.design = () => {
     }
     main.append(dc);
   }
-};
-
-// ------------------------------------------------------------------ Build / Review
-let proposalsList: any[] = [];
-screenLoaders.review = async () => {
-  proposalsList = proj ? ((await call("GET", "/api/proposals")) ?? []) : [];
-};
-screenRenderers.review = () => {
-  const main = $("screen");
-  if (!proj) { main.append(needProject()!); return; }
-  const rv = card("review.title");
-  if (review && review.items && review.items.length) {
-    rv.append(table(["review.col.proposal", "review.col.revision", "review.col.kind", "review.col.name", "review.col.en", "review.col.fr", "review.col.hash"],
-      review.items.map((i: any) => [i.proposal, String(i.revision), String(i.kind), String(i.name), String(i.labels?.en ?? ""), String(i.labels?.fr ?? ""), mono(short(i.hash))])));
-    rv.append(el("p", {}, `${t("review.digest")}: `, mono(short(review.approval_digest))));
-    rv.append(btn("btn.approve_group", () => { void (async () => {
-      setError(null);
-      if (!review || !review.design) { setError({ error: "missing_dependency", message: t("review.need_design") }); return; }
-      const r = await window.obai.approveGroup({ group: review.group, members: review.members, design_digest: review.design.digest, expected_revision: proj?.revision });
-      if (isErr(r)) setError(r); else setNotice(t("touchid.approved"));
-      await showScreen("review", true);
-    })(); }, { primary: true, id: "btn-approve-group", disabled: !canApprove() }), approveHint() ?? "");
-  } else rv.append(el("p", { class: "muted" }, t("review.none")));
-  main.append(rv);
-  const pc = card("proposals.title");
-  pc.append(proposalsList.length ? table(["review.col.proposal", "review.col.kind", "review.col.name", "proposals.group", "design.status", "proposals.term"],
-    proposalsList.map((p) => [p.proposal, String(p.kind), String(p.name), String(p.group), pill(p.status === "approved" ? "approved" : "in_review", tv("pstatus.", p.status)), String(p.term_id ?? "—")]))
-    : el("p", { class: "muted" }, t("proposals.none")));
-  main.append(pc);
 };

@@ -18,6 +18,9 @@ def test_inbox_notes_reject_and_deprecate_over_http(tmp_path):
     page = c.get("/api/inbox", params={"status": "proposed", "limit": 2}).json()
     assert page["total"] >= 2 and len(page["items"]) == 2
     pid = page["items"][0]["id"]
+    d = c.get(f"/api/proposals/{pid}").json()
+    assert d["id"] == pid and d["revisions"][-1]["evidence"] is not None and d["state"]["status"] == "proposed"
+    assert c.get("/api/proposals/..%2Fx").status_code in (400, 403, 404)
     r = c.post(f"/api/proposals/{pid}/notes", json={"type": "comment", "text": "why?", "reviewer": "Rev",
                                                     "request_id": "n1"})
     assert r.status_code == 200 and c.get(f"/api/proposals/{pid}/notes").json()["notes"][0]["text"] == "why?"

@@ -16,6 +16,7 @@ let designs: any[] = [];
 let review: any = null;
 let pipelineJob: any = null;
 let pipelineVerify: any = null;
+let srcFocus: { source: string; locator: any } | null = null; // set by an evidence link, read by Sources
 const screenRenderers: Record<string, () => Promise<void> | void> = {};
 const screenLoaders: Record<string, () => Promise<void>> = {}; // fetch what the screen needs (optional)
 
@@ -49,11 +50,29 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return n;
 }
 
+let conflictFiles: any[] | null = null; // external_changes from the last conflict
 function setError(e: any): void {
   lastError = e && e.error ? { error: String(e.error), message: String(e.message ?? "") } : null;
   const box = $("error-box");
   box.hidden = !lastError;
   box.textContent = lastError ? `${t("error.label")}: ${lastError.error} — ${lastError.message}` : "";
+  // conflict recovery: files edited outside the app, or a second writer
+  const ext = e && e.error === "conflict" && e.details && Array.isArray(e.details.external_changes) ? e.details.external_changes : null;
+  if (ext) conflictFiles = ext;
+  renderConflictBanner();
+  if (e && e.error === "stale_revision") {
+    setNotice(t("stale.reloaded"));
+    window.setTimeout(() => { void showScreen(currentScreen, true); }, 0);
+  }
+}
+function renderConflictBanner(): void {
+  const b = $("conflict-box");
+  b.hidden = !conflictFiles;
+  if (!conflictFiles) { b.replaceChildren(); return; }
+  b.replaceChildren(el("b", {}, t("conflict.title")), " ", t("conflict.text"),
+    el("ul", {}, ...conflictFiles.slice(0, 8).map((f: any) => el("li", { class: "mono" }, `${f.change}: ${f.file}`)),
+      conflictFiles.length > 8 ? el("li", {}, `+${conflictFiles.length - 8}`) : null),
+    el("button", { type: "button", id: "btn-reconcile", class: "primary", onclick: () => { void openReconcile(); } }, t("conflict.review")));
 }
 function setNotice(msg: string | null): void {
   const box = $("notice-box");
@@ -220,4 +239,32 @@ function selectField(labelKey: string, obj: any, key: string, options: string[],
   const sel = el("select", { "aria-label": t(labelKey), onchange: () => { obj[key] = sel.value; } },
     ...options.map((o) => el("option", { value: o, selected: obj[key] === o }, optPrefix ? tv(optPrefix, o) : o)));
   return el("label", { class: "field" }, el("span", { class: "flabel" }, t(labelKey)), sel);
+}
+
+// ---- modal dialogs (native <dialog>: focus is trapped and Escape closes)
+function openDialog(titleKey: string, body: HTMLElement, actions: HTMLElement[], id = "dlg"): HTMLDialogElement {
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => d.remove());
+  const dlg = el("dialog", { class: "app-dialog", id, "aria-label": t(titleKey) },
+    el("h2", {}, t(titleKey)), body,
+    el("div", { class: "actions" }, ...actions, el("button", { type: "button", class: "ghost", id: id + "-close", onclick: () => dlg.close() }, t("btn.close"))));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  return dlg;
+}
+const dialogOpen = (): boolean => !!document.querySelector("dialog.app-dialog[open]");
+
+// the reviewer name typed by the user is a per-user setting (never a credential, never signed)
+let reviewerMem: string | null = null; // smoke only: keeps the name out of the real per-user setting
+function reviewerName(): string {
+  if (reviewerMem !== null) return reviewerMem;
+  try { return localStorage.getItem("obai.reviewer") ?? ""; } catch { return ""; }
+}
+function setReviewerName(v: string): void {
+  if (reviewerMem !== null) { reviewerMem = v; return; }
+  try { localStorage.setItem("obai.reviewer", v); } catch { /* storage may be unavailable */ }
+}
+function reviewerField(): { node: HTMLElement; get: () => string } {
+  const inp = el("input", { type: "text", id: "reviewer-name", maxlength: "80", value: reviewerName(), "aria-label": t("review.reviewer"), oninput: () => setReviewerName(inp.value.trim()) });
+  return { node: el("label", { class: "field" }, el("span", { class: "flabel" }, `${t("review.reviewer")} (${t("review.unverified")})`), inp), get: () => inp.value.trim() };
 }

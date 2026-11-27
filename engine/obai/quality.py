@@ -83,8 +83,9 @@ def _robot_lock() -> dict:
 def toolchain() -> dict:
     """Locate Java 17 and the pinned, checksum-verified robot.jar. Never downloads anything."""
     lock = _robot_lock()
-    jar = Path(os.environ.get("OBAI_ROBOT_JAR") or BASE / ".tools" / "robot" / lock["version"] / "robot.jar")
-    java = os.environ.get("OBAI_JAVA")
+    from .runtime import bundled_java, runtime_dir
+    jar = Path(os.environ.get("OBAI_ROBOT_JAR") or runtime_dir() / "robot" / lock["version"] / "robot.jar")
+    java = os.environ.get("OBAI_JAVA") or (str(bundled_java()) if bundled_java() else "")
     if not java:
         try:
             home = subprocess.run(["/usr/libexec/java_home", "-v", "17"], capture_output=True, text=True,

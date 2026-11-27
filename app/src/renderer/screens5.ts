@@ -108,11 +108,19 @@ screenRenderers.sources = () => {
   // table
   const rows: any[] = srcData?.sources ?? [];
   const sc = card("sources.title", el("p", { class: "muted" }, `${t("sources.registered")}: ${rows.length}`));
+  const focusNote = srcFocus ? el("p", { class: "focusnote", id: "src-focus-note" }, `${t("sources.focus")}: ${srcFocus.source} · ${t("sources.locator")}: ${JSON.stringify(srcFocus.locator ?? {})}`) : null;
+  if (focusNote) sc.append(focusNote);
   sc.append(rows.length ? table(["sources.id", "orsd.revision", "sources.name", "sources.type", "sources.format", "src.status", "sources.rights", "sources.confidential",
     "perm.retain", "perm.quote", "perm.transmit", "perm.redistribute", "sources.duplicate", "sources.note", "sources.language"],
     rows.map((r) => [r.source_id, String(r.revision), r.title, r.type, r.format, tv("src.st.", r.status), r.rights, r.confidential, r.perm_retain, r.perm_quote, r.perm_transmit, r.perm_redistribute, r.duplicate_of || "—", r.note || "", r.language || ""]), "wide")
     : el("p", { class: "muted" }, t("sources.none")));
+  if (srcFocus) {
+    const want = srcFocus.source;
+    sc.querySelectorAll("tbody tr").forEach((tr) => { if ((tr.firstElementChild?.textContent ?? "") === want) { tr.classList.add("focusrow"); tr.setAttribute("id", "src-focus-row"); } });
+    srcFocus = null;
+  }
   main.append(sc);
+  const fr = document.getElementById("src-focus-row"); if (fr) window.setTimeout(() => fr.scrollIntoView({ block: "center" }), 0);
   // report groups
   const rep = srcData?.report ?? {};
   const gc = card("sources.report");

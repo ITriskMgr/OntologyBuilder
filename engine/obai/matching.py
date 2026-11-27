@@ -29,12 +29,8 @@ def lexical(a: str, b: str) -> float:
 
 
 def _model_dir() -> Path | None:
-    lock = REPO / "tools" / "models.lock"
-    if not lock.exists():
-        return None
-    rev = next((ln.split("=", 1)[1] for ln in lock.read_text().splitlines() if ln.startswith("revision=")), "")
-    d = REPO / ".tools" / "models" / f"minilm-{rev[:7]}"
-    return d if (d / "model_qint8_arm64.onnx").exists() and (d / "tokenizer.json").exists() else None
+    from .runtime import model_dir
+    return model_dir()[0]  # checksum-verified against tools/models.lock
 
 
 @lru_cache(maxsize=1)

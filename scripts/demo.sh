@@ -5,13 +5,14 @@
 # Output project: workspace/demo-project (or $OBAI_DEMO_DIR, which must end in demo-project)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OBAI="$ROOT/.venv/bin/obai"
+OBAI="${OBAI_BIN:-$ROOT/.venv/bin/obai}"          # OBAI_BIN: e.g. the packaged app's frozen engine
 PY="$ROOT/.venv/bin/python"
-DEMO="$ROOT/examples/dependency-demo"
+DEMO="${OBAI_EXAMPLES_DIR:-$ROOT/examples/dependency-demo}"
+if [[ -n "${OBAI_BIN:-}" ]]; then FIX=("$OBAI" fixture-owner); else FIX=("$PY" -m obai.testing); fi
 OUT="${OBAI_DEMO_DIR:-$ROOT/workspace/demo-project}"
 MODE="scripted"
 [[ "${1:-}" == "--interactive" ]] && MODE="interactive"
-[[ -x "$OBAI" ]] || { echo "Run scripts/setup.sh first." >&2; exit 1; }
+[[ -x "$OBAI" ]] || { echo "Run scripts/setup.sh first (or set OBAI_BIN)." >&2; exit 1; }
 [[ "$(basename "$OUT")" == demo-project* ]] || { echo "Refusing: OBAI_DEMO_DIR must end in demo-project" >&2; exit 1; }
 rm -rf "$OUT"
 step() { printf '\n== %s\n' "$*"; }
@@ -37,7 +38,7 @@ ob --request-id demo-orsd orsd save "$DEMO/inputs/orsd.yaml"
 ob --request-id demo-cq cq add "$DEMO/inputs/CQ-001.yaml" "$DEMO/inputs/CQ-001.rq" --fixtures "$DEMO/fixtures"
 step "2b. Owner accepts the ORSD and CQ-001 (the test oracle)"
 if [[ $MODE == scripted ]]; then
-  "$PY" -m obai.testing --project "$OUT" accept-requirements
+  "${FIX[@]}" --project "$OUT" accept-requirements
 else
   ob orsd accept
   ob cq accept CQ-001
@@ -51,7 +52,7 @@ step "4. Submit design revision ODS-001 (it snapshots the import lock)"
 ob --request-id demo-design design submit "$DEMO/inputs/design.yaml"
 step "5. Owner approves the design"
 if [[ $MODE == scripted ]]; then
-  "$PY" -m obai.testing --project "$OUT" approve-design ODS-001
+  "${FIX[@]}" --project "$OUT" approve-design ODS-001
 else
   ob design approve ODS-001
 fi
@@ -60,7 +61,7 @@ ob --request-id demo-extract extract --provider recorded --recording "$DEMO/reco
 step "7. Owner approves group terms/core"
 ob review show terms/core
 if [[ $MODE == scripted ]]; then
-  "$PY" -m obai.testing --project "$OUT" approve-group terms/core
+  "${FIX[@]}" --project "$OUT" approve-group terms/core
 else
   ob review approve terms/core
 fi

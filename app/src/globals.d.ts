@@ -40,6 +40,15 @@ interface ObaiBridge {
   registerSource(args: ObaiRegisterArgs): Promise<any>;
   confirmSourceMove(args: { source: string }): Promise<any>;
   startRun(args: ObaiStartRunArgs): Promise<any>;
+  smokeTouch(): Promise<any>;
+  rejectProposals(args: { members: { proposal: string; revision: number; hash: string }[]; reason: string }): Promise<any>;
+  deprecateTerm(args: { term: string; replacement?: string | null; note: string }): Promise<any>;
+  applyImport(args: { import: string; rows?: number[] }): Promise<any>;
+  exportWorkbook(args: { group?: string; audience: "internal" | "external" }): Promise<any>;
+  importWorkbook(): Promise<any>;
+  backupProject(args: { include_private: boolean }): Promise<any>;
+  restoreProject(): Promise<any>;
+  openRestored(): Promise<any>;
   ownerKeyInfo(): Promise<any>;
   createOwnerKey(): Promise<any>;
   enrollOwnerKey(): Promise<any>;

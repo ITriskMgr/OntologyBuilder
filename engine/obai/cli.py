@@ -159,6 +159,13 @@ def cmd_backup(args):
     return ApplicationService.restore(args.file, args.dest)
 
 
+def cmd_doctor(args):
+    from .runtime import doctor
+    rep = doctor()
+    args._exit = 0 if rep["ok"] else 1
+    return rep
+
+
 def cmd_view(args):
     svc = _svc(args)
     if args.what == "graph":
@@ -585,6 +592,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dest", nargs="?")
     p.add_argument("--include-private", action="store_true", help="add retained private evidence")
     p.set_defaults(fn=cmd_backup)
+
+    sub.add_parser("doctor", help="runtime diagnostics: Java, ROBOT, MiniLM, OCR, versions, checksums").set_defaults(
+        fn=cmd_doctor)
 
     p = sub.add_parser("view", help="graph, tree, or diff against a release")
     p.add_argument("what", choices=["graph", "tree", "release-diff"])

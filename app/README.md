@@ -17,10 +17,22 @@ of content editing: ORSD, CQ question and design title text is always edited sid
    plus the pinned imports and baseline inventory.
 4. **Design**: revisions with status, rendered document, edit = fork a new draft revision (title EN|FR, sections, decisions and
    trace as validated JSON), diff of two revisions, owner "Approve design".
-5. **Build / Review**: `terms/core` review table, owner "Approve group", proposals list.
+5. **Build / Review** (increment D), five views:
+   - *Inbox*: paged and filtered proposals (status, group, kind, text, changes requested, sort, counts), a detail pane (label and
+     definition EN | FR side by side, saved as a new revision; evidence anchors that open the source in Sources; notes: comment,
+     grade, request changes, recommend, named but unsigned and shown as "unverified name"; split, merge, revision diff), owner
+     "Reject…" and "Deprecate…" (signed), and the group approval table as before. Keyboard: j/k or arrows, Enter, x, c, e, r, ?
+     (never while typing in a field).
+   - *Graph* (own SVG, layered; status colours, external nodes dashed; click or Enter opens the term) and *Tree* (collapsible).
+   - *Pending changes* (new and changed proposals; compare with the latest release).
+   - *Workbooks*: export (save dialog in main; internal or external audience), import (open dialog in main), imports list, per-row
+     outcomes (valid, stale, duplicate, invalid, no action, with the reason) and owner "Apply valid rows…" with row selection.
+   - Conflict recovery: a banner for files edited outside the app ("Review and accept" shows the preview, then reconciles; if a
+     file is unreadable it says to fix or restore it, e.g. with git); a stale revision reloads the screen and says why.
 6. **Quality**: gate checks (blocking ones highlighted), CQ scenarios, trace matrix with findings.
 7. **Publish**: pipeline button and releases (version, parent, compatibility, changes, quality, approvals, notice).
-8. **Settings**: UI language, owner-key card, engine and shell version, and **Providers**: per provider LOCAL/CLOUD badge, model,
+8. **Settings**: Backup (save dialog; include-private checkbox with a warning), Restore (zip and empty folder from dialogs, then
+   "Open the restored project" restarts the engine on it); UI language, owner-key card, engine and shell version, and **Providers**: per provider LOCAL/CLOUD badge, model,
    base URL (saved through the engine), key present or the terminal command to set it (keys are never entered in the app),
    Probe, and the default provider (last used, or pinned).
 9. **Runs**: provider, model, budget and optional price; **Plan** shows what would be sent and what is withheld and why, data
@@ -68,6 +80,13 @@ The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --s
   (accept ORSD / CQ, approve design / group, enrol) exist only as dedicated IPC handlers that sign with the owner's key.
 - Key file: `$OBAI_OWNER_KEY_FILE` or `~/Library/Application Support/OntologyBuilder/owner-key.json`.
   Smoke mode points it at a non-existent temp path and never calls `sign` or `create`.
+
+## Smoke (increment D)
+`review` in the smoke JSON covers: inbox paging (page size 2, distinct pages) and filters (status, text), adding a note, keyboard
+(j, Enter, x, k, `?`, and that j does nothing while typing), graph and tree rendering, the pending view, workbook export (internal and
+external), import of a reviewer's filled copy with per-row outcomes, backup and restore, the conflict banner, and the settings buttons.
+In smoke mode the file dialogs are replaced by fixed files in the temp workspace, and main fills one row of the exported workbook with
+the engine's openpyxl (smoke only). With `OBAI_SMOKE_APPROVALS` the stand-in signer also signs one workbook apply and one reject.
 
 ## Smoke
 Also: lists the six providers, plans the `recorded` provider (planned > 0) and starts a recorded run through `startRun`, waiting for the

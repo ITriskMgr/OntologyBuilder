@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Release build (increment D): OntologyBuilder.app for Apple silicon, macOS 26+, with the frozen engine and a
+# bundled runtime (jlink'd Java 17, ROBOT, MiniLM), signed with the owner's Developer ID (hardened runtime).
+# Notarization is separate and started by the owner: scripts/notarize.sh PROFILE.
+#   scripts/package-app.sh            build + sign (identity from OBAI_SIGN_IDENTITY or the single Developer ID)
+#   scripts/package-app.sh --unsigned build only (ad-hoc), e.g. for CI
+# Output: build/release/OntologyBuilder.app, OntologyBuilder-<version>-arm64.zip and .dmg
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+VERSION="$(cat VERSION)"
+SIGN=1; [[ "${1:-}" == "--unsigned" ]] && SIGN=0
+[[ -x .venv/bin/pyinstaller ]] || .venv/bin/pip install -q -r engine/requirements-build.lock
+[[ -x .venv/bin/obai-owner-key && -f .tools/robot/1.9.11/robot.jar ]] || scripts/setup.sh
+.venv/bin/obai doctor > /dev/null || { .venv/bin/obai doctor; echo "fix the development runtime first" >&2; exit 1; }
+
+RT=build/runtime
+JHOME="$(/usr/libexec/java_home -v 17)"
+JVER="$("$JHOME/bin/java" -version 2>&1 | head -1)"
+if [[ ! -x "$RT/jre/bin/java" || "$(cat "$RT/jre.source" 2>/dev/null)" != "$JHOME|$JVER" ]]; then
+  echo "== jlink a Java runtime from $JHOME ($JVER)"
+  if [[ -d "$RT/jre" ]]; then rm -rf "${RT:?}/jre"; fi; mkdir -p "$RT"
+  "$JHOME/bin/jlink" --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.zipfs,jdk.charsets \
+    --strip-debug --no-man-pages --no-header-files --compress=2 --output "$RT/jre"
+  echo "$JHOME|$JVER" > "$RT/jre.source"
+fi
+ROBOT_VER="$(sed -n 's/^version=//p' tools/robot.lock)"
+mkdir -p "$RT/robot/$ROBOT_VER"; cp -p ".tools/robot/$ROBOT_VER/robot.jar" "$RT/robot/$ROBOT_VER/robot.jar"
+REV="$(sed -n 's/^revision=//p' tools/models.lock)"
+mkdir -p "$RT/models"; if [[ -d "$RT/models/minilm-${REV:0:7}" ]]; then rm -rf "${RT:?}/models/minilm-${REV:0:7}"; fi; cp -Rp ".tools/models/minilm-${REV:0:7}" "$RT/models/"
+cp -p tools/robot.lock tools/models.lock "$RT/"
+echo "== verify the bundled runtime against its locks"
+OBAI_RUNTIME_DIR="$ROOT/$RT" OBAI_JAVA= .venv/bin/obai doctor > build/runtime-doctor.json || { cat build/runtime-doctor.json; exit 1; }
+
+for d in build/engine build/pyi build/release build/release-tmp; do if [[ -d "$d" ]]; then rm -rf "./$d"; fi; done
+echo "== freeze the engine (PyInstaller onedir)"
+.venv/bin/pyinstaller --noconfirm --log-level WARN --onedir --name obai-engine \
+  --distpath build/engine --workpath build/pyi --specpath build/pyi \
+  --paths engine --collect-submodules obai --collect-submodules rdflib --collect-submodules uvicorn \
+  --collect-submodules pyshacl --collect-data pyshacl --collect-submodules owlrl \
+  --collect-all rapidocr --collect-submodules onnxruntime --collect-submodules tokenizers \
+  --collect-submodules anthropic --collect-submodules pypdfium2 --collect-data pypdfium2 \
+  --collect-submodules docx --collect-data docx --collect-submodules openpyxl \
+  --add-data "$ROOT/engine/obai/prompts:obai/prompts" --add-data "$ROOT/VERSION:." \
+  --add-data "$ROOT/tools/robot.lock:tools" --add-data "$ROOT/tools/models.lock:tools" \
+  tools/packaging/obai_entry.py
+
+echo "== package the shell"
+(cd app && npm run -s build && npx --no-install electron-packager . OntologyBuilder \
+  --platform=darwin --arch=arm64 --out=../build/release-tmp --overwrite --asar \
+  --app-version="$VERSION" --build-version="$VERSION" --app-bundle-id=org.ontologybuilder.app \
+  --darwin-dark-mode-support --ignore='^/src' --ignore='^/scripts' --ignore='^/README' \
+  --extend-info='{"LSMinimumSystemVersion":"26.0"}' \
+  --extra-resource=../build/engine/obai-engine --extra-resource=../.venv/bin/obai-owner-key \
+  --extra-resource=../build/runtime --extra-resource=../examples > /dev/null)
+mkdir -p build/release
+mv build/release-tmp/OntologyBuilder-darwin-arm64/OntologyBuilder.app build/release/
+if [[ -d build/release-tmp ]]; then rm -rf ./build/release-tmp; fi
+APP=build/release/OntologyBuilder.app
+
+if [[ $SIGN == 1 ]]; then
+  ID="${OBAI_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
+  [[ -n "$ID" ]] || { echo "no Developer ID Application identity found" >&2; exit 1; }
+  echo "== sign with $ID (hardened runtime, timestamp)"
+  (cd app && node ../tools/packaging/sign_app.mjs "$ROOT/$APP" "$ID")
+  codesign --verify --deep --strict --verbose=1 "$APP"
+  echo "   Gatekeeper before notarization (expected: rejected/unnotarized):"
+  spctl --assess --type execute -vv "$APP" 2>&1 | sed 's/^/   /' || true
+fi
+
+echo "== archives"
+ditto -c -k --keepParent "$APP" "build/release/OntologyBuilder-$VERSION-arm64.zip"
+hdiutil create -quiet -volname "OntologyBuilder $VERSION" -srcfolder "$APP" -ov -format UDZO \
+  "build/release/OntologyBuilder-$VERSION-arm64.dmg"
+[[ $SIGN == 1 ]] && codesign -s "$ID" --timestamp "build/release/OntologyBuilder-$VERSION-arm64.dmg"
+du -sh "$APP" build/release/*.zip build/release/*.dmg | sed 's/^/   /'
+
+echo "== smoke the packaged app (bundled engine and runtime, temp workspace, no Touch ID)"
+mkdir -p workspace/check
+OBAI_SMOKE=1 OBAI_SMOKE_OUT="$ROOT/workspace/check/smoke-release.json" "$APP/Contents/MacOS/OntologyBuilder" >/dev/null 2>&1 \
+  || { cat "$ROOT/workspace/check/smoke-release.json" 2>/dev/null; echo "RELEASE SMOKE FAILED" >&2; exit 1; }
+"$APP/Contents/Resources/obai-engine/obai-engine" doctor > build/release/doctor.json \
+  || { cat build/release/doctor.json; echo "BUNDLED RUNTIME CHECK FAILED" >&2; exit 1; }
+echo "   doctor: build/release/doctor.json; smoke: workspace/check/smoke-release.json — RELEASE BUILD PASSED"

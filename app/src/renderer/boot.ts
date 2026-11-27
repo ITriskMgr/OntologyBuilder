@@ -8,6 +8,172 @@ async function openExample(): Promise<void> {
   await showScreen(currentScreen);
 }
 
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+async function waitFor(cond: () => boolean, ms = 3000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (cond()) return true; await sleep(50); }
+  return cond();
+}
+const press = (key: string): void => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); };
+
+// Review workflow (increment D): inbox paging and filter, a note, keyboard, graph, tree, workbooks, backup/restore, conflict banner
+async function smokeReview(): Promise<Record<string, any>> {
+  const o: Record<string, any> = {};
+  reviewerMem = "Smoke Reviewer"; // never written to the real per-user setting
+  rv.view = "list"; rv.limit = 2; rv.offset = 0; rv.cur = 0; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" };
+  await showScreen("review");
+  const p1 = items().map((i) => i.id);
+  const total = rv.data?.total ?? 0;
+  rv.offset = 2; await showScreen("review", true);
+  const p2 = items().map((i) => i.id);
+  o.paging = { total, page1: p1.length, page2: p2.length, distinct: p1.length > 0 && p2.every((x) => !p1.includes(x)), counts: rv.data?.counts, ok: total >= 3 && p1.length === 2 && p2.length >= 1 && p1.every((x) => !p2.includes(x)) };
+  rv.offset = 0; rv.limit = 50;
+  rv.f.status = "rejected"; await loadInbox(); const rejectedN = rv.data?.total;
+  rv.f.status = "proposed"; await loadInbox(); const proposedN = rv.data?.total;
+  const firstName = items()[0]?.name ?? "";
+  rv.f.status = ""; rv.f.q = firstName; await loadInbox(); const qN = rv.data?.total;
+  o.filter = { rejected: rejectedN, proposed: proposedN, q_total: qN, ok: rejectedN === 0 && proposedN > 0 && qN >= 1 && qN <= total };
+  rv.f.q = ""; rv.cur = 0; await showScreen("review", true);
+  // add a note through the detail pane's own function
+  const pid = items()[0]?.id;
+  await loadDetail(pid);
+  const before = rv.notes.length;
+  await addNote("comment", "", "smoke note");
+  o.note = { proposal: pid, before, after: rv.notes.length, unverified_shown: !!document.querySelector("#notes-panel .muted") && ($("notes-panel").textContent ?? "").includes(t("review.unverified")), ok: rv.notes.length === before + 1 };
+  // keyboard: j moves, Enter opens, x selects, ? opens the help dialog
+  rv.detailId = null; rv.cur = 0; rv.sel.clear(); await showScreen("review", true);
+  press("j"); await waitFor(() => rv.cur === 1);
+  const moved = rv.cur;
+  press("Enter"); const second = items()[1]?.id;
+  const opened = await waitFor(() => rv.detailId === second && !!rv.edit);
+  press("x"); await waitFor(() => rv.sel.has(second));
+  press("k"); await waitFor(() => rv.cur === 0);
+  press("?"); const helpOpen = await waitFor(() => dialogOpen());
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  o.keyboard = { moved_to: moved, opened, selected: rv.sel.has(second), back: rv.cur, help_dialog: helpOpen, ok: moved === 1 && opened && rv.sel.has(second) && rv.cur === 0 && helpOpen };
+  rv.sel.clear();
+  // a shortcut must not fire while typing in a field
+  const q = document.getElementById("f-q") as HTMLInputElement;
+  q.focus(); q.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+  o.keyboard.not_while_typing = rv.cur === 0; o.keyboard.ok = o.keyboard.ok && rv.cur === 0;
+  // graph and tree
+  rv.view = "graph"; await showScreen("review", true);
+  const gnodes = document.querySelectorAll("#graph-svg g.node").length, gedges = document.querySelectorAll("#graph-svg line.edge").length;
+  o.graph = { nodes: gnodes, edges: gedges, ok: gnodes > 0 };
+  rv.view = "tree"; await showScreen("review", true);
+  const tnodes = document.querySelectorAll("#tree-classes li").length;
+  o.tree = { nodes: tnodes, ok: tnodes > 0 };
+  rv.view = "pending"; await showScreen("review", true);
+  o.pending = { items: rv.pending?.pending?.length ?? -1, ok: (rv.pending?.pending?.length ?? -1) >= 0 && !!document.getElementById("pending-list") };
+  // workbooks: export (internal, external), import the reviewer's filled copy, per-row outcomes
+  rv.view = "workbooks"; rv.wbGroup = "terms/core";
+  const e1 = await window.obai.exportWorkbook({ group: "terms/core", audience: "internal" });
+  const e2 = await window.obai.exportWorkbook({ group: "terms/core", audience: "external" });
+  const im = await window.obai.importWorkbook();
+  await showScreen("review", true);
+  if (!isErr(im) && im.import) await showImport(im.import);
+  const rows: any[] = rv.imp?.rows ?? [];
+  o.workbook = { export_internal: isErr(e1) ? e1 : { rows: e1.rows, audience: e1.audience }, export_external: isErr(e2) ? e2 : { rows: e2.rows, audience: e2.audience },
+    import: isErr(im) ? im : { id: im.import, summary: im.summary }, outcomes: rows.map((r) => `${r.sheet_row}:${r.outcome}`), table_rows: document.querySelectorAll("#import-rows tbody tr").length,
+    ok: !isErr(e1) && !isErr(e2) && e1.audience === "internal" && e2.audience === "external" && !isErr(im) && (im.summary?.valid ?? 0) >= 1 && rows.some((r) => r.outcome === "valid") && document.querySelectorAll("#import-rows tbody tr").length === rows.length };
+  // backup and restore (paths are fixed files in the temp workspace in smoke mode)
+  const bk = await window.obai.backupProject({ include_private: false });
+  const rs = await window.obai.restoreProject();
+  o.backup = { backup: isErr(bk) ? bk : { files: bk.files, private_skipped: bk.private_skipped }, restore: isErr(rs) ? rs : { files: rs.files }, ok: !isErr(bk) && bk.files > 0 && !isErr(rs) && rs.files > 0 };
+  o.flows = await smokeReviewFlows();
+  // conflict banner for files edited outside the app
+  setError({ error: "conflict", message: "files changed outside", details: { external_changes: [{ file: "src/proposals/P-0001.yaml", change: "modified" }] } });
+  const banner = !$("conflict-box").hidden && !!document.getElementById("btn-reconcile");
+  setError(null); conflictFiles = null; renderConflictBanner();
+  o.conflict_banner = banner;
+  // settings shows backup/restore
+  await showScreen("settings");
+  o.settings_backup = !!document.getElementById("btn-backup") && !!document.getElementById("btn-restore");
+  await showScreen("overview");
+  o.ok = ["paging", "filter", "note", "keyboard", "graph", "tree", "pending", "workbook", "backup"].every((k) => o[k]?.ok === true) && o.conflict_banner && o.settings_backup && o.flows?.ok === true;
+  return o;
+}
+
+// Review flows that change proposals (increment D, second part): evidence link, edit and diff, split, merge, stale revision, reconcile
+async function smokeReviewFlows(): Promise<Record<string, any>> {
+  const f: Record<string, any> = {};
+  const mkp = async (name: string): Promise<string> => {
+    const r = await window.obai.api("POST", "/api/proposals", { payload: { kind: "class", name, labels: { en: name, fr: name + " (fr)" }, definitions: { en: "d", fr: "d" } }, evidence: [], group: "terms/smoke", request_id: uid() });
+    return isErr(r) ? "" : r.proposal;
+  };
+  const X = await mkp("SmokeEdit"), Y = await mkp("SmokeSplit"), Z1 = await mkp("SmokeMergeA"), Z2 = await mkp("SmokeMergeB");
+  const setVal = (n: Element | null | undefined, v: string): void => { const i = n as HTMLInputElement; i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
+  const statusOf = async (q: string): Promise<string[]> => { const r = await window.obai.api("GET", `/api/inbox?q=${encodeURIComponent(q)}&limit=20`); return isErr(r) ? [] : r.items.map((i: any) => `${i.name}:${i.status}`); };
+  rv.view = "list"; rv.limit = 50; rv.offset = 0; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.sel.clear();
+  // 1. detail from GET /api/proposals/{id}, then an evidence link opens the Sources screen on that source
+  await showScreen("review");
+  await loadDetail("P-0001");
+  const ev = rv.detail?.revisions?.[rv.detail.revisions.length - 1]?.evidence ?? [];
+  await renderScreen();
+  const link = document.getElementById("ev-0") as HTMLElement | null;
+  link?.click();
+  const there = await waitFor(() => currentScreen === "sources" && !!document.getElementById("src-focus-row"));
+  f.evidence_link = { detail_loaded: !!rv.detail && !rv.detailMissing, definition_shown: (rv.edit?.definitions.en ?? "").length > 0, evidence: ev.length, screen: currentScreen, row_highlighted: there, ok: !rv.detailMissing && ev.length > 0 && there };
+  // 2. an EN/FR edit makes revision 2; its revision diff is shown
+  rv.f.group = "terms/smoke"; await showScreen("review");
+  await loadDetail(X);
+  rv.edit!.labels.en += " edited"; rv.edit!.labels.fr += " modifié"; rv.edit!.definitions.en = "edited definition";
+  (document.getElementById("btn-save-revision") as HTMLElement).click();
+  const two = await waitFor(() => rv.detail?.revisions?.length === 2 && rv.detailId === X, 5000);
+  (document.getElementById("btn-rev-diff") as HTMLElement | null)?.click();
+  const diffShown = await waitFor(() => !!document.getElementById("rev-diff") && (rv.diff?.changes?.length ?? 0) > 0);
+  f.edit_diff = { revisions: rv.detail?.revisions?.length, diff_fields: (rv.diff?.changes ?? []).map((c: any) => c.field), diff_shown: diffShown, ok: two && diffShown };
+  // 3. split one pending proposal into two
+  await showScreen("review");
+  rv.cur = Math.max(0, items().findIndex((i) => i.id === Y));
+  openSplit();
+  const dlg = document.getElementById("dlg-split");
+  const texts = dlg ? Array.from(dlg.querySelectorAll("input[type=text]")) : [];
+  setVal(texts[1], "SmokeSplitOne"); setVal(texts[4], "SmokeSplitTwo"); setVal(texts[5], "Split two"); setVal(texts[6], "Scindée deux");
+  (document.getElementById("btn-do-split") as HTMLElement | null)?.click();
+  await waitFor(() => !document.getElementById("dlg-split"), 5000);
+  const afterSplit = await statusOf("SmokeSplit");
+  f.split = { statuses: afterSplit, ok: afterSplit.includes("SmokeSplit:superseded") && afterSplit.includes("SmokeSplitOne:proposed") && afterSplit.includes("SmokeSplitTwo:proposed") };
+  // 4. merge two others
+  await showScreen("review");
+  rv.sel.clear(); items().filter((i) => i.id === Z1 || i.id === Z2).forEach((i) => rv.sel.add(i.id));
+  await renderScreen();
+  openMerge();
+  (document.getElementById("btn-do-merge") as HTMLElement | null)?.click();
+  await waitFor(() => !document.getElementById("dlg-merge"), 5000);
+  const afterMerge = await statusOf("SmokeMerge");
+  f.merge = { statuses: afterMerge, ok: afterMerge.includes("SmokeMergeA:proposed") && afterMerge.includes("SmokeMergeB:superseded") };
+  rv.sel.clear();
+  // 5. stale revision: a write with an outdated expected revision reloads the screen and says why
+  await showScreen("review");
+  await loadDetail(X);
+  if (rv.data) rv.data.revision = 0;
+  await addNote("comment", "", "stale probe");
+  const staleNotice = !$("notice-box").hidden && ($("notice-box").textContent ?? "") === t("stale.reloaded") && lastError?.error === "stale_revision";
+  await sleep(600);
+  f.stale = { error: lastError?.error, notice_shown: staleNotice, ok: staleNotice };
+  setError(null);
+  // 6. reconcile: a file edited outside the app -> banner -> review and accept -> cleared
+  await showScreen("review");
+  const touched = await window.obai.smokeTouch();
+  await loadDetail(X);
+  await addNote("comment", "", "conflict probe");
+  const banner = !$("conflict-box").hidden && !!document.getElementById("btn-reconcile");
+  (document.getElementById("btn-reconcile") as HTMLElement | null)?.click();
+  const ready = await waitFor(() => { const b = document.getElementById("btn-accept-reconcile") as HTMLButtonElement | null; return !!b && !b.disabled; });
+  (document.getElementById("btn-accept-reconcile") as HTMLElement | null)?.click();
+  const cleared = await waitFor(() => $("conflict-box").hidden && !document.getElementById("dlg-reconcile"), 6000);
+  setError(null);
+  await showScreen("review");
+  await loadDetail(X); await addNote("comment", "", "after reconcile");
+  const writable = lastError === null;
+  f.reconcile = { touched: touched?.touched, banner, accept_enabled: ready, cleared, write_after: writable, ok: !!touched?.touched && banner && ready && cleared && writable };
+  setError(null);
+  f.ok = ["evidence_link", "edit_diff", "split", "merge", "stale", "reconcile"].every((k) => f[k]?.ok === true);
+  return f;
+}
+
 // ---- smoke: drives the same bridge and the same screens a user session would
 async function smoke(skipDraft: boolean): Promise<void> {
   const out: Record<string, any> = {};
@@ -26,6 +192,9 @@ async function smoke(skipDraft: boolean): Promise<void> {
       window.obai.api("GET", "/api/design/../owner/key/1"),
       window.obai.api("POST", "/api/runs", { provider: "claude" }), window.obai.api("POST", "/api/sources/file", { path: "/etc/hosts" }),
       window.obai.api("POST", "/api/sources/root", { path: "/" }), window.obai.api("POST", "/api/sources/url", { url: "https://example.org" }),
+      window.obai.api("POST", "/api/workbooks/export", { path: "/tmp/x.xlsx" }), window.obai.api("POST", "/api/workbooks/import", { path: "/etc/hosts" }),
+      window.obai.api("POST", "/api/backup", { path: "/tmp/x.zip" }), window.obai.api("POST", "/api/restore", { zip: "a", dest: "b" }), window.obai.api("GET", "/api/inbox?evil=1"),
+      window.obai.api("GET", "/api/graph?scope=x"), window.obai.api("GET", "/api/proposals/../owner/key"),
       window.obai.api("GET", "/api/providers/evil/probe"), window.obai.api("POST", "/api/providers/evil/configure", {}), window.obai.api("GET", "/api/imports/../owner/key/inventory"),
     ]);
     out.disallowed_path_refused = refusals.every((x) => isErr(x) && x.error === "path_not_allowed");
@@ -61,6 +230,7 @@ async function smoke(skipDraft: boolean): Promise<void> {
       }
       out.run_result = isErr(j) ? { error: j.error } : { state: j.state, status: j.result?.status, passages: j.result?.passages, error: j.error };
     }
+    out.review = await smokeReview();
     if (skipDraft) {
       // a new ORSD draft would move the accepted-ORSD basis the example design was built on, which the approvals chain needs
       out.draft_roundtrip = { skipped: "approvals chain", ok: true };

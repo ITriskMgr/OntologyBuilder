@@ -38,9 +38,9 @@ function readVersion(): string {
 
 // ---------------------------------------------------------------- engine
 
-function startEngine(): Promise<void> {
+function startEngine(projectDir?: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const serveArgs = ["serve", "--workspace", workspace, "--session-from-stdin"];
+    const serveArgs = ["serve", "--workspace", workspace, "--session-from-stdin", ...(projectDir ? ["--project-dir", projectDir] : [])];
     const [cmd, args, cwd] = PACKAGED
       ? [path.join(RES, "obai-engine", "obai-engine"), serveArgs, RES]
       : [path.join(REPO, ".venv", "bin", "python"), ["-m", "obai.cli", ...serveArgs], path.join(REPO, "engine")];
@@ -73,7 +73,7 @@ function startEngine(): Promise<void> {
     });
     child.stderr!.on("data", (c: Buffer) => process.stderr.write("[engine] " + c.toString("utf8")));
     child.on("exit", (code) => {
-      engine = null;
+      if (engine === child) engine = null;
       clearTimeout(timeout);
       reject(new Error(`engine exited with code ${code}`));
     });
@@ -121,11 +121,13 @@ const GET_EXACT = new Set([
   "/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key",
   "/api/orsd", "/api/cqs", "/api/trace", "/api/quality", "/api/releases", "/api/imports",
   "/api/sources", "/api/providers", "/api/runs", "/api/prompts", "/api/reports/compare",
+  "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile",
 ]);
 const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork",
-  "/api/runs/plan", "/api/providers/default"]);
+  "/api/runs/plan", "/api/providers/default", "/api/proposals/merge", "/api/reconcile"]);
 const PROVIDER_IDS = "(?:claude|openai|google|omlx|ollama|lmstudio)";
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}";
+const PID = "P-[0-9]{1,8}";
 const GET_PATTERNS = [
   /^\/api\/jobs\/JOB-[0-9a-f]{1,32}$/,
   /^\/api\/orsd\/[0-9]{1,6}$/,
@@ -134,15 +136,50 @@ const GET_PATTERNS = [
   new RegExp(`^/api/design/${ID}/diff\\?a=[0-9]{1,6}&b=[0-9]{1,6}$`),
   /^\/api\/imports\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/inventory$/,
   new RegExp(`^/api/providers/${PROVIDER_IDS}/probe$`),
+  new RegExp(`^/api/proposals/${PID}$`),
+  new RegExp(`^/api/proposals/${PID}/notes$`),
+  new RegExp(`^/api/proposals/${PID}/diff(\\?a=[0-9]{1,6}&b=[0-9]{1,6})?$`),
+  /^\/api\/workbooks\/imports\/IMP-[0-9]{1,8}$/,
 ];
 const POST_PATTERNS = [
   new RegExp(`^/api/providers/${PROVIDER_IDS}/configure$`),
   /^\/api\/runs\/RUN-[0-9]{1,6}\/cancel$/,
+  new RegExp(`^/api/proposals/${PID}/(?:revise|notes|split)$`),
 ];
+// Query strings are validated key by key (names and value shapes), so a path cannot smuggle other parameters.
+const QUERY_RULES: Record<string, Record<string, RegExp>> = {
+  "/api/inbox": {
+    status: /^(?:proposed|approved|changed-after-approval|rejected|superseded|deprecated)$/,
+    group: /^[A-Za-z0-9][A-Za-z0-9_/-]{0,59}$/, kind: /^(?:class|object_property)$/,
+    q: /^[^\u0000-\u001f]{1,100}$/, changes_requested: /^(?:true|false)$/,
+    sort: /^(?:id|name|status|group)$/, offset: /^[0-9]{1,7}$/, limit: /^[0-9]{1,3}$/,
+  },
+  "/api/graph": { scope: /^(?:approved|preview)$/, group: /^[A-Za-z0-9][A-Za-z0-9_/-]{0,59}$/ },
+  "/api/tree": { scope: /^(?:approved|preview)$/ },
+  "/api/diff/release": { release: /^[0-9A-Za-z][0-9A-Za-z._-]{0,39}$/ },
+};
 // Everything under /api/owner/ except the read-only key view stays refused: owner decisions go only
-// through the dedicated IPC handlers below, which sign with the owner's key.
+// through the dedicated IPC handlers below, which sign with the owner's key. Workbook export/import, backup and
+// restore take their file paths from native dialogs in main, so they are not forwarded either.
 
 function allowed(method: string, p: string): boolean {
+  // smoke harness only: lets the renderer smoke create throw-away proposals to split, merge and edit
+  if (SMOKE && method === "POST" && p === "/api/proposals") return true;
+  const q = p.indexOf("?");
+  const pathOnly = q < 0 ? p : p.slice(0, q);
+  const rules = QUERY_RULES[pathOnly];
+  if (method === "GET" && rules) {
+    if (q < 0) return true;
+    for (const part of p.slice(q + 1).split("&")) {
+      const eq = part.indexOf("=");
+      if (eq <= 0) return false;
+      const key = part.slice(0, eq);
+      let val: string;
+      try { val = decodeURIComponent(part.slice(eq + 1).replace(/\+/g, " ")); } catch { return false; }
+      if (!rules[key] || !rules[key].test(val)) return false;
+    }
+    return true;
+  }
   if (method === "GET") return GET_EXACT.has(p) || GET_PATTERNS.some((re) => re.test(p));
   if (method === "POST") return POST_EXACT.has(p) || POST_PATTERNS.some((re) => re.test(p));
   return false;
@@ -382,6 +419,136 @@ async function startRun(a: ObaiStartRunArgs): Promise<any> {
   return { job: r.job, plan };
 }
 
+// ---------------------------------------------------------------- review decisions, workbooks, backup (increment D)
+
+const PROP_RE = /^P-[0-9]{1,8}$/;
+const TERM_RE = /^[A-Za-z0-9_]{1,60}$/;
+
+async function rejectProposals(a: { members: { proposal: string; revision: number; hash: string }[]; reason: string }): Promise<any> {
+  if (!a || !Array.isArray(a.members) || a.members.length === 0 || !isStr(a.reason) ||
+      !a.members.every((m) => m && PROP_RE.test(String(m.proposal)) && Number.isInteger(m.revision) && isStr(m.hash))) {
+    return { error: "invalid_request", message: "members and a reason are required" };
+  }
+  const members = a.members.map((m) => ({ proposal: m.proposal, revision: m.revision, hash: m.hash }));
+  return ownerDecision("reject", { members, reason: a.reason }, (sha) =>
+    `OntologyBuilder: reject ${members.length} proposal(s) (${sha.slice(0, 8)})`);
+}
+
+async function deprecateTerm(a: { term: string; replacement?: string | null; note: string }): Promise<any> {
+  if (!a || !TERM_RE.test(String(a.term)) || !isStr(a.note) || (a.replacement != null && !TERM_RE.test(String(a.replacement)))) {
+    return { error: "invalid_request", message: "term and a note are required" };
+  }
+  return ownerDecision("deprecate", { term: a.term, replacement: a.replacement ?? null, note: a.note }, (sha) =>
+    `OntologyBuilder: deprecate ${a.term} (${sha.slice(0, 8)})`);
+}
+
+async function applyImport(a: { import: string; rows?: number[] }): Promise<any> {
+  if (!a || !/^IMP-[0-9]{1,8}$/.test(String(a.import)) || (a.rows !== undefined && !(Array.isArray(a.rows) && a.rows.every((n) => Number.isInteger(n))))) {
+    return { error: "invalid_request", message: "an import id is required" };
+  }
+  let n = a.rows ? a.rows.length : 0;
+  if (!a.rows) {
+    const rep = await engineCall("GET", `/api/workbooks/imports/${a.import}`);
+    if (isErr(rep)) return rep;
+    n = (rep.rows ?? []).filter((r: any) => r.outcome === "valid").length;
+  }
+  const params: Record<string, unknown> = { import: a.import };
+  if (a.rows) params.rows = a.rows;
+  return ownerDecision("apply", params, (sha) => `OntologyBuilder: apply workbook import ${a.import}: ${n} rows (${sha.slice(0, 8)})`);
+}
+
+// Paths come only from native dialogs in main. In smoke mode (set by the harness) the dialogs are replaced by fixed
+// files inside the temporary workspace; nothing else changes the paths.
+const smokeDir = (): string => {
+  const d = path.join(workspace, "smoke-files");
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+};
+async function pickSave(defaultName: string, ext: string): Promise<string | null> {
+  if (SMOKE) return path.join(smokeDir(), defaultName);
+  const r = await dialog.showSaveDialog(win!, { defaultPath: defaultName, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  return r.canceled || !r.filePath ? null : r.filePath;
+}
+async function pickOpenFile(ext: string, smokeName: string): Promise<string | null> {
+  if (SMOKE) return path.join(smokeDir(), smokeName);
+  const r = await dialog.showOpenDialog(win!, { properties: ["openFile"], filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+}
+async function pickFolder(smokeName: string): Promise<string | null> {
+  if (SMOKE) return path.join(smokeDir(), smokeName);
+  const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"] });
+  return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+}
+
+// Smoke only: a reviewer's filled-in workbook (one comment row), made with the engine's own openpyxl.
+function smokeFillWorkbook(src: string, dst: string): Promise<void> {
+  const code = [
+    "import sys, openpyxl",
+    "wb = openpyxl.load_workbook(sys.argv[1]); ws = wb['Review']",
+    "h = [c.value for c in ws[1]]",
+    "ws.cell(row=2, column=h.index('action') + 1, value='comment')",
+    "ws.cell(row=2, column=h.index('comment') + 1, value='smoke review comment')",
+    "ws.cell(row=2, column=h.index('reviewer') + 1, value='Smoke Reviewer')",
+    "wb.save(sys.argv[2])",
+  ].join("\n");
+  return new Promise((resolve, reject) => {
+    const c = spawn(path.join(REPO, ".venv", "bin", "python"), ["-c", code, src, dst], { stdio: "ignore" });
+    c.on("error", reject);
+    c.on("close", (n) => (n === 0 ? resolve() : reject(new Error("fill failed"))));
+  });
+}
+
+async function exportWorkbook(a: { group?: string; audience: string }): Promise<any> {
+  if (!a || (a.audience !== "internal" && a.audience !== "external") || (a.group !== undefined && a.group !== "" && !/^[A-Za-z0-9][A-Za-z0-9_/-]{0,59}$/.test(a.group))) {
+    return { error: "invalid_request", message: "audience must be internal or external" };
+  }
+  const target = await pickSave(`review-${a.audience}.xlsx`, "xlsx");
+  if (!target) return { cancelled: true };
+  const body: Record<string, unknown> = { path: target, audience: a.audience, request_id: "ui-" + randomUUID() };
+  if (a.group) body.group = a.group;
+  const r = await engineCall("POST", "/api/workbooks/export", body);
+  if (SMOKE && !isErr(r)) {
+    try { await smokeFillWorkbook(target, path.join(smokeDir(), "filled.xlsx")); } catch { /* reported by the import step */ }
+  }
+  return r;
+}
+
+async function importWorkbook(): Promise<any> {
+  const file = await pickOpenFile("xlsx", "filled.xlsx");
+  if (!file) return { cancelled: true };
+  return engineCall("POST", "/api/workbooks/import", { path: file, request_id: "ui-" + randomUUID() });
+}
+
+async function backupProject(a: { include_private: boolean }): Promise<any> {
+  const target = await pickSave("ontologybuilder-backup.zip", "zip");
+  if (!target) return { cancelled: true };
+  return engineCall("POST", "/api/backup", { path: target, include_private: !!(a && a.include_private), request_id: "ui-" + randomUUID() });
+}
+
+let lastRestored: string | null = null;
+async function restoreProject(): Promise<any> {
+  const zip = await pickOpenFile("zip", "ontologybuilder-backup.zip");
+  if (!zip) return { cancelled: true };
+  const dest = await pickFolder("restored");
+  if (!dest) return { cancelled: true };
+  const r = await engineCall("POST", "/api/restore", { zip, dest });
+  if (!isErr(r)) lastRestored = String(r.restored ?? dest);
+  return r;
+}
+
+// Re-start the engine on the project that was just restored (same session token, new port).
+async function openRestored(): Promise<any> {
+  if (!lastRestored) return { error: "invalid_request", message: "nothing was restored in this session" };
+  const dir = lastRestored;
+  stopEngine();
+  try {
+    await startEngine(dir);
+  } catch (e) {
+    return { error: "engine_unreachable", message: String((e as Error).message ?? e) };
+  }
+  return { opened: dir };
+}
+
 async function enrollOwnerKey(): Promise<any> {
   const pk = await localPublicKey();
   if ("error" in pk) return pk.error;
@@ -407,6 +574,23 @@ function registerIpc(): void {
   ipcMain.handle("obai:register-source", (_e, a) => registerSource(a));
   ipcMain.handle("obai:confirm-source-move", (_e, a) => confirmSourceMove(a));
   ipcMain.handle("obai:start-run", (_e, a) => startRun(a));
+  ipcMain.handle("obai:smoke-touch", async () => { // smoke harness only: an external edit for the reconcile flow
+    if (!SMOKE) return { error: "path_not_allowed", message: "smoke only" };
+    const h = await engineCall("GET", "/api/health");
+    if (isErr(h) || !h.project) return { error: "not_found", message: "no project" };
+    const f = path.join(h.project, "requirements", "smoke-note.yaml");
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, "note: written outside the app by the smoke harness\n");
+    return { touched: path.relative(h.project, f) };
+  });
+  ipcMain.handle("obai:reject", (_e, a) => rejectProposals(a));
+  ipcMain.handle("obai:deprecate", (_e, a) => deprecateTerm(a));
+  ipcMain.handle("obai:apply-import", (_e, a) => applyImport(a));
+  ipcMain.handle("obai:export-workbook", (_e, a) => exportWorkbook(a));
+  ipcMain.handle("obai:import-workbook", () => importWorkbook());
+  ipcMain.handle("obai:backup", (_e, a) => backupProject(a));
+  ipcMain.handle("obai:restore", () => restoreProject());
+  ipcMain.handle("obai:open-restored", () => openRestored());
   ipcMain.handle("obai:owner-key-info", () => ownerKeyInfo());
   ipcMain.handle("obai:create-owner-key", () => createOwnerKey());
   ipcMain.handle("obai:enroll-owner-key", () => enrollOwnerKey());
@@ -488,7 +672,34 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   if (win) {
     out.after_chain_screens = await win.webContents.executeJavaScript("window.smokeRerender()");
   }
+  // review decisions (increment D), after the release so its 4 signatures stay as counted
+  const imps = await engineCall("GET", "/api/workbooks/imports");
+  const imp = isErr(imps) ? null : (imps.imports ?? []).find((i: any) => (i.summary?.valid ?? 0) > 0 && !i.applied_by);
+  if (imp) {
+    const ap = await applyImport({ import: imp.id });
+    out.workbook_apply = isErr(ap) ? ap : { import: imp.id, applied: ap.applied };
+  } else out.workbook_apply = { error: "no_valid_import", message: "the renderer smoke did not leave a valid import" };
+  const extra = await engineCall("POST", "/api/proposals", {
+    payload: { kind: "class", name: "SmokeRejectMe", labels: { en: "Smoke reject me", fr: "Rejetez-moi" },
+               definitions: { en: "A smoke-test class to be rejected.", fr: "Une classe de test à rejeter." } },
+    evidence: [], group: "terms/extra", request_id: "ui-" + randomUUID() });
+  if (!isErr(extra)) {
+    const st = (await engineCall("GET", "/api/proposals")).find((x: any) => x.proposal === extra.proposal);
+    const rj = await rejectProposals({ members: [{ proposal: st.proposal, revision: st.latest_revision, hash: st.latest_hash }], reason: "smoke test rejection" });
+    const after = (await engineCall("GET", "/api/proposals")).find((x: any) => x.proposal === extra.proposal);
+    out.reject = isErr(rj) ? rj : { proposal: extra.proposal, status: after?.status };
+  } else out.reject = extra;
+  // owner deprecation of an approved term (with a replacement), then check the inbox shows it deprecated
+  const appr = await engineCall("GET", "/api/inbox?status=approved&limit=50");
+  const terms = isErr(appr) ? [] : (appr.items ?? []).filter((i: any) => i.term_id);
+  if (terms.length >= 2) {
+    const dp = await deprecateTerm({ term: terms[0].term_id, replacement: terms[1].term_id, note: "smoke deprecation" });
+    const dep = await engineCall("GET", "/api/inbox?status=deprecated&limit=50");
+    const listed = !isErr(dep) && (dep.items ?? []).some((i: any) => i.term_id === terms[0].term_id);
+    out.deprecate = isErr(dp) ? dp : { term: terms[0].term_id, replacement: terms[1].term_id, listed_deprecated: listed };
+  } else out.deprecate = { error: "no_terms", message: "fewer than two approved terms" };
   out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 4 && verify?.signatures?.checked === 4 &&
+    out.workbook_apply?.applied >= 1 && out.deprecate?.listed_deprecated === true && out.reject?.status === "rejected" &&
     out.after_chain_screens?.rendered?.length === 9 && out.after_chain_screens?.errors?.length === 0;
   return out;
 }
@@ -516,6 +727,7 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     providers_listed: r.providers_listed ?? 0,
     run_plan: r.run_plan ?? null,
     run_result: r.run_result ?? null,
+    review: r.review ?? null,
     workspace,
     renderer_error: r.renderer_error ?? null,
     approvals,
@@ -538,6 +750,7 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     result.providers_listed >= 6 &&
     result.run_plan?.planned > 0 &&
     result.run_result?.status === "merged" &&
+    result.review?.ok === true &&
     (!SMOKE_APPROVALS || approvals.ok === true);
   const out = process.env.OBAI_SMOKE_OUT || path.join(__dirname, "..", "out", "smoke.json");
   fs.mkdirSync(path.dirname(out), { recursive: true });
