@@ -222,6 +222,9 @@ class RunsMixin:
             state["status"] = "completed"
         state_p.write_text(json.dumps(state, sort_keys=True))
         summary = self._run_summary(rid, plan, state)
+        # private summary of every run (an unmerged run has no runs/RUN-n.yaml): provider, usage, passages
+        (cache / "summary.json").write_text(json.dumps({k: v for k, v in summary.items() if k != "withheld"},
+                                                       sort_keys=True, ensure_ascii=False), encoding="utf-8")
         if state["status"] != "completed" or not merge:
             return summary
         res = self._merge_run(rid, plan, state, request_id=request_id, expected_revision=expected_revision)
@@ -314,7 +317,7 @@ class RunsMixin:
             cands, grounded = [], 0
             passages = {p["key"]: p for p in self._passages()}
             for f in sorted(cache.glob("*.json")):
-                if f.name == "state.json":
+                if f.name in ("state.json", "summary.json"):
                     continue
                 d = json.loads(f.read_text())
                 text = passages.get(f.stem, {}).get("block", {}).get("text", "").lower()

@@ -220,12 +220,18 @@ def cmd_benchmark(args):
             corpus += sorted(str(x) for x in p.rglob("*") if x.is_file() and x.suffix.lower() in (".md", ".txt", ".pdf",
                                                                                                    ".docx", ".html")) \
                 if p.is_dir() else [str(p)]
+        fams = {}
+        for f in args.family or []:
+            prefix, _, name = f.partition("=")
+            fams[str(Path(prefix).expanduser().resolve())] = name
         return svc.benchmark_init(args.reference, [m.strip() for m in args.modules.split(",")], corpus,
-                                  rights=args.rights, name=args.name, request_id=args.request_id or "bench")
+                                  rights=args.rights, name=args.name, families=fams, calibration=args.calibration or "",
+                                  disclosure=args.disclosure or "", refreeze=args.refreeze,
+                                  request_id=args.request_id or "bench")
     if a == "estimate":
         return svc.benchmark_estimate(_provider(args), args.budget_usd)
     if a == "align":
-        return svc.benchmark_align(args.run, request_id=args.request_id or f"align-{args.run}",
+        return svc.benchmark_align(args.run, request_id=args.request_id or f"align-{args.run}-{uuid.uuid4().hex[:8]}",
                                    semantic=not args.lexical_only)
     if a == "tune":
         return svc.benchmark_tuning(args.note or "", request_id=args.request_id or f"tune-{uuid.uuid4().hex[:8]}")
@@ -400,8 +406,17 @@ def cmd_extract(args):
     prov = _provider(args)
     price = {"input": args.price_in, "output": args.price_out} if args.price_in is not None else None
     if args.resume:
+        auth = args.authorization
+        if auth is None and args.budget_usd is not None:
+            plan = svc.plan_run(prov, budget_usd=args.budget_usd, price_override=price)
+            if plan["price"] is not None:  # resuming a paid run under a new cap: the owner signs it
+                res = _decide(args, svc, "run", f"Authorize resuming {args.resume} (PAID cloud run)\n" + _print_plan(plan),
+                              plan["plan_digest"], f"resume {args.resume} up to US${plan['budget_usd']} in total",
+                              plan_digest=plan["plan_digest"], provider=plan["provider"]["provider"],
+                              model=plan["provider"]["model"], budget_usd=plan["budget_usd"])
+                auth = res["event"]
         return svc.start_run(prov, budget_usd=args.budget_usd, price_override=price, run_id=args.resume,
-                             authorization=args.authorization, merge=not args.no_merge, **_w(args, svc))
+                             authorization=auth, merge=not args.no_merge, **_w(args, svc))
     plan = svc.plan_run(prov, budget_usd=args.budget_usd, price_override=price)
     if args.plan_only:
         return {k: v for k, v in plan.items() if k not in ("planned",)}
@@ -695,6 +710,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--budget-usd", type=float)
     p.add_argument("--note", help="tune: what was changed and why")
     p.add_argument("--lexical-only", action="store_true", help="align without the MiniLM model")
+    p.add_argument("--family", action="append", help="init: PATH_PREFIX=NAME source family (repeatable)")
+    p.add_argument("--calibration", help="init: the declared calibration / held-out split")
+    p.add_argument("--disclosure", help="init: what the corpus says about the reference (independence)")
+    p.add_argument("--refreeze", action="store_true", help="init: re-freeze a benchmark that has no runs yet")
     p.add_argument("--recording")
     p.set_defaults(fn=cmd_benchmark)
 

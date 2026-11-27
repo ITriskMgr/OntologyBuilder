@@ -52,14 +52,16 @@ def test_alignment_metrics(refdir):
         {"name": "AgentRevision", "kind": "class", "labels": {"en": "agent revision"}, "confidence": "high"},  # dup
         {"name": "dependsOn", "kind": "object_property", "labels": {"en": "depends on"}, "confidence": "medium"},
         {"name": "SkillReleases", "kind": "class", "labels": {"en": "skill releases"}, "confidence": "low",
-         "parent": "AgentRevision"},
+         "family": "book"},
+        {"name": "declaresDependency", "kind": "object_property", "labels": {"en": "declares dependency"},
+         "domain": "AgentRevision", "range": "SkillReleases", "family": "guide"},
         {"name": "Banana", "kind": "class", "labels": {"en": "banana"}, "confidence": "low"},
         {"name": "TheThreatActor", "kind": "class", "labels": {"en": "the threat actor"}, "confidence": "medium"},
         {"name": "agentRevision", "kind": "object_property", "labels": {"en": "agent revision"}},  # wrong family
     ]
     res = align(ref, cands, semantic=False)
     assert res["reference"]["eligible"] == 4 and res["reference"]["not_eligible"]["datatype_property"] == 1
-    assert res["candidates"]["distinct"] == 6  # the duplicate counts once; the same name as a property does not
+    assert res["candidates"]["distinct"] == 7  # the duplicate counts once; the same name as a property does not
     how = {m["candidate"]: m["how"] for m in res["matches"]}
     assert how["AgentRevision"] == "exact" and how["dependsOn"] == "exact"  # via alternative label
     assert how["SkillReleases"] == "exact"  # plural folded
@@ -67,7 +69,10 @@ def test_alignment_metrics(refdir):
     assert res["recall_strict"] == {"n": 3, "of": 4, "rate": 0.75}
     assert res["recall_lenient"]["n"] == 4
     assert {u["candidate"] for u in res["unmatched_candidates"]} == {"Banana", "agentRevision"}
-    assert res["hierarchy_agreement"] == {"n": 1, "of": 1, "rate": 1.0}
+    assert res["domain_range_agreement"] == {"n": 2, "of": 2, "rate": 1.0}  # declares dependency: domain and range
+    assert "not compared" in res["class_hierarchy"]
+    assert res["recall_by_source_family"]["book"]["n"] == 1 and res["recall_by_source_family"]["guide"]["n"] == 1
+    assert res["rules"]["version"] == "align@2"
     assert res["per_kind"]["object_property"]["recall_strict"]["rate"] == 1.0
     assert res["missed_reference"] == []
 
@@ -101,3 +106,69 @@ def test_workspace_run_align_report_and_tuning(tmp_path, refdir, stub):
     svc.register_source(str(corpus / "a.md"), title="a", rights="reusable", confidential=False, authority="primary",
                         request_id="re")
     assert "corpus changed" in " ".join(svc.benchmark_frozen_problems())
+
+
+def test_cli_path_the_owner_runs_with_realign_after_resume(tmp_path, refdir, stub, monkeypatch, capsys):
+    """init → extract --no-merge (cancelled) → align → resume → align again → report, all through the CLI."""
+    import os
+    from obai import cli
+    s = json.loads(open(os.environ["OBAI_SETTINGS_FILE"]).read())
+    s["providers"]["ollama"] = {"base_url": stub + "/v1", "model": "stub-model"}
+    open(os.environ["OBAI_SETTINGS_FILE"], "w").write(json.dumps(s))
+    monkeypatch.setattr(P, "Keychain", lambda *a, **k: SECRETS)
+    corpus = tmp_path / "corpus"
+    (corpus / "book").mkdir(parents=True)
+    (corpus / "guides").mkdir()
+    (corpus / "book/a.md").write_text("# A\n\nAgent A revision 1 declares skill S release 2 as a dependency.\n\n"
+                                      "Agent B revision 3 declares skill T release 1.\n")
+    (corpus / "guides/g.md").write_text("# Guide\n\nThreat actors are described elsewhere.\n")
+    ws = tmp_path / "ws"
+    assert cli.main(["init", str(ws), "--name", "b", "--base-iri", "https://example.org/b/"]) == 0
+    capsys.readouterr()
+    run = lambda *a: (cli.main(["--project", str(ws), "--json", *a]), capsys.readouterr())  # noqa: E731
+    rc, out = run("benchmark", "init", "--reference", str(refdir), "--modules", "core", "--corpus", str(corpus),
+                  "--rights", "reusable", "--name", "synthetic-cli", "--family", f"{corpus / 'book'}=book",
+                  "--family", f"{corpus / 'guides'}=guides", "--calibration", "guides calibrate, book held out")
+    assert rc == 0, out.err
+    man = ApplicationService(ws).benchmark_manifest()
+    assert sorted(set(man["source_families"].values())) == ["book", "guides"]
+    svc = ApplicationService(ws)
+    calls = {"n": 0}
+    real = svc.start_run
+
+    def cancel_after_one(*a, **k):  # cancel the first run after its first passage
+        k["progress"] = lambda d, n: d == 1 and svc.cancel_run("RUN-0001")
+        return real(*a, **k)
+    monkeypatch.setattr(ApplicationService, "start_run", lambda self, *a, **k: cancel_after_one(*a, **k)
+                        if calls.__setitem__("n", calls["n"] + 1) or calls["n"] == 1 else real(*a, **k))
+    rc, out = run("--request-id", "x1", "extract", "--provider", "ollama", "--yes", "--no-merge")
+    first = json.loads(out.out)
+    assert rc == 0 and first["status"] == "cancelled"
+    rc, out = run("benchmark", "align", "--run", first["run"], "--lexical-only")
+    partial = json.loads(out.out)["candidates"]["distinct"]
+    rc, out = run("--request-id", "x2", "extract", "--provider", "ollama", "--resume", first["run"], "--no-merge")
+    assert json.loads(out.out)["status"] == "completed"
+    rc, out = run("benchmark", "align", "--run", first["run"], "--lexical-only")
+    assert json.loads(out.out)["candidates"]["distinct"] >= partial  # re-aligned, not replayed
+    rc, out = run("benchmark", "report")
+    row = json.loads(out.out)["runs"][0]
+    assert row["provider"] == "ollama" and row["model"] == "stub-model" and row["status"] == "completed"
+    assert row["passages_done"] == row["passages_planned"] and row["rules"] == "align@2"
+    assert not ApplicationService(ws).store.list("src/proposals", ".yaml")
+
+
+def test_a_budget_stop_resumes_under_a_new_signed_total_cap(tmp_path, stub):
+    from obai.testing import fixture_owner
+    from test_providers import demo
+    svc = demo(tmp_path)
+    prov = P.Provider("claude", secrets=SECRETS)
+    plan = svc.plan_run(prov, budget_usd=0.0022)
+    ev = svc.authorize_run(plan, fixture_owner(svc), request_id="a1")["event"]
+    first = svc.start_run(prov, budget_usd=0.0022, authorization=ev, merge=False, request_id="r1")
+    assert first["status"] == "budget_stopped"
+    spent = first["cost"]["actual_usd"]
+    plan2 = svc.plan_run(prov, budget_usd=1.0)
+    assert plan2["plan_digest"] == plan["plan_digest"]  # the cap is not part of the plan digest
+    ev2 = svc.authorize_run(plan2, fixture_owner(svc), request_id="a2")["event"]
+    second = svc.start_run(prov, budget_usd=1.0, authorization=ev2, run_id=first["run"], merge=False, request_id="r2")
+    assert second["status"] == "completed" and second["cost"]["actual_usd"] > spent

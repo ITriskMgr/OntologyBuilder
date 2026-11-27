@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import uuid
 from pathlib import Path
 
 from .util import ObaiError, digest, sha256_bytes
@@ -33,6 +34,9 @@ from .util import ObaiError, digest, sha256_bytes
 KIND = {"Class": "class", "ObjectProperty": "object_property", "DatatypeProperty": "datatype_property"}
 ELIGIBLE = ("class", "object_property")  # what term-extraction@1 can propose
 LEXICAL_CLOSE, SEMANTIC_CLOSE = 0.78, 0.85
+RULES = {"version": "align@2", "lexical_close": LEXICAL_CLOSE, "semantic_close": SEMANTIC_CLOSE,
+         "exact": "EN/FR labels and alternative labels; case, accents, punctuation and plural -s folded",
+         "family": "class vs property"}
 
 
 def _norm(s: str) -> str:
@@ -164,18 +168,27 @@ def align(reference: dict, candidates: list[dict], semantic: bool = True) -> dic
         if cs:
             names = {c["name"] for c in cs}
             bands[band or "unstated"] = rate(sum(1 for m in matches if m["candidate"] in names), len(cs))
-    # structure: for exact pairs whose parent is also matched, does the candidate's parent map to the same term?
+    # structure: for a matched property whose candidate domain (or range) names a matched candidate class, does
+    # that class map to the reference property's domain (or range)? term-extraction@1 has no parent field, so
+    # class hierarchy cannot be compared.
     ref_by = {r["iri"]: r for r in eligible}
     cand_by = {c["name"]: c for c in cands}
     cand_to_ref = {m["candidate"]: m["reference"][0] for m in matches}
     checked = agree = 0
     for m in matches:
         c = cand_by[m["candidate"]]
-        p = c.get("parent")
-        if p and p in cand_to_ref:
-            checked += 1
-            agree += cand_to_ref[p] in ref_by.get(m["reference"][0], {}).get("parents", [])
+        for field in ("domain", "range"):
+            target = c.get(field)
+            if target and target in cand_to_ref:
+                checked += 1
+                agree += cand_to_ref[target] in ref_by.get(m["reference"][0], {}).get(field, [])
     fr = sum(1 for m in matches if cand_by[m["candidate"]].get("labels", {}).get("fr"))
+    families = {}
+    all_fams = sorted({c.get("family") for c in candidates if c.get("family")})
+    for fam in all_fams:  # recall from each source family alone (calibration vs held-out)
+        names = {_norm(c["name"]) for c in candidates if c.get("family") == fam}
+        refs_f = {r for m in matches if _norm(m["candidate"]) in names for r in m["reference"]}
+        families[fam] = rate(len(refs_f), len(eligible))
     return {
         "reference": {"eligible": len(eligible), "by_kind": reference["counts"],
                       "not_eligible": {"datatype_property": reference["counts"].get("datatype_property", 0),
@@ -184,7 +197,10 @@ def align(reference: dict, candidates: list[dict], semantic: bool = True) -> dic
         "recall_strict": rate(len(exact_refs), len(eligible)), "recall_lenient": rate(len(any_refs), len(eligible)),
         "alignment_precision": rate(len(matches), len(cands)),
         "per_kind": per_kind, "per_module": per_module, "per_confidence_band": bands,
-        "hierarchy_agreement": rate(agree, checked), "french_label_on_matches": rate(fr, len(matches)),
+        "domain_range_agreement": rate(agree, checked),
+        "class_hierarchy": "not compared: term-extraction@1 proposes no parent",
+        "recall_by_source_family": families, "rules": RULES,
+        "french_label_on_matches": rate(fr, len(matches)),
         "one_to_many": len(one_to_many), "semantic_matching": enc is not None,
         "thresholds": {"lexical": LEXICAL_CLOSE, "semantic": SEMANTIC_CLOSE},
         "reviewed_precision": "pending (grading deferred by the owner)",
@@ -200,19 +216,28 @@ class BenchmarkMixin:
         return self.store.read_yaml(f"{self.BENCH}/manifest.yaml")
 
     def benchmark_init(self, reference_dir: str, modules: list[str], corpus: list[str], *, rights: str,
-                       name: str, prompt_version: str = "term-extraction@1", request_id: str) -> dict:
+                       name: str, prompt_version: str = "term-extraction@1", families: dict | None = None,
+                       calibration: str = "", disclosure: str = "", refreeze: bool = False, request_id: str) -> dict:
         if self.config().get("fixture") and not name.startswith("synthetic"):
             raise ObaiError("policy_denied", "a real benchmark runs in an ordinary project, not a fixture")
         if self.benchmark_manifest():
-            raise ObaiError("conflict", "this workspace already has a frozen benchmark")
+            cache = self.store.path("private/run-cache")
+            has_runs = cache.is_dir() and any(cache.iterdir())
+            if not refreeze or has_runs:
+                raise ObaiError("conflict", "this workspace already has a frozen benchmark"
+                                + (" with runs; it can no longer be re-frozen" if has_runs else ""))
         t0 = time.perf_counter()
         ref = extract_reference(Path(reference_dir), modules)
         t_ref = time.perf_counter() - t0
         registered, t0 = [], time.perf_counter()
+        fam_of = {}
         for i, path in enumerate(corpus):
             r = self.register_source(path, title=Path(path).stem, rights=rights, confidential=False,
                                      authority="primary", request_id=f"{request_id}-src-{i}")
-            registered.append(r.get("source") or r.get("source_id"))
+            sid = r.get("source") or r.get("source_id")
+            registered.append(sid)
+            fam = next((f for pfx, f in (families or {}).items() if str(Path(path).resolve()).startswith(pfx)), None)
+            fam_of[sid] = fam or Path(path).parent.name
         t_ingest = time.perf_counter() - t0
         _, prompt_hash = self.prompt(prompt_version)
         manifest = {"name": name, "reference": {"dir_name": Path(reference_dir).name, "modules": modules,
@@ -221,6 +246,11 @@ class BenchmarkMixin:
                     "corpus": {"sources": len(registered), "digest": self.corpus_digest(), "rights": rights},
                     "prompt": {"version": prompt_version, "sha256": prompt_hash},
                     "obai_version": __import__("obai").__version__, "independent": True, "tuning_log": [],
+                    "alignment_rules": RULES, "source_families": fam_of,
+                    "calibration": calibration or "none declared: no tuning planned; any tuning makes the benchmark "
+                                                  "not independent",
+                    "corpus_disclosure": disclosure or "none",
+                    "refrozen": bool(refreeze),
                     "timings": {"reference_extract_s": round(t_ref, 2), "corpus_ingest_s": round(t_ingest, 2),
                                 "passages": len(self._passages())}}
 
@@ -229,7 +259,7 @@ class BenchmarkMixin:
             tx.write_yaml(f"{self.BENCH}/manifest.yaml", manifest)
             return {"benchmark": name, "reference_terms": ref["counts"], "sources": len(registered),
                     "passages": manifest["timings"]["passages"], "timings": manifest["timings"]}
-        return self.mutate("benchmark.init", f"{request_id}-init", None, fn)
+        return self.mutate("benchmark.init", f"{request_id}-init-{uuid.uuid4().hex[:8]}", None, fn)
 
     def benchmark_reference(self) -> dict:
         p = self.store.path(f"{self.BENCH}/reference.json")
@@ -259,23 +289,29 @@ class BenchmarkMixin:
         cache = self.store.path(self._run_dir(rid))
         if not cache.is_dir():
             raise ObaiError("not_found", f"no run {rid}")
+        fams = (self.benchmark_manifest() or {}).get("source_families", {})
+        src_of = {p["key"]: p["row"]["source_id"] for p in self._passages()}
         out = []
         for f in sorted(cache.glob("*.json")):
-            if f.name == "state.json":
+            if f.name in ("state.json", "summary.json"):
                 continue
             d = json.loads(f.read_text(encoding="utf-8"))
+            sid = src_of.get(f.stem)
             for c in d.get("response", {}).get("candidates", []):
-                out.append({**c, "passage": f.stem})
+                out.append({**c, "passage": f.stem, "source": sid, "family": fams.get(sid)})
         return out
 
     def benchmark_align(self, rid: str, *, request_id: str, semantic: bool = True) -> dict:
         problems = self.benchmark_frozen_problems()
         res = align(self.benchmark_reference(), self._run_candidates(rid), semantic=semantic)
-        st = json.loads((self.store.path(self._run_dir(rid)) / "state.json").read_text())
-        run_rec = self.store.read_yaml(f"runs/{rid}.yaml") or {}
+        cache = self.store.path(self._run_dir(rid))
+        st = json.loads((cache / "state.json").read_text())
+        summ = json.loads((cache / "summary.json").read_text()) if (cache / "summary.json").exists() else {}
         res["run"] = {"id": rid, "status": st.get("status"), "spent_usd": st.get("spent_usd"),
-                      "failures": len(st.get("failures", [])), "provider": run_rec.get("provider"),
-                      "usage": run_rec.get("usage")}
+                      "failures": len(st.get("failures", [])), "provider": summ.get("provider"),
+                      "usage": summ.get("usage"), "passages": summ.get("passages"),
+                      "stop_detail": summ.get("stop_detail")}
+        res["engine"] = __import__("obai").__version__
         res["frozen_problems"] = problems
         res["independent"] = self.benchmark_manifest()["independent"] and not problems
 
@@ -314,10 +350,16 @@ class BenchmarkMixin:
                          "candidates": r["candidates"]["distinct"], "recall_strict": r["recall_strict"]["rate"],
                          "recall_lenient": r["recall_lenient"]["rate"],
                          "alignment_precision": r["alignment_precision"]["rate"],
-                         "hierarchy_agreement": r["hierarchy_agreement"]["rate"],
+                         "passages_done": (r["run"].get("passages") or {}).get("done"),
+                         "passages_planned": (r["run"].get("passages") or {}).get("planned"),
+                         "rules": r.get("rules", {}).get("version", "align@1"),
+                         "domain_range_agreement": r.get("domain_range_agreement", {}).get("rate"),
                          "french_labels": r["french_label_on_matches"]["rate"], "independent": r["independent"]})
         agreement = None
-        if len(runs) >= 2:
+        rule_versions = {r["rules"] for r in rows}
+        if len(rule_versions) > 1:
+            agreement = {"refused": f"runs were aligned under different rules {sorted(rule_versions)}; re-align them"}
+        elif len(runs) >= 2:
             a, b = list(runs.values())[-2:]
             sa = {x for mm in a["matches"] for x in mm["reference"]}
             sb = {x for mm in b["matches"] for x in mm["reference"]}
@@ -327,19 +369,23 @@ class BenchmarkMixin:
         public = {"benchmark": m["name"], "reference": m["reference"]["counts"], "modules": m["reference"]["modules"],
                   "corpus_sources": m["corpus"]["sources"], "prompt": m["prompt"], "independent": m["independent"],
                   "tuning_changes": len(m.get("tuning_log", [])), "runs": rows, "provider_agreement": agreement,
-                  "reviewed_precision": "pending (grading deferred)", "obai_version": m["obai_version"]}
+                  "reviewed_precision": "pending (grading deferred)", "obai_version": m["obai_version"],
+                  "corpus_disclosure": m.get("corpus_disclosure"), "calibration": m.get("calibration")}
         lines = [f"# Benchmark report — {m['name']}", "",
                  f"Reference: {', '.join(m['reference']['modules'])} ({m['reference']['counts']}); corpus: "
                  f"{m['corpus']['sources']} sources; prompt {m['prompt']['version']}; independent: "
                  f"{'yes' if m['independent'] else 'NO (tuned after seeing results)'}.", "",
-                 "| Run | Provider | Model | Cost US$ | Failures | Candidates | Recall strict | Recall lenient | "
-                 "Alignment precision | Hierarchy | FR labels |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+                 f"Calibration and held-out: {m.get('calibration', 'not declared')}", "",
+                 "| Run | Provider | Model | Status | Passages | Cost US$ | Failures | Candidates | Recall strict | "
+                 "Recall lenient | Alignment precision | Domain/range | FR labels | Rules |",
+                 "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for r in rows:
-            lines.append(f"| {r['run']} | {r['provider']} | {r['model']} | {r['cost_usd']} | {r['failures']} | "
-                         f"{r['candidates']} | {r['recall_strict']} | {r['recall_lenient']} | {r['alignment_precision']} "
-                         f"| {r['hierarchy_agreement']} | {r['french_labels']} |")
+            lines.append(f"| {r['run']} | {r['provider']} | {r['model']} | {r['status']} | {r['passages_done']}/"
+                         f"{r['passages_planned']} | {r['cost_usd']} | {r['failures']} | {r['candidates']} | "
+                         f"{r['recall_strict']} | {r['recall_lenient']} | {r['alignment_precision']} | "
+                         f"{r['domain_range_agreement']} | {r['french_labels']} | {r['rules']} |")
         if not rows:
-            lines.append("| — | no runs yet (the owner starts them with scripts/benchmark-run.sh) | | | | | | | | | |")
+            lines.append("| — | no runs yet (the owner starts them with scripts/benchmark-run.sh) |" + " |" * 12)
         lines += ["", "Alignment precision is automatic and is not the reviewed precision, which stays pending until "
                       "a human grades a stratified sample. Datatype properties are outside term-extraction@1 and are "
                       "reported, not counted, in recall.", ""]

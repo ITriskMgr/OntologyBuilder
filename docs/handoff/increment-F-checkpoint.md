@@ -1,6 +1,6 @@
 # Increment F — checkpoint and release readiness
 
-**Version 0.1.31 · 2026-11-27 · local commits only (nothing pushed, uploaded or sent to any model provider)**
+**Version 0.1.32 · 2026-11-27 · local commits only (nothing pushed, uploaded or sent to any model provider)**
 
 Decisions taken on 2026-11-27:
 - **Benchmark:** CRGO 0.11.2 instead of FCGO.
@@ -23,10 +23,11 @@ Decisions taken on 2026-11-27:
 | Item | Version | Result |
 |---|---|---|
 | Benchmark harness, CRGO workspace, performance, security | 0.1.30 | **Benchmark:** freezes a reference slice (read-only) and a corpus; runs never merge; automatic alignment gives recall by kind, module and confidence band, hierarchy agreement and French labels; a tuning log clears the independence flag. **CRGO workspace** set up outside the repository. **Measurements:** reasoning and ingestion. **Security:** a review that fixed a DNS-rebinding gap. |
+| Review round | 0.1.32 | **Domain/range agreement** replaces hierarchy agreement, which can't be measured (term-extraction@1 has no parent field). **Recall by source family**, with a declared calibration and held-out split. Alignment rules and engine version are recorded per run, and runs aligned under different rules are not compared. **Re-aligning a run** now actually rewrites the result. **Unmerged runs** keep a summary, so report rows show provider, model, status and passages. **A cloud run stopped by its cap** resumes under a new signed total cap. **The full CLI path** is tested on the stub. **The guides' dependence on CRGO** is disclosed. |
 | Accessibility | 0.1.31 | axe-core on 36–38 states in EN and FR. Two critical, three serious and one minor rule fixed; now 0 violations and 0 focus failures. |
 
 **Checks at 0.1.31:**
-- `scripts/check.sh` passes in the repo and in a fresh clone: 164 engine tests, the offline demos, and both smokes including accessibility.
+- `scripts/check.sh` passes in the repo and in a fresh clone: 166 engine tests, the offline demos, and both smokes including accessibility.
 - `scripts/package-app.sh`: signed, pre-flight clean (188 Mach-O files), release smoke and doctor pass; 825 MB app; axe-core is not in the package.
 - `scripts/vm-install-test.sh`: **FRESH-MAC TEST PASSED.**
 
@@ -34,11 +35,13 @@ Decisions taken on 2026-11-27:
 | Item | Value |
 |---|---|
 | Reference (read-only; the CRGO commit and working tree are unchanged) | 146 classes, 135 object properties (281 eligible terms), plus 75 datatype properties reported separately (outside term-extraction@1). All have French labels. |
-| Corpus | 29 sources, all your own text: 27 book chapters, plus the CRG Desktop guide in English and in French. 7,517 passages. Rights quote-limited (kept private, never redistributed). |
-| Frozen | Reference and corpus digests, prompt `term-extraction@1` and its hash, OntologyBuilder 0.1.30, independent: **yes** |
-| Alignment rules (fixed before any run) | **Exact:** labels or alternative labels in EN/FR, ignoring case, accents, punctuation and plural -s. **Close:** trigram ≥ 0.78 or MiniLM ≥ 0.85. Matching is always within the same kind. |
+| Corpus | 29 sources, all your own text: 27 book chapters, plus the CRG Desktop guide in English and in French. 7,517 passages. Rights quote-limited (kept private, never redistributed). The workspace keeps a private normalized copy of the text. |
+| **Independence (corrected)** | **The guides document CRGO:** each mentions CRGO about 78 times and "ontology" over 110 times, and quotes a few term IRIs. The book mentions CRGO once (Appendix A). I said earlier the whole corpus was independent of CRGO; that was true only of the book. The benchmark was re-frozen before any run: **book = held-out family, and its recall is the result; guides = calibration family, reported separately.** You may drop the guides instead (BACKLOG 51). |
+| Frozen (re-frozen before any run, 0.1.31) | Reference and corpus digests, prompt `term-extraction@1` and its hash, alignment rules `align@2`, source families, the calibration declaration and the disclosure. Independent: **yes** (for the book family) |
+| Alignment rules `align@2` (fixed before any run) | **Exact:** labels or alternative labels in EN/FR, ignoring case, accents, punctuation and plural -s. **Close:** trigram ≥ 0.78 or MiniLM ≥ 0.85. Matching is always within the same kind. **Structure:** domain/range agreement of matched properties. Class hierarchy is not compared (no parent field). |
 | Claude Haiku 5.5 estimate | 9.35 M input tokens. The planner's upper bound is **US$16.33**, because it reserves a maximum-length answer per passage. At typical answer lengths I'd expect roughly US$2, but that is my arithmetic, not a measurement. The cap you sign is enforced per call. |
-| oMLX | Free, but 7,517 calls will take hours |
+| oMLX | Free, but 7,517 sequential calls. Duration **unmeasured**: hours, possibly more than a day. Cancel and resume work, and a resumed run can be re-aligned. |
+| Cap stop | A Haiku run stopped by its cap resumes with `scripts/benchmark-run.sh resume RUN-ID NEW_TOTAL_CAP`. You sign the new total, and spending so far counts. |
 | Results | **Pending: no run yet.** Reviewed precision is deferred (grading), so only "alignment precision" will be reported, and it is labelled automatic. |
 
 ## 3. Targets and measurements (reference Mac: Mac17,11, Apple M5 Max, 128 GB, macOS 27.2.1)

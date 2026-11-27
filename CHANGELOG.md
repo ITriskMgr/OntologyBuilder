@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.32 — 2026-11-27 — Increment F: review round before any benchmark run
+- Alignment rules `align@2`: domain/range agreement of matched properties replaces hierarchy agreement (term-extraction@1 has no parent field, so class hierarchy is reported as not compared); recall per source family; rules and engine version recorded per run; the report refuses to compare runs aligned under different rules.
+- `obai benchmark align` uses a unique request ID, so re-aligning a resumed run rewrites the result instead of replaying the old one. Every run writes a private `summary.json`, so unmerged runs show provider, model, status and passages done/planned in the report.
+- `obai extract --resume RUN --budget-usd NEW` on a paid run asks for the owner's signed authorization of the new total cap (spending so far counts); `scripts/benchmark-run.sh resume RUN-ID NEW_TOTAL_CAP`.
+- `obai benchmark init`: `--family PREFIX=NAME`, `--calibration`, `--disclosure`, `--refreeze` (only while no run exists).
+- CRGO benchmark re-frozen before any run: the CRG Desktop guides document CRGO (about 78 mentions of CRGO each), so they are the calibration family and the book is the held-out family whose recall is the result; the disclosure is in the manifest and report (BACKLOG 51).
+- Security note: the DNS-rebinding fix refuses the response from a private address; the request can still reach it (BACKLOG 50). The lock files cover all 72 installed packages, so the pip-audit result applies to the whole environment.
+- Tests: CLI path init → extract --no-merge (cancelled) → align → resume → re-align → report; budget stop → resume under a new signed cap; alignment metrics for domain/range and families (`tests/test_benchmark.py`, 5).
+
 ## 0.1.31 — 2026-11-27 — Increment F, item 5: accessibility pass
 - axe-core 4.14.0 (WCAG 2.0/2.1 A and AA plus best practice) runs in the development smoke on every screen in EN and FR, the review detail, graph, tree, pending and workbook views, and the help, split, merge, reject and deprecate dialogs (36 states in the plain smoke, 38 in the approvals smoke); any critical or serious violation fails the smoke. Also checked: a visible focus style on every Tab-reachable element, and `html[lang]` following the UI language.
 - Fixed (Sonnet subagent): inbox list semantics (`aria-required-children`/`-parent` critical, `nested-interactive` serious), graph node names (`label-content-name-mismatch`), amber badge contrast (#9a4607), empty action-column headers. Result: 0 violations of any impact, 0 focus failures.

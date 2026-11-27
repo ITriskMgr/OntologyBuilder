@@ -4,7 +4,8 @@
 #   scripts/benchmark-run.sh estimate                 cost and size of a cloud run (nothing sent)
 #   scripts/benchmark-run.sh local MODEL              oMLX on this Mac, no charge (7,517 passages: hours)
 #   scripts/benchmark-run.sh cloud CAP_USD            Claude Haiku 5.5, hard cap CAP_USD, your signed authorization
-#   scripts/benchmark-run.sh resume RUN-ID [EV-ID]    continue a cancelled or budget-stopped run
+#   scripts/benchmark-run.sh resume RUN-ID [CAP_USD]  continue a cancelled run (oMLX), or a budget-stopped cloud run
+#                                                     under a new TOTAL cap that you sign (spending so far counts)
 #   scripts/benchmark-run.sh report                   refresh benchmark/report.md and public-metrics.json
 # Workspace: $OBAI_BENCH_DIR or ~/ClaudeCodeProjects/OntologyBuilder-benchmark/crgo
 set -euo pipefail
@@ -40,11 +41,14 @@ case "$MODE" in
     RID="$(grep -oE 'RUN-[0-9]+' "$W/.last-run.txt" | tail -1)"
     ob --json benchmark align --run "$RID"; ob benchmark report >/dev/null; echo "report: $W/benchmark/report.md" ;;
   resume)
-    RID="${2:?usage: benchmark-run.sh resume RUN-ID [AUTH-EV]}"
-    if [[ -n "${3:-}" ]]; then ob extract --provider claude --model claude-haiku-5-5 --resume "$RID" --authorization "$3" --no-merge
+    RID="${2:?usage: benchmark-run.sh resume RUN-ID [NEW_TOTAL_CAP_USD]}"
+    if [[ -n "${3:-}" ]]; then
+      [[ -t 0 ]] || { echo "Run this in a terminal: a paid resume asks for your signed authorization." >&2; exit 2; }
+      echo "== resume $RID on Claude Haiku 5.5 with a new TOTAL cap of US\$$3 (spending so far counts; you sign it)"
+      ob extract --provider claude --model claude-haiku-5-5 --budget-usd "$3" --resume "$RID" --no-merge
     else ob extract --provider omlx --resume "$RID" --no-merge; fi
     ob --json benchmark align --run "$RID"; ob benchmark report >/dev/null; echo "report: $W/benchmark/report.md" ;;
   report)
     ob benchmark report >/dev/null; cat "$W/benchmark/report.md" ;;
-  *) echo "usage: scripts/benchmark-run.sh estimate | local MODEL | cloud CAP_USD | resume RUN-ID [EV-ID] | report" >&2; exit 2 ;;
+  *) echo "usage: scripts/benchmark-run.sh estimate | local MODEL | cloud CAP_USD | resume RUN-ID [CAP_USD] | report" >&2; exit 2 ;;
 esac
