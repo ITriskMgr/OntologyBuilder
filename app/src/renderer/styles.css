@@ -6,7 +6,7 @@
   --rule: #c9bfa6;
   --teal: #0f5c5a;
   --teal-dark: #0a3f3e;
-  --amber: #b4570a;
+  --amber: #9a4607;
   --amber-bg: #fbe9c9;
   --red: #9b1c1c;
   --red-bg: #f8dcd6;
@@ -187,3 +187,5 @@ tr.focusrow td { background: #fbe9c9; }
   .inbox { max-height: 280px; }
   .masthead, .origin, .fixture, .noticebox, .errorbox, .conflictbox { padding-left: 12px; padding-right: 12px; }
 }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

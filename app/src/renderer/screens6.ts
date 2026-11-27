@@ -284,11 +284,11 @@ function pager(): HTMLElement {
 
 function inboxList(): HTMLElement {
   const its = items();
-  const list = el("div", { id: "inbox-list", class: "inbox", tabindex: "0", role: "listbox", "aria-label": t("review.inbox"), "aria-multiselectable": "true", "aria-activedescendant": its[rv.cur] ? "row-" + its[rv.cur].id : null });
+  const list = el("div", { id: "inbox-list", class: "inbox", tabindex: "0", role: "group", "aria-label": t("review.inbox") });
   if (!its.length) { list.append(el("p", { class: "muted" }, t("review.none"))); return list; }
   list.append(el("table", {}, el("thead", {}, el("tr", {}, ...["", "review.col.proposal", "review.col.name", "review.col.kind", "review.status", "review.group", "review.col.en", "review.col.fr", "review.notes"].map((k) => el("th", { scope: "col" }, k ? t(k) : t("review.select"))))),
     el("tbody", {}, ...its.map((i, idx) => {
-      const tr = el("tr", { id: "row-" + i.id, role: "option", "aria-selected": rv.sel.has(i.id) ? "true" : "false", class: (idx === rv.cur ? "cur " : "") + (rv.detailId === i.id ? "open" : ""), onclick: () => { rv.cur = idx; rv.focusList = true; void loadDetail(i.id); } },
+      const tr = el("tr", { id: "row-" + i.id, "aria-current": idx === rv.cur ? "true" : null, class: (idx === rv.cur ? "cur " : "") + (rv.detailId === i.id ? "open" : ""), onclick: () => { rv.cur = idx; rv.focusList = true; void loadDetail(i.id); } },
         el("td", {}, el("input", { type: "checkbox", checked: rv.sel.has(i.id), "aria-label": `${t("review.select")} ${i.id}`, onclick: (ev: Event) => { ev.stopPropagation(); if ((ev.target as HTMLInputElement).checked) rv.sel.add(i.id); else rv.sel.delete(i.id); } })),
         el("td", { class: "mono" }, i.id), el("td", {}, i.name), el("td", {}, i.kind), el("td", {}, pill(i.status === "approved" ? "approved" : i.status === "proposed" ? "in_review" : "draft", tv("pstatus.", i.status))),
         el("td", {}, i.group), el("td", {}, i.label_en ?? ""), el("td", {}, i.label_fr ?? ""),
@@ -474,10 +474,11 @@ function graphView(main: HTMLElement): void {
   for (const n of nodes) {
     const p = pos.get(n.id)!;
     const label = (LANG === "fr" ? n.label?.fr : n.label?.en) || n.label?.en || n.name || n.id;
-    const g1 = svgEl("g", { class: `node ${n.kind} st-${n.status}`, tabindex: "0", role: "button", "data-id": n.id, "aria-label": `${label} (${n.kind === "external" ? t("review.external") : tv("pstatus.", n.status)})` },
+    const shown = String(label).slice(0, 22), sub = n.kind === "external" ? t("review.external") : tv("pstatus.", n.status);
+    const g1 = svgEl("g", { class: `node ${n.kind} st-${n.status}`, tabindex: "0", role: "button", "data-id": n.id },
       svgEl("rect", { x: String(p.x), y: String(p.y), width: String(NW), height: String(NH), rx: n.kind === "object_property" ? "20" : "4" }),
-      svgEl("text", { x: String(p.x + 8), y: String(p.y + 17) }, String(label).slice(0, 22)),
-      svgEl("text", { x: String(p.x + 8), y: String(p.y + 32), class: "sub" }, n.kind === "external" ? t("review.external") : tv("pstatus.", n.status)));
+      svgEl("text", { id: `gn-${n.id}-a`, x: String(p.x + 8), y: String(p.y + 17) }, shown),
+      svgEl("text", { id: `gn-${n.id}-b`, x: String(p.x + 8), y: String(p.y + 32), class: "sub" }, sub));
     g1.append(svgEl("title", {}, `${n.id} ${n.name ?? ""}`));
     if (n.kind !== "external") {
       g1.addEventListener("click", () => openTerm(n.id));

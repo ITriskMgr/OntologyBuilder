@@ -242,6 +242,68 @@ async function smokePublishForm(): Promise<Record<string, any>> {
   return o;
 };
 
+// Accessibility pass (smoke only): main injects axe-core into this page, then calls this. Every screen in EN and FR,
+// the review views, the dialogs that need no native dialog, plus two checks axe does not make (focus style, html[lang]).
+(window as any).smokeA11y = async (): Promise<Record<string, any>> => {
+  const axe = (window as any).axe;
+  const res: Record<string, any> = { violations: {}, blocking: [], focus_failures: [], lang_ok: true, counts: {} };
+  if (!axe) return { ok: false, error: "axe-core was not injected" };
+  const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"];
+  const tabbables = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]"))
+    .filter((e) => !(e as any).disabled && e.getAttribute("tabindex") !== "-1" && e.getClientRects().length > 0 && !e.closest("[hidden]") && (e.getAttribute("type") !== "hidden"));
+  const focusCheck = (label: string): void => {
+    for (const e of tabbables()) {
+      const isNode = e.tagName.toLowerCase() === "g" || e instanceof SVGElement;
+      const rect = isNode ? (e.querySelector("rect") as SVGElement | null) : null;
+      const before = rect ? getComputedStyle(rect).strokeWidth : "";
+      (e as any).focus({ focusVisible: true });
+      if (document.activeElement !== e) continue;
+      const cs = getComputedStyle(e);
+      const outline = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0;
+      const shadow = cs.boxShadow !== "none";
+      const svgRing = rect ? getComputedStyle(rect).strokeWidth !== before : false;
+      if (!outline && !shadow && !svgRing) res.focus_failures.push(`${label}: ${e.tagName.toLowerCase()}${e.id ? "#" + e.id : ""}${e.className && typeof e.className === "string" ? "." + e.className.split(" ")[0] : ""}`);
+      (e as HTMLElement).blur();
+    }
+  };
+  const run = async (label: string): Promise<void> => {
+    const r = await axe.run(document, { runOnly: { type: "tag", values: tags } });
+    res.violations[label] = r.violations.map((v: any) => ({ rule: v.id, impact: v.impact, nodes: v.nodes.length, target: String(v.nodes[0]?.target?.[0] ?? "").slice(0, 120) }));
+    res.counts[label] = r.violations.length;
+    for (const v of r.violations) if (v.impact === "critical" || v.impact === "serious") res.blocking.push(`${label}: ${v.id} (${v.impact}, ${v.nodes.length})`);
+    focusCheck(label);
+  };
+  const closeDialogs = (): void => document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  const orig = LANG;
+  for (const lang of ["en", "fr"] as const) {
+    LANG = lang;
+    for (const s of SCREENS) {
+      await showScreen(s);
+      if (document.documentElement.lang !== lang) res.lang_ok = false;
+      await run(`${s}/${lang}`);
+      if (s === "review") {
+        rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.offset = 0; rv.limit = 50; rv.sel.clear(); rv.cur = 0;
+        await showScreen("review", true);
+        await loadDetail(items()[0]?.id ?? "P-0001");
+        await run(`review-detail/${lang}`);
+        for (const v of ["graph", "tree", "pending", "workbooks"] as const) { rv.view = v; await showScreen("review", true); await run(`review-${v}/${lang}`); }
+        rv.view = "list"; rv.detailId = null; await showScreen("review", true);
+        openHelp(); await run(`dialog-help/${lang}`); closeDialogs();
+        rv.cur = 0; openSplit(); await run(`dialog-split/${lang}`); closeDialogs();
+        rv.sel.clear(); items().slice(0, 2).forEach((i) => rv.sel.add(i.id)); await renderScreen();
+        openMerge(); await run(`dialog-merge/${lang}`); closeDialogs();
+        rv.cur = 0; await openReject(); await run(`dialog-reject/${lang}`); closeDialogs();
+        const appr = await window.obai.api("GET", "/api/inbox?status=approved&limit=5");
+        if (!isErr(appr) && appr.items.length) { rv.f.status = "approved"; await showScreen("review", true); rv.cur = 0; await openDeprecate(); await run(`dialog-deprecate/${lang}`); closeDialogs(); rv.f.status = ""; }
+        rv.sel.clear();
+      }
+    }
+  }
+  LANG = orig; await showScreen("overview");
+  res.ok = res.blocking.length === 0 && res.focus_failures.length === 0 && res.lang_ok;
+  return res;
+};
+
 // ---- smoke: drives the same bridge and the same screens a user session would
 async function smoke(skipDraft: boolean): Promise<void> {
   const out: Record<string, any> = {};

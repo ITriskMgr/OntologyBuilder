@@ -96,7 +96,7 @@ function card(titleKey: string, ...kids: (Node | string | null | false)[]): HTML
 }
 function table(headKeys: string[], rows: (Node | string)[][], cls = ""): HTMLElement {
   return el("table", { class: cls },
-    el("thead", {}, el("tr", {}, ...headKeys.map((k) => el("th", { scope: "col" }, has(k) ? t(k) : k)))),
+    el("thead", {}, el("tr", {}, ...headKeys.map((k) => el("th", { scope: "col" }, k ? (has(k) ? t(k) : k) : el("span", { class: "sr-only" }, t("table.actions")))))),
     el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((c) => el("td", {}, c))))));
 }
 function btn(labelKey: string, onclick: () => void, opts: { primary?: boolean; disabled?: boolean; id?: string; ghost?: boolean; suffix?: string } = {}): HTMLButtonElement {

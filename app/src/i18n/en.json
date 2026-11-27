@@ -679,5 +679,6 @@
   "pubstate.submitted": "submitted",
   "remote.github": "GitHub",
   "remote.zenodo": "Zenodo",
-  "remote.w3id": "w3id"
+  "remote.w3id": "w3id",
+  "table.actions": "Actions"
 }

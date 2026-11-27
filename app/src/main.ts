@@ -793,6 +793,20 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
   if (smokeDone) return;
   smokeDone = true;
   const approvals = SMOKE_APPROVALS ? await smokeApprovalChain() : { ran: false };
+  // accessibility pass: axe-core is a dev dependency, read from node_modules and injected only here, in smoke mode
+  let a11y: any = { ok: false, error: "not run" };
+  if (PACKAGED) {
+    // axe-core is a dev dependency and is not shipped; the accessibility pass runs in the development smoke
+    a11y = { ok: true, skipped: "packaged app: axe-core is not bundled; see the development smoke" };
+  } else if (win) {
+    try {
+      const axeFile = path.join(__dirname, "..", "node_modules", "axe-core", "axe.min.js");
+      // the window is hidden in smoke: emulate page focus so :focus-visible styles can be measured
+      try { win.webContents.debugger.attach("1.3"); await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }); } catch { /* measured without it */ }
+      await win.webContents.executeJavaScript(fs.readFileSync(axeFile, "utf8"));
+      a11y = await win.webContents.executeJavaScript("window.smokeA11y()");
+    } catch (e) { a11y = { ok: false, error: String((e as Error).message ?? e) }; }
+  }
   const prefs = win ? (win.webContents as any).getLastWebPreferences?.() ?? {} : {};
   const result = {
     engine_version: r.engine_version ?? null,
@@ -817,8 +831,10 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     workspace,
     renderer_error: r.renderer_error ?? null,
     approvals,
+    a11y,
   };
   const ok =
+    result.a11y?.ok === true &&
     typeof result.engine_version === "string" &&
     result.ui_loaded &&
     result.helper_present &&
@@ -873,9 +889,9 @@ app.whenReady().then(async () => {
     // Never the real Application Support folder; the file deliberately does not exist.
     smokeKeyFile = path.join(workspace, SMOKE_APPROVALS ? "keys" : "no-such-dir", "owner-key.json");
     smokeTimer = setTimeout(() => {
-      console.error("smoke timed out after 60 s");
+      console.error("smoke timed out after 300 s");
       quit(2);
-    }, 60000);
+    }, 300000);
   } else {
     workspace = process.env.OBAI_WORKSPACE ||
       (PACKAGED ? path.join(app.getPath("userData"), "workspace") : path.join(REPO, "workspace", "app"));

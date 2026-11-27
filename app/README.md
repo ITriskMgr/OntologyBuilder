@@ -88,6 +88,14 @@ The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --s
 - Key file: `$OBAI_OWNER_KEY_FILE` or `~/Library/Application Support/OntologyBuilder/owner-key.json`.
   Smoke mode points it at a non-existent temp path and never calls `sign` or `create`.
 
+## Accessibility (increment F)
+In smoke mode only, main injects `node_modules/axe-core/axe.min.js` (dev dependency, never packaged or loaded in a normal run) and runs it
+(wcag2a, wcag2aa, wcag21a, wcag21aa, best-practice) on every screen in EN and FR, the review detail/graph/tree/pending/workbooks views and
+the help, split, merge, reject and deprecate dialogs. `a11y` in the smoke JSON lists violations per screen and language; any critical or
+serious one fails the smoke. Two further checks: every Tab-reachable element has a visible focus style (outline or box-shadow, SVG graph
+nodes by stroke), and `html[lang]` follows the UI language. The page is light-only, so there is no dark-mode pass. The smoke time limit is
+300 s because the pass adds about 40 axe runs.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after
