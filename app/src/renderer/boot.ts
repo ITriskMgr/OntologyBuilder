@@ -223,6 +223,9 @@ async function smokePublishForm(): Promise<Record<string, any>> {
     (document.getElementById("btn-prepare") as HTMLElement).click();
     await waitFor(() => !!pubRec, 20000);
     o.prepared = { commit: String(pubRec?.commit ?? "").slice(0, 8), files: Array.isArray(pubRec?.files) ? pubRec.files.length : pubRec?.files, withheld: (pubRec?.withheld ?? []).length };
+    // the remote panel and the rules text render after the record arrives: wait for them rather than race
+    await waitFor(() => document.querySelectorAll("#remote-panel tbody tr").length === 3 &&
+      ($("rules-text")?.textContent ?? "").length > 0, 15000).catch(() => undefined);
     o.remote = { rows: document.querySelectorAll("#remote-panel tbody tr").length, states: Object.values(pubRec?.remote_prepared ?? {}).map((x: any) => x.state), rules_chars: ($("rules-text")?.textContent ?? "").length };
     const de = await window.obai.openDocs({ version: pubVersion, lang: "en" }), df = await window.obai.openDocs({ version: pubVersion, lang: "fr" });
     o.docs = { en: isErr(de) ? de : "found", fr: isErr(df) ? df : "found" };

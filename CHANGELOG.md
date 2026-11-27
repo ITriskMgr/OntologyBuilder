@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.33 — 2026-11-27 — Smoke fix
+- The approvals smoke waited only for the publication record before reading the remote panel and the rules text, which render afterwards; under load (two smokes at once) it read an empty panel. It now waits for both.
+
 ## 0.1.32 — 2026-11-27 — Increment F: review round before any benchmark run
 - Alignment rules `align@2`: domain/range agreement of matched properties replaces hierarchy agreement (term-extraction@1 has no parent field, so class hierarchy is reported as not compared); recall per source family; rules and engine version recorded per run; the report refuses to compare runs aligned under different rules.
 - `obai benchmark align` uses a unique request ID, so re-aligning a resumed run rewrites the result instead of replaying the old one. Every run writes a private `summary.json`, so unmerged runs show provider, model, status and passages done/planned in the report.
