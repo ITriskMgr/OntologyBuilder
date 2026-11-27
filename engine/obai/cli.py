@@ -210,6 +210,32 @@ def cmd_publish(args):
     raise ObaiError("invalid_request", "metadata, prepare, show, authorize, submit, verify or rules")
 
 
+def cmd_benchmark(args):
+    svc = _svc(args)
+    a = args.action
+    if a == "init":
+        corpus = []
+        for c in args.corpus or []:
+            p = Path(c).expanduser()
+            corpus += sorted(str(x) for x in p.rglob("*") if x.is_file() and x.suffix.lower() in (".md", ".txt", ".pdf",
+                                                                                                   ".docx", ".html")) \
+                if p.is_dir() else [str(p)]
+        return svc.benchmark_init(args.reference, [m.strip() for m in args.modules.split(",")], corpus,
+                                  rights=args.rights, name=args.name, request_id=args.request_id or "bench")
+    if a == "estimate":
+        return svc.benchmark_estimate(_provider(args), args.budget_usd)
+    if a == "align":
+        return svc.benchmark_align(args.run, request_id=args.request_id or f"align-{args.run}",
+                                   semantic=not args.lexical_only)
+    if a == "tune":
+        return svc.benchmark_tuning(args.note or "", request_id=args.request_id or f"tune-{uuid.uuid4().hex[:8]}")
+    if a == "report":
+        return svc.benchmark_report(request_id=args.request_id or f"report-{uuid.uuid4().hex[:8]}")
+    if a == "show":
+        return {"manifest": svc.benchmark_manifest(), "frozen_problems": svc.benchmark_frozen_problems()}
+    raise ObaiError("invalid_request", "init, estimate, align, tune, report or show")
+
+
 def cmd_doctor(args):
     from .runtime import doctor
     rep = doctor()
@@ -375,7 +401,7 @@ def cmd_extract(args):
     price = {"input": args.price_in, "output": args.price_out} if args.price_in is not None else None
     if args.resume:
         return svc.start_run(prov, budget_usd=args.budget_usd, price_override=price, run_id=args.resume,
-                             authorization=args.authorization, **_w(args, svc))
+                             authorization=args.authorization, merge=not args.no_merge, **_w(args, svc))
     plan = svc.plan_run(prov, budget_usd=args.budget_usd, price_override=price)
     if args.plan_only:
         return {k: v for k, v in plan.items() if k not in ("planned",)}
@@ -395,6 +421,7 @@ def cmd_extract(args):
         if input("Proceed? [y/N] ").strip().lower() != "y":
             raise ObaiError("policy_denied", "cancelled; nothing was sent")
     return svc.start_run(prov, budget_usd=args.budget_usd, price_override=price, authorization=auth,
+                         merge=not args.no_merge,
                          progress=(lambda d, n: print(f"  {d}/{n}", flush=True)) if not args.json else None,
                          **_w(args, svc))
 
@@ -654,6 +681,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--site-base", help="rules: make targets absolute under this https URL (w3id)")
     p.set_defaults(fn=cmd_publish)
 
+    p = sub.add_parser("benchmark", help="benchmark workspace: init (freeze reference + corpus), estimate, "
+                                         "align RUN, tune (records a change after seeing results), report, show")
+    p.add_argument("action", choices=["init", "estimate", "align", "tune", "report", "show"])
+    p.add_argument("--reference", help="init: folder holding the reference ontology modules")
+    p.add_argument("--modules", default="", help="init: module names, e.g. gov,core,measure,crg,iam")
+    p.add_argument("--corpus", action="append", help="init: corpus file or folder (repeatable)")
+    p.add_argument("--rights", default="quote-limited", help="init: rights preset for the corpus")
+    p.add_argument("--name", default="benchmark", help="init: benchmark name")
+    p.add_argument("--run", help="align: run ID")
+    p.add_argument("--provider")
+    p.add_argument("--model")
+    p.add_argument("--budget-usd", type=float)
+    p.add_argument("--note", help="tune: what was changed and why")
+    p.add_argument("--lexical-only", action="store_true", help="align without the MiniLM model")
+    p.add_argument("--recording")
+    p.set_defaults(fn=cmd_benchmark)
+
     sub.add_parser("doctor", help="runtime diagnostics: Java, ROBOT, MiniLM, OCR, versions, checksums").set_defaults(
         fn=cmd_doctor)
 
@@ -731,6 +775,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--price-in", type=float, help="US$ per million input tokens (owner-supplied assumption)")
     p.add_argument("--price-out", type=float)
     p.add_argument("--plan-only", action="store_true")
+    p.add_argument("--no-merge", action="store_true", help="keep candidates in the run only (benchmarks, comparisons)")
     p.add_argument("--yes", action="store_true", help="skip the confirmation for LOCAL providers (never for paid runs)")
     p.add_argument("--resume", metavar="RUN-ID")
     p.add_argument("--authorization", metavar="EV-ID", help="resume: the run's authorization event")

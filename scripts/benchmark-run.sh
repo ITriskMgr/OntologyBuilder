@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Benchmark extraction runs (increment F), started by the owner in a terminal. Runs never merge into proposals:
+# candidates stay in the run, then they are aligned with the frozen reference and the report is refreshed.
+#   scripts/benchmark-run.sh estimate                 cost and size of a cloud run (nothing sent)
+#   scripts/benchmark-run.sh local MODEL              oMLX on this Mac, no charge (7,517 passages: hours)
+#   scripts/benchmark-run.sh cloud CAP_USD            Claude Haiku 5.5, hard cap CAP_USD, your signed authorization
+#   scripts/benchmark-run.sh resume RUN-ID [EV-ID]    continue a cancelled or budget-stopped run
+#   scripts/benchmark-run.sh report                   refresh benchmark/report.md and public-metrics.json
+# Workspace: $OBAI_BENCH_DIR or ~/ClaudeCodeProjects/OntologyBuilder-benchmark/crgo
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OBAI="$ROOT/.venv/bin/obai"
+W="${OBAI_BENCH_DIR:-$HOME/ClaudeCodeProjects/OntologyBuilder-benchmark/crgo}"
+[[ -f "$W/benchmark/manifest.yaml" ]] || { echo "no frozen benchmark at $W (obai benchmark init)" >&2; exit 2; }
+ob() { "$OBAI" --project "$W" "$@"; }
+run_id() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("run",""))'; }
+MODE="${1:-}"
+case "$MODE" in
+  estimate)
+    ob --json benchmark estimate --provider claude --model claude-haiku-5-5 --budget-usd 5 ;;
+  local)
+    [[ -t 0 ]] || { echo "Run this in a terminal: it asks for your confirmation." >&2; exit 2; }
+    [[ -n "${2:-}" ]] || { echo "usage: benchmark-run.sh local MODEL   (MODEL from: obai providers probe omlx)" >&2; exit 2; }
+    "$OBAI" providers configure omlx --model "$2" >/dev/null
+    echo "== frozen inputs"; ob --json benchmark show | python3 -c 'import json,sys; d=json.load(sys.stdin); print("problems:", d["frozen_problems"] or "none")'
+    echo "== oMLX extraction (no merge); progress follows"
+    ob extract --provider omlx --no-merge | tee "$W/.last-run.txt"
+    RID="$(grep -oE 'RUN-[0-9]+' "$W/.last-run.txt" | tail -1)"
+    ob --json benchmark align --run "$RID"; ob benchmark report >/dev/null; echo "report: $W/benchmark/report.md" ;;
+  cloud)
+    [[ -t 0 ]] || { echo "Run this in a terminal: it asks for your signed authorization." >&2; exit 2; }
+    CAP="${2:?usage: benchmark-run.sh cloud CAP_USD}"
+    if ! ob --json owner show | grep -q '"matches_this_mac": true'; then
+      echo "== enrol your owner key in the benchmark workspace (Touch ID or password)"
+      "$OBAI" owner show >/dev/null 2>&1 || true
+      ob owner enroll
+    fi
+    echo "== Claude Haiku 5.5, cap US\$$CAP: plan, typed digest, Touch ID, run (no merge)"
+    ob extract --provider claude --model claude-haiku-5-5 --budget-usd "$CAP" --no-merge | tee "$W/.last-run.txt"
+    RID="$(grep -oE 'RUN-[0-9]+' "$W/.last-run.txt" | tail -1)"
+    ob --json benchmark align --run "$RID"; ob benchmark report >/dev/null; echo "report: $W/benchmark/report.md" ;;
+  resume)
+    RID="${2:?usage: benchmark-run.sh resume RUN-ID [AUTH-EV]}"
+    if [[ -n "${3:-}" ]]; then ob extract --provider claude --model claude-haiku-5-5 --resume "$RID" --authorization "$3" --no-merge
+    else ob extract --provider omlx --resume "$RID" --no-merge; fi
+    ob --json benchmark align --run "$RID"; ob benchmark report >/dev/null; echo "report: $W/benchmark/report.md" ;;
+  report)
+    ob benchmark report >/dev/null; cat "$W/benchmark/report.md" ;;
+  *) echo "usage: scripts/benchmark-run.sh estimate | local MODEL | cloud CAP_USD | resume RUN-ID [EV-ID] | report" >&2; exit 2 ;;
+esac

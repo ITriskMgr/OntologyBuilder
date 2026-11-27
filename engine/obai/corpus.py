@@ -173,6 +173,18 @@ class CorpusMixin:
             if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
                 raise ObaiError("policy_denied", f"{u.hostname} resolves to a non-public address; refused")
 
+    def _check_peer(self, resp) -> None:
+        """The address actually connected to (DNS can answer differently between the check and the connect)."""
+        if self.config().get("allow_local_urls"):
+            return
+        stream = resp.extensions.get("network_stream")
+        addr = stream.get_extra_info("server_addr") if stream is not None else None
+        if not addr:
+            raise ObaiError("policy_denied", "could not confirm the address connected to; refused")
+        ip = ipaddress.ip_address(addr[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise ObaiError("policy_denied", f"connected to a non-public address ({ip}); refused")
+
     def _fetch(self, url: str) -> tuple[bytes, str, str]:
         """GET with redirect revalidation, robots.txt, size cap and content-type allowlist."""
         import httpx
@@ -182,15 +194,18 @@ class CorpusMixin:
             u = urllib.parse.urlsplit(current)
             robots = urllib.robotparser.RobotFileParser()
             try:
-                r = httpx.get(f"{u.scheme}://{u.netloc}/robots.txt", headers={"User-Agent": USER_AGENT},
-                              timeout=10, follow_redirects=False)
-                robots.parse(r.text.splitlines() if r.status_code == 200 else [])
+                with httpx.stream("GET", f"{u.scheme}://{u.netloc}/robots.txt", headers={"User-Agent": USER_AGENT},
+                                  timeout=10, follow_redirects=False) as r:
+                    self._check_peer(r)
+                    body = r.read()[:512 * 1024].decode("utf-8", "replace") if r.status_code == 200 else ""
+                robots.parse(body.splitlines())
             except httpx.HTTPError:
                 robots.parse([])
             if not robots.can_fetch(USER_AGENT, current):
                 raise ObaiError("policy_denied", f"robots.txt disallows {current}")
             with httpx.stream("GET", current, headers={"User-Agent": USER_AGENT}, timeout=20,
                               follow_redirects=False) as resp:
+                self._check_peer(resp)
                 if resp.status_code in (301, 302, 303, 307, 308):
                     current = urllib.parse.urljoin(current, resp.headers.get("location", ""))
                     continue

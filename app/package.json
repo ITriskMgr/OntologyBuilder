@@ -1,6 +1,6 @@
 {
   "name": "ontologybuilder-ai-shell",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "private": true,
   "description": "Desktop shell for OntologyBuilder AI (increment A, offline walking skeleton)",
   "main": "out/main.js",
@@ -13,6 +13,7 @@
   "devDependencies": {
     "@electron/packager": "20.3.0",
     "@types/node": "24.19.4",
+    "axe-core": "4.14.0",
     "electron": "45.5.0",
     "typescript": "7.0.2"
   }

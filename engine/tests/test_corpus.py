@@ -178,3 +178,11 @@ def test_url_without_retention_keeps_no_snapshot(tmp_path, server):
     assert r["snapshot"] is False and not list(svc.store.path("private").rglob("snapshots/*"))
     with pytest.raises(ObaiError):
         svc._blocks(r["source"], 1)  # not retained and not re-fetchable offline
+
+
+def test_dns_rebinding_is_caught_at_the_connection(tmp_path, server, monkeypatch):
+    """The name check passes (as a rebinding DNS answer would), but the connection lands on 127.0.0.1."""
+    svc = project(tmp_path)  # allow_local_urls not set
+    monkeypatch.setattr(type(svc), "_check_host", lambda self, url: None)
+    r = svc.register_url(server + "/page.html", title="x", rights="reusable", request_id="x")
+    assert r["status"] == "inaccessible" and "non-public address (127.0.0.1)" in r["detail"]
