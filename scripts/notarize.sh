@@ -16,7 +16,10 @@ echo "This uploads $ZIP and $DMG to Apple's notary service."
 read -r -p "Proceed? [y/N] " a; [[ "$a" == y ]] || { echo "nothing sent"; exit 1; }
 xcrun notarytool submit "$ZIP" --keychain-profile "$PROFILE" --wait
 xcrun stapler staple "$APP"
+# rebuild both archives from the stapled app, then notarize and staple the dmg itself
 ditto -c -k --keepParent "$APP" "$ZIP"
+hdiutil create -quiet -volname "OntologyBuilder $VERSION" -srcfolder "$APP" -ov -format UDZO "$DMG"
+codesign -s "$(codesign -dv "$APP" 2>&1 | sed -n 's/^Authority=\(Developer ID Application:.*\)/\1/p' | head -1)" --timestamp "$DMG"
 xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
 xcrun stapler staple "$DMG"
 spctl --assess --type execute -vv "$APP"

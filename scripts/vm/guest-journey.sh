@@ -27,6 +27,8 @@ codesign --verify --deep --strict "$APP" 2>/dev/null; rc=$?
 say signature "$(tf $rc)" "$(codesign -dv "$APP" 2>&1 | grep -E '^Authority=Developer|^TeamIdentifier' | tr '\n' ' ')"
 say gatekeeper true "$(spctl --assess --type execute -vv "$APP" 2>&1 | tr '\n' ' ')"
 
+HELPER="$APP/Contents/Resources/obai-owner-key"
+out="$("$HELPER" 2>&1)"; if printf '%s' "$out" | grep -q usage; then say owner-key-helper-loads true "minos $(otool -l "$HELPER" 2>/dev/null | awk '/minos/{print $2; exit}') (no Secure Enclave in a VM: loads only)"; else say owner-key-helper-loads false "$out"; fi
 t0=$(date +%s)
 "$ENG" doctor > "$W/doctor.json" 2>&1; rc=$?
 say doctor "$(tf $rc)" "first run $(( $(date +%s) - t0 )) s; $(tr -d '\n' < "$W/doctor.json" | cut -c1-1500)"

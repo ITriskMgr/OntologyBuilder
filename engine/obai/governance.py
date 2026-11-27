@@ -201,7 +201,7 @@ class GovernanceMixin:
             return None if d is not None and digest(d) == e["design"]["digest"] else "approved design revision changed"
         if t == "workbook.apply":
             imp = self.store.read_yaml(f"reviews/imports/{e['import']['id']}.yaml")
-            if imp is None or imp["digest"] != e["import"]["digest"]:
+            if imp is None or imp.get("digest") != e["import"]["digest"] or self.import_digest(imp) != imp["digest"]:
                 return "applied workbook import record changed"
         if t in ("proposal.approve", "proposal.reject", "workbook.apply"):
             for m in e["members"] if t != "workbook.apply" else e["rows"]:

@@ -53,10 +53,12 @@ class WorkbooksMixin:
         for ev in rev["evidence"]:
             a = ev["anchor"]
             r = rows_by_id.get(a["source"], {})
-            loc = ", ".join(f"{k} {v}" for k, v in sorted(a.get("locator", {}).items()))
             quotable = r.get("perm_quote") == "yes" and not S.is_confidential(r)
             if audience == "external":
                 quotable = quotable and r.get("perm_redistribute") == "yes"
+            # a non-quotable source keeps only numeric locator parts (heading paths and sheet names are text)
+            locs = {k: v for k, v in sorted(a.get("locator", {}).items()) if quotable or isinstance(v, int)}
+            loc = ", ".join(f"{k} {v}" for k, v in locs.items())
             text = ""
             if quotable:
                 try:
@@ -246,8 +248,7 @@ class WorkbooksMixin:
         record = {"id": imp_id, "workbook": wb_id, "file_sha256": fsha, "file_name": p.name[:120],
                   "time": self.clock.now(), "status": "staged", "rows": out_rows, "summary": summary,
                   "project_revision": cfg["revision"]}
-        from .util import digest
-        record["digest"] = digest({k: record[k] for k in ("id", "workbook", "file_sha256", "rows")})
+        record["digest"] = self.import_digest(record)
 
         def fn(tx):
             tx.write_yaml(f"{IMPORTS_DIR}/{imp_id}.yaml", record)
@@ -258,11 +259,19 @@ class WorkbooksMixin:
         keep.write_bytes(data)
         return res
 
+    @staticmethod
+    def import_digest(imp: dict) -> str:
+        from .util import digest
+        return digest({k: imp[k] for k in ("id", "workbook", "file_sha256", "rows")})
+
     def import_report(self, imp_id: str) -> dict:
         check_id(imp_id, "import id")
         imp = self.store.read_yaml(f"{IMPORTS_DIR}/{imp_id}.yaml")
         if imp is None:
             raise ObaiError("not_found", f"no import {imp_id}")
+        if self.import_digest(imp) != imp.get("digest"):
+            raise ObaiError("conflict", f"the record of {imp_id} changed after import (rows, comments or edits no "
+                                        "longer match its digest); import the workbook again")
         applied = next((e for e in self.valid_events() if e["type"] == "workbook.apply"
                         and e["import"]["id"] == imp_id), None)
         return {**imp, "applied_by": applied["id"] if applied else None}

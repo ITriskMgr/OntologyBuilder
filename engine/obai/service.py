@@ -338,46 +338,52 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
     def proposal_states(self) -> list[dict]:
         """Status by replay: proposed, approved, changed-after-approval, rejected (this payload was rejected by
         the owner), superseded (split or merged away), deprecated (approved term flagged by the owner)."""
-        from .review import payload_hash
+        ctx = self._state_context()
+        return [self._state_row(p, ctx) for p in self._load_proposals()]
+
+    def _state_context(self) -> dict:
+        """Everything a proposal's status depends on besides its own file (events, notes, minted IDs)."""
         events = self.valid_events()
         approved: dict[str, dict] = {}
         for e in events:
             if e["type"] == "proposal.approve":
                 for m in e["members"]:
                     approved[m["proposal"]] = {**m, "event": e["id"], "reviewer": e["reviewer"], "time": e["time"]}
-        rejected = self._rejected_payloads(events)
-        deprecated = {e["term"]["proposal"]: e for e in events if e["type"] == "term.deprecate"}
-        minted = {r["proposal"]: r for r in self.ids()}
         notes: dict[str, list] = {}
         for n in self.notes():
             notes.setdefault(n["proposal"], []).append(n)
-        out = []
-        for p in self._load_proposals():
-            last = p["revisions"][-1]
-            a = approved.get(p["id"])
-            if p["id"] in deprecated:
-                status = "deprecated"
-            elif a is not None and a["revision"] == last["revision"]:
-                status = "approved"
-            elif p.get("identity"):
-                status = "superseded"
-            elif payload_hash(last["payload"]) in rejected.get(p["id"], set()):
-                status = "rejected"
-            elif a is not None:
-                status = "changed-after-approval"
-            else:
-                status = "proposed"
-            mine = [n for n in notes.get(p["id"], []) if n["hash"] == last["hash"]]
-            out.append({"proposal": p["id"], "group": p["group"], "name": last["payload"]["name"],
-                        "kind": last["payload"]["kind"], "latest_revision": last["revision"], "latest_hash": last["hash"],
-                        "approved_revision": a["revision"] if a else None, "status": status,
-                        "term_id": minted.get(p["id"], {}).get("id"), "labels": last["payload"]["labels"],
-                        "identity": p.get("identity"),
-                        "notes": len(notes.get(p["id"], [])),
-                        "changes_requested": any(n["type"] == "request_changes" for n in mine),
-                        "recommended": sorted({n["value"] for n in mine if n["type"] == "recommend"}),
-                        "replacement": (deprecated.get(p["id"]) or {}).get("replacement")})
-        return out
+        return {"approved": approved, "rejected": self._rejected_payloads(events),
+                "deprecated": {e["term"]["proposal"]: e for e in events if e["type"] == "term.deprecate"},
+                "minted": {r["proposal"]: r for r in self.ids()}, "notes": notes}
+
+    def _state_row(self, p: dict, ctx: dict) -> dict:
+        from .review import payload_hash
+        approved, rejected, deprecated = ctx["approved"], ctx["rejected"], ctx["deprecated"]
+        minted, notes = ctx["minted"], ctx["notes"]
+        last = p["revisions"][-1]
+        a = approved.get(p["id"])
+        if p["id"] in deprecated:
+            status = "deprecated"
+        elif a is not None and a["revision"] == last["revision"]:
+            status = "approved"
+        elif p.get("identity"):
+            status = "superseded"
+        elif payload_hash(last["payload"]) in rejected.get(p["id"], set()):
+            status = "rejected"
+        elif a is not None:
+            status = "changed-after-approval"
+        else:
+            status = "proposed"
+        mine = [n for n in notes.get(p["id"], []) if n["hash"] == last["hash"]]
+        return {"proposal": p["id"], "group": p["group"], "name": last["payload"]["name"],
+                    "kind": last["payload"]["kind"], "latest_revision": last["revision"], "latest_hash": last["hash"],
+                    "approved_revision": a["revision"] if a else None, "status": status,
+                    "term_id": minted.get(p["id"], {}).get("id"), "labels": last["payload"]["labels"],
+                    "identity": p.get("identity"),
+                    "notes": len(notes.get(p["id"], [])),
+                    "changes_requested": any(n["type"] == "request_changes" for n in mine),
+                    "recommended": sorted({n["value"] for n in mine if n["type"] == "recommend"}),
+                    "replacement": (deprecated.get(p["id"]) or {}).get("replacement")}
 
     def group_view(self, group: str) -> dict:
         """The frozen view an owner approves: pending members with exact revisions and hashes."""

@@ -275,7 +275,9 @@ class ReviewMixin:
         return buf.getvalue().encode("utf-8")
 
     def _state_of(self, pid: str) -> dict:
-        s = next((s for s in self.proposal_states() if s["proposal"] == pid), None)
-        if s is None:
+        """One proposal's state without reading every proposal file."""
+        check_id(pid, "proposal id")
+        p = self.store.read_yaml(f"src/proposals/{pid}.yaml")
+        if p is None:
             raise ObaiError("not_found", f"no proposal {pid}")
-        return s
+        return self._state_row(p, self._state_context())

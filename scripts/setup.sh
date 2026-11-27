@@ -43,7 +43,7 @@ done
 HELPER="$ROOT/.venv/bin/obai-owner-key"
 if command -v swiftc >/dev/null 2>&1; then
   if [[ ! -x "$HELPER" || "$ROOT/tools/owner-key/main.swift" -nt "$HELPER" ]]; then
-    swiftc -O "$ROOT/tools/owner-key/main.swift" -o "$HELPER"
+    swiftc -O -target arm64-apple-macos26.0 "$ROOT/tools/owner-key/main.swift" -o "$HELPER"  # minimum macOS 26
   fi
 else
   echo "warning: swiftc not found; owner approvals (Touch ID signing) will be unavailable" >&2

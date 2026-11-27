@@ -11,48 +11,100 @@ import sqlite3
 from .util import digest, sha256_bytes
 
 INDEX = ".obai/index.sqlite"
-INPUT_DIRS = ["requirements", "design/revisions", "sources", "src", "reviews/events", "runs", "imports"]
+INPUT_DIRS = ["requirements", "design/revisions", "sources", "src", "reviews", "runs", "imports"]
 
 
-def inputs_digest(svc) -> str:
+def inputs_digest(svc, stats: dict | None = None) -> str:
     """Fingerprint of the index inputs from file names, sizes and modification times (cheap enough to run on
     every inbox page with 50,000 proposals). Content integrity is the store's job (external-edit hashes)."""
     import hashlib
-    import os
     h = hashlib.sha256()
-    root = svc.store.root
-    for d in INPUT_DIRS:
-        base = root / d
-        if not base.is_dir():
-            continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames.sort()
-            for f in sorted(filenames):
-                st = os.stat(os.path.join(dirpath, f))
-                h.update(f"{dirpath}/{f}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+    st = stats if stats is not None else _stats(svc)
+    h.update("\n".join(f"{r}\0{v[0]}\0{v[1]}" for r, v in sorted(st.items())).encode())
     h.update(sha256_bytes(svc.store.read_bytes("project.yaml")).encode())
     return h.hexdigest()
 
 
+def _stats(svc) -> dict[str, tuple[int, int]]:
+    import os
+    out: dict[str, tuple[int, int]] = {}
+    root = str(svc.store.root)
+
+    def walk(path: str, rel: str) -> None:
+        with os.scandir(path) as it:
+            for e in it:
+                if e.is_dir(follow_symlinks=False):
+                    walk(e.path, rel + e.name + "/")
+                elif e.is_file(follow_symlinks=False):
+                    st = e.stat(follow_symlinks=False)
+                    out[rel + e.name] = (st.st_size, st.st_mtime_ns)
+    for d in INPUT_DIRS:
+        p = os.path.join(root, d)
+        if os.path.isdir(p):
+            walk(p, d + "/")
+    return out
+
+
+def _row(s: dict) -> tuple:
+    return (s["proposal"], s["group"], s["name"], s["kind"], s["status"], s["latest_revision"], s["approved_revision"],
+            s["term_id"], s["labels"].get("en", ""), s["labels"].get("fr", ""), s.get("notes", 0),
+            int(bool(s.get("changes_requested"))), ",".join(s.get("recommended", [])))
+
+
 def fresh_index(svc) -> bool:
-    """Rebuild the index if its inputs changed; returns True when it rebuilt."""
+    """Bring the index up to date; returns True when it rebuilt fully.
+
+    Unchanged inputs: nothing to do. Only proposal files and reviewer notes changed (the common case after an
+    edit, a note or an import): those proposals' rows are recomputed in place. Anything else (an owner decision,
+    a deletion, an older index): full rebuild."""
     path = svc.store.path(INDEX)
-    want = inputs_digest(svc)
-    if path.exists():
-        con = sqlite3.connect(path)
-        try:
-            have = con.execute("SELECT value FROM meta WHERE key='inputs_digest'").fetchone()
-            cols = {r[1] for r in con.execute("PRAGMA table_info(proposals)")}
-        except sqlite3.DatabaseError:
-            have, cols = None, set()
+    now = _stats(svc)
+    want = inputs_digest(svc, now)
+    if not path.exists():
+        rebuild(svc, want, now)
+        return True
+    con = sqlite3.connect(path)
+    try:
+        have = con.execute("SELECT value FROM meta WHERE key='inputs_digest'").fetchone()
+        cols = {r[1] for r in con.execute("PRAGMA table_info(proposals)")}
+        old = dict((r[0], (r[1], r[2])) for r in con.execute("SELECT rel, size, mtime FROM filestat"))
+    except sqlite3.DatabaseError:
+        have, cols, old = None, set(), None
+    if have and have[0] == want and "label_en" in cols:
         con.close()
-        if have and have[0] == want and "label_en" in cols:
-            return False
-    rebuild(svc, want)
-    return True
+        return False
+    changed = {r for r in set(now) | set(old or {}) if (old or {}).get(r) != now.get(r)}
+    removed = {r for r in changed if r not in now}
+    # project.yaml (the revision counter) changes on every write and does not affect proposal rows;
+    # workbook export/import records do not either
+    simple = old is not None and "label_en" in cols and not removed and all(
+        r.startswith(("src/proposals/", "reviews/notes/", "reviews/exports/", "reviews/imports/")) for r in changed)
+    if not simple:
+        con.close()
+        rebuild(svc, want, now)
+        return True
+    pids = set()
+    for r in changed:
+        if r.startswith("src/proposals/"):
+            pids.add(r.rsplit("/", 1)[-1][:-5])
+        else:
+            n = svc.store.read_yaml(r) or {}
+            if n.get("proposal"):
+                pids.add(n["proposal"])
+    ctx = svc._state_context()
+    for pid in sorted(pids):
+        p = svc.store.read_yaml(f"src/proposals/{pid}.yaml")
+        if p is not None:
+            con.execute("INSERT OR REPLACE INTO proposals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", _row(svc._state_row(p, ctx)))
+    con.executemany("INSERT OR REPLACE INTO filestat VALUES (?,?,?)",
+                    [(r, now[r][0], now[r][1]) for r in changed])
+    con.execute("UPDATE meta SET value=? WHERE key='inputs_digest'", (want,))
+    con.commit()
+    con.close()
+    return False
 
 
-def rebuild(svc, want: str | None = None) -> dict:
+def rebuild(svc, want: str | None = None, stats: dict | None = None) -> dict:
     path = svc.store.path(INDEX)
     path.parent.mkdir(exist_ok=True)
     tmp = path.with_name("index.sqlite.tmp")
@@ -69,19 +121,19 @@ def rebuild(svc, want: str | None = None) -> dict:
         CREATE INDEX proposals_name ON proposals(name COLLATE NOCASE);
         CREATE TABLE sources(id TEXT PRIMARY KEY, revision INT, rights TEXT, confidential TEXT);
         CREATE TABLE events(id TEXT PRIMARY KEY, type TEXT, reviewer TEXT, authority TEXT);
+        CREATE TABLE filestat(rel TEXT PRIMARY KEY, size INT, mtime INT);
     """)
     for s in svc.proposal_states():
-        con.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (s["proposal"], s["group"], s["name"], s["kind"], s["status"], s["latest_revision"],
-                     s["approved_revision"], s["term_id"], s["labels"].get("en", ""), s["labels"].get("fr", ""),
-                     s.get("notes", 0), int(bool(s.get("changes_requested"))), ",".join(s.get("recommended", []))))
+        con.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", _row(s))
     for r in svc.sources():
         con.execute("INSERT INTO sources VALUES (?,?,?,?)", (r["source_id"], int(r["revision"]), r["rights"],
                                                              r["confidential"]))
     for e in svc.events():
         con.execute("INSERT INTO events VALUES (?,?,?,?)", (e["id"], e["type"], e["reviewer"]["name"],
                                                             e["reviewer"]["authority"]))
-    con.execute("INSERT INTO meta VALUES ('inputs_digest', ?)", (want or inputs_digest(svc),))
+    stats = stats if stats is not None else _stats(svc)
+    con.executemany("INSERT INTO filestat VALUES (?,?,?)", [(r, a, b) for r, (a, b) in stats.items()])
+    con.execute("INSERT INTO meta VALUES ('inputs_digest', ?)", (want or inputs_digest(svc, stats),))
     con.commit()
     con.close()
     tmp.replace(path)

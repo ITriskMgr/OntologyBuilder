@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.26 — 2026-11-26 — Increment D: review round before the checkpoint
+- Crash recovery records the files it rolls forward, so the next write after a crash is not refused as an external edit (the crash test now writes again after reopening).
+- A workbook import record is bound by a recomputed digest: rows, comments or edits changed after import are refused in the report, the apply and the event check (`test_an_import_record_edited_after_import_is_refused`); a re-saved copy of an applied decision is a per-row duplicate (`test_an_applied_decision_resubmitted_in_a_new_file_is_a_duplicate`).
+- External and non-quotable evidence in workbooks keeps only numeric locator parts.
+- Index: incremental row updates after edits, notes, exports and imports (an owner decision still rebuilds); the index now follows every review record; one stat walk per call. Opening one proposal no longer computes every proposal's state. Benchmark at 50,000: overall p95 187 ms, page after a note 190 ms, open a proposal 3.7 ms (first index build 6.7 s).
+- Owner-key helper built for macOS 26 (`-target arm64-apple-macos26.0`; the toolchain defaulted to macOS 28). `scripts/preflight-notarize.sh` checks every Mach-O file for the Developer ID, hardened runtime, timestamp and minimum OS, and archives for native code; `package-app.sh` runs it (0.1.26 build: 188 Mach-O files, 0 problems, no native code in archives). `notarize.sh` rebuilds the dmg from the stapled app. The VM test loads the helper.
+
 ## 0.1.25 — 2026-11-26 — Increment D, items 7–8: signed release build, fresh-Mac test
 - Release build (`scripts/package-app.sh`): 800 MB app (zip 433 MB, dmg 463 MB), Apple silicon, `LSMinimumSystemVersion` 26.0. The frozen engine is signed by PyInstaller, the jlink'd Java runtime (49 MB) and the owner-key helper file by file, and the Electron shell by `@electron/osx-sign` (`app/scripts/sign_app.mjs`); all with the Developer ID, hardened runtime, Apple timestamp and `tools/packaging/entitlements.plist`. `codesign --verify --deep --strict` passes; Gatekeeper says "Unnotarized Developer ID" until the owner runs `scripts/notarize.sh PROFILE`.
 - Fixed a packaging bug hidden since the B spike: electron-packager copied the frozen engine with its symlinks turned into absolute paths back into `build/`, so a packaged app worked only on the build Mac. The engine and runtime are now copied with `ditto`, and the build fails on any absolute symlink.

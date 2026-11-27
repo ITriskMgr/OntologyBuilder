@@ -53,3 +53,22 @@ def test_release_diff_after_a_deprecation(tmp_path):
     rep = svc.release_diff()
     assert rep["release"] == "0.1.0"
     assert any(c["change"] == "modified" and c["class"] == "editorial" for c in rep["changes"])
+
+
+def test_index_updates_rows_in_place_after_notes_and_edits(tmp_path, monkeypatch):
+    from obai import index
+    svc = _svc(tmp_path)
+    svc.inbox()
+    calls = []
+    real = index.rebuild
+    monkeypatch.setattr(index, "rebuild", lambda *a, **k: calls.append(1) or real(*a, **k))
+    pid = svc.inbox(status="proposed", limit=1)["items"][0]["id"]
+    svc.add_note(pid, "request_changes", reviewer="Rev", text="x", request_id="n1")
+    svc.revise_proposal(pid, {"labels": {"en": "renamed extra"}}, request_id="e1")
+    page = svc.inbox(q="renamed extra")
+    assert page["total"] == 1 and not calls  # no full rebuild for an edit and a note
+    from obai.testing import fixture_owner
+    st = svc._state_of(pid)
+    svc.reject_proposals([{"proposal": pid, "revision": st["latest_revision"], "hash": st["latest_hash"]}], "no",
+                         fixture_owner(svc), request_id="r")
+    assert svc.inbox(status="rejected")["total"] == 1 and calls  # an owner decision rebuilds

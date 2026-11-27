@@ -178,4 +178,40 @@ def test_external_pack_never_quotes_restricted_sources(pending, tmp_path):
     pending.export_workbook(str(out), statuses=("approved",), audience="external", request_id="x")
     text = json.dumps([[c for c in r] for r in openpyxl.load_workbook(out)["Review"].iter_rows(values_only=True)])
     assert "CANARY" not in text and "for background only" not in text
+    # locators of non-quotable sources keep numbers only (no heading or sheet text)
+    from obai.workbooks import WorkbooksMixin  # noqa: F401
+    rev = {"evidence": [{"relation": "context", "anchor": {"source": "SRC-002", "revision": 1, "text_sha256": "x",
+                                                              "locator": {"block": 3, "heading": "Secret plans"}}}]}
+    rows = {r["source_id"]: r for r in pending.sources()}
+    assert "Secret" not in pending._evidence_text(rev, "external", rows)
     assert "SRC-002" in text or "SRC-001" in text
+
+
+def test_an_import_record_edited_after_import_is_refused(pending, tmp_path):
+    import yaml
+    out = tmp_path / "w.xlsx"
+    pending.export_workbook(str(out), request_id="w")
+    _fill(out, {"SkillBundle": {"action": "comment", "comment": "fine", "reviewer": "Rev"}})
+    imp = pending.import_workbook(str(out), request_id="i")
+    rel = f"reviews/imports/{imp['import']}.yaml"
+    rec = yaml.safe_load(pending.store.path(rel).read_text())
+    rec["rows"][0]["action"] = "reject"  # tampered between import and the signed apply
+    pending.store.path(rel).write_text(yaml.safe_dump(rec, allow_unicode=True))
+    pending.store.baseline()  # even if the edit were accepted as a file change, the digest no longer matches
+    with pytest.raises(ObaiError) as e:
+        pending.apply_import(imp["import"], None, fixture_owner(pending), request_id="a")
+    assert e.value.code == "conflict"
+
+
+def test_an_applied_decision_resubmitted_in_a_new_file_is_a_duplicate(pending, tmp_path):
+    out = tmp_path / "w.xlsx"
+    pending.export_workbook(str(out), request_id="w")
+    _fill(out, {"SkillBundle": {"action": "comment", "comment": "fine", "reviewer": "Rev"}})
+    imp = pending.import_workbook(str(out), request_id="i1")
+    pending.apply_import(imp["import"], None, fixture_owner(pending), request_id="a1")
+    copy = tmp_path / "copy.xlsx"  # the same decision, re-saved: different bytes, same row
+    book = openpyxl.load_workbook(out)
+    book["About"].append(["resaved", "yes"])
+    book.save(copy)
+    imp2 = pending.import_workbook(str(copy), request_id="i2")
+    assert imp2["duplicate"] is False and imp2["summary"]["duplicate"] == 1 and imp2["summary"]["valid"] == 0

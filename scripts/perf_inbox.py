@@ -93,8 +93,24 @@ def main() -> int:
         q = statistics.quantiles(ms, n=20)
         results[label] = {"p50_ms": round(statistics.median(ms), 1), "p95_ms": round(q[18], 1),
                           "max_ms": round(max(ms), 1), "total_rows": svc.inbox(**kw)["total"]}
+    # after a write: add a reviewer note, then fetch the next page (incremental index update + query)
+    def note_then_page(i):
+        svc.add_note(f"P-{(i * 97) % N + 1:05d}", "comment", reviewer="perf", text=f"note {i}", request_id=f"perf-n{i}")
+        t = time.perf_counter()
+        svc.inbox(status="proposed", offset=i * 50, limit=50)
+        return (time.perf_counter() - t) * 1000
+    ms = [note_then_page(i) for i in range(RUNS)]
+    all_ms += ms
+    q = statistics.quantiles(ms, n=20)
+    results["page after a note (incremental update)"] = {"p50_ms": round(statistics.median(ms), 1),
+                                                          "p95_ms": round(q[18], 1), "max_ms": round(max(ms), 1)}
+    ms = [timed(lambda i=i: svc._state_of(f"P-{(i * 131) % N + 1:05d}")) for i in range(RUNS)]
+    all_ms += ms
+    q = statistics.quantiles(ms, n=20)
+    results["open one proposal's state"] = {"p50_ms": round(statistics.median(ms), 1), "p95_ms": round(q[18], 1),
+                                            "max_ms": round(max(ms), 1)}
     p95 = statistics.quantiles(all_ms, n=20)[18]
-    report = {"target": "p95 < 500 ms, paged inbox filtering after indexing, 30 runs per query",
+    report = {"target": "p95 < 500 ms, paged inbox filtering after indexing, 30 runs per query (writes excluded from the timing)",
               "proposals": N, "runs_per_query": RUNS, "machine": sysinfo(), "generate_s": round(gen_s, 1),
               "first_index_build_ms": round(index_ms, 0), "queries": results, "overall_p95_ms": round(p95, 1),
               "met": p95 < 500}

@@ -65,7 +65,7 @@ PYI_SIGN=(); [[ $SIGN == 1 ]] && PYI_SIGN=(--codesign-identity "$ID" --osx-entit
   tools/packaging/obai_entry.py
 fi
 
-cp -p .venv/bin/obai-owner-key build/obai-owner-key
+swiftc -O -target arm64-apple-macos26.0 tools/owner-key/main.swift -o build/obai-owner-key  # minimum macOS 26
 if [[ $SIGN == 1 ]]; then
   echo "== sign the bundled Java runtime and the owner-key helper"
   macho_sign "$RT/jre"
@@ -102,6 +102,7 @@ if [[ $SIGN == 1 ]]; then
   spctl --assess --type execute -vv "$APP" 2>&1 | sed 's/^/   /' || true
 fi
 
+if [[ $SIGN == 1 ]]; then scripts/preflight-notarize.sh "$APP"; fi
 echo "== archives"
 ditto -c -k --keepParent "$APP" "build/release/OntologyBuilder-$VERSION-arm64.zip"
 hdiutil create -quiet -volname "OntologyBuilder $VERSION" -srcfolder "$APP" -ov -format UDZO \

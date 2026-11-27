@@ -152,6 +152,8 @@ class ProjectStore:
                         dest = self.root / rel
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(staged, dest)
+                # every file of a committed transaction is ours: record it before the journal goes
+                self._remember({rel: (self.root / rel).read_bytes() for rel in files if (self.root / rel).exists()})
                 done.append(f"rolled forward {txn.name}")
             else:
                 done.append(f"discarded {txn.name}")

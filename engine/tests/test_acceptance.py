@@ -515,3 +515,6 @@ def test_interrupted_write_rolls_forward_after_commit_mark(tmp_path, obai_cmd, c
     (junk / "0").write_text("partial")
     svc3 = ApplicationService(svc.store.root)
     assert not svc3.store.path("meta/txn/999999-junk").exists() and svc3.store.revision() == rev + 1
+    # files rolled forward by recovery are OntologyBuilder's own writes, not external edits
+    assert svc3.store.external_changes() == []
+    svc3.revise_proposal("P-0001", {"labels": {"en": "agent revision (after recovery)"}}, request_id="after-crash")
