@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.35 — 2026-11-27 — Apache-2.0 licence; repository published
+- The owner chose Apache-2.0 for the tool (BACKLOG 46, 8): `LICENSE` (the canonical text from apache.org) and `NOTICE` (copyright; third-party components downloaded at build time keep their own licences). Licence fields added to `app/package.json`, `app/package-lock.json` and `engine/pyproject.toml` (SPDX form, so the build floor is now setuptools 77).
+- Before the first push, the whole history (44 commits) was scanned for keys, tokens, private keys, personal paths and addresses, private repository names and real project content: none found. The demo files are synthetic, and their embedded author is "OntologyBuilder fixture".
+- README status: first live benchmark run in progress; pre-release, not notarized or distributed; usable for the owner's pilot projects.
+- The repository is pushed to https://github.com/ITriskMgr/OntologyBuilder on the owner's instruction.
+
 ## 0.1.34 — 2026-11-27 — Runs stop on key and connection problems; resume fixes
 Found on the owner's first CRGO benchmark run, where a key stored with a trailing space made every call fail and the run kept going through all 7,517 passages (nothing was sent or charged).
 - Keys are trimmed when read from the Keychain. A key that is missing, or still holds a space, line break or non-ASCII character, is refused before the owner is asked to sign and before a run directory exists (`Provider.check_key`, called by `obai extract`, the API and `start_run`).

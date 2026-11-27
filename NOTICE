@@ -1,0 +1,12 @@
+OntologyBuilder AI
+Copyright 2026 Marc-André Léger
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party components are not part of this repository and keep their own licences.
+The setup and packaging scripts download them, pinned by version or SHA-256, and the
+packaged macOS app bundles them:
+- a Java runtime (Azul Zulu), ROBOT and WIDOCO;
+- the MiniLM sentence-embedding model and the RapidOCR models;
+- Electron, and the Python and npm dependencies pinned in engine/requirements.lock,
+  engine/requirements-build.lock and app/package-lock.json.
