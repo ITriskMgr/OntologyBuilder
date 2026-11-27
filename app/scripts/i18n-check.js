@@ -12,7 +12,7 @@ const rdir = path.join(__dirname, "..", "src", "renderer");
 const used = new Set();
 for (const f of fs.readdirSync(rdir).filter((x) => x.endsWith(".ts"))) {
   const src = fs.readFileSync(path.join(rdir, f), "utf8");
-  for (const m of src.matchAll(/"((?:app|lang|origin|fixture|btn|nav|owner|orsd|cq|design|diff|review|proposals|sources|imports|inventory|quality|trace|releases|pipeline|settings|findings|draft|json|error|status|step|progress|touchid|sources|src|rep|prov|runs|perm|rights|authority|runstatus|kb|wb|backup|conflict|stale|rec|note|grade|rel|sort|pstatus)\.[a-z0-9_.]+)"/g)) {
+  for (const m of src.matchAll(/"((?:app|lang|origin|fixture|btn|nav|owner|orsd|cq|design|diff|review|proposals|sources|imports|inventory|quality|trace|releases|pipeline|settings|findings|draft|json|error|status|step|progress|touchid|sources|src|rep|prov|runs|perm|rights|authority|runstatus|kb|wb|backup|conflict|stale|rec|note|grade|rel|sort|pstatus|pub|pubstate|remote)\.[a-z0-9_.]+)"/g)) {
     if (!m[1].endsWith(".")) used.add(m[1]);
   }
 }

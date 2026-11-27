@@ -56,6 +56,13 @@ DATA_ORIGIN = ("Synthetic fixture: original EN/FR text written for OntologyBuild
 
 GOV_PROPS = ["governanceStatus", "approvedBy", "approvalAuthority", "approvalDate", "approvalEvent",
              "evidenceSource", "proposalRevision", "introducedIn", "translationStatus", "designRevision"]
+GOV_LABELS_FR = {"governanceStatus": "statut de gouvernance", "approvedBy": "approuvé par",
+                 "approvalAuthority": "autorité d'approbation", "approvalDate": "date d'approbation",
+                 "approvalEvent": "événement d'approbation", "evidenceSource": "source de preuve",
+                 "proposalRevision": "révision de la proposition", "introducedIn": "introduit dans",
+                 "translationStatus": "statut de traduction", "designRevision": "révision de la conception",
+                 "deprecationNote": "note de dépréciation", "deprecatedIn": "déprécié dans",
+                 "deprecationEvent": "événement de dépréciation"}
 
 
 def _tsv(rows: list[dict], fields: list[str]) -> bytes:
@@ -529,6 +536,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         for gp in GOV_PROPS:
             add(gov + gp, RDF_TYPE, iri(OWL + "AnnotationProperty"))
             add(gov + gp, RDFS + "label", lit(re.sub(r"(?<!^)([A-Z])", r" \1", gp).lower(), "en"))
+            add(gov + gp, RDFS + "label", lit(GOV_LABELS_FR[gp], "fr"))
         for t in terms:
             s, pl, e = base + t["id"], t["payload"], t["event"]
             add(s, RDF_TYPE, iri(OWL + ("Class" if pl["kind"] == "class" else "ObjectProperty")))
@@ -568,6 +576,8 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         if deprecated:
             for gp in ("deprecationNote", "deprecatedIn", "deprecationEvent"):
                 add(gov + gp, RDF_TYPE, iri(OWL + "AnnotationProperty"))
+                add(gov + gp, RDFS + "label", lit(re.sub(r"(?<!^)([A-Z])", r" \1", gp).lower(), "en"))
+                add(gov + gp, RDFS + "label", lit(GOV_LABELS_FR[gp], "fr"))
             add(DCTERMS + "isReplacedBy", RDF_TYPE, iri(OWL + "AnnotationProperty"))
         prefixes = {"owl": OWL, "rdfs": RDFS, "skos": SKOS, "xsd": XSD, "gov": gov, "ob": base}
         if deprecated or meta:

@@ -115,10 +115,14 @@ class DocsMixin:
                    "-outFolder", str(t / "out"), "-getOntologyMetadata", "-lang", "en-fr",
                    "-rewriteAll", "-uniteSections", "-noPlaceHolderText", "-includeAnnotationProperties"]
             sandbox = shutil.which("sandbox-exec")
-            if sandbox:
-                cmd = [sandbox, "-f", str(t / "nonet.sb")] + cmd
+            note = "network denied"
             try:
-                r = subprocess.run(cmd, cwd=t, capture_output=True, text=True, timeout=300)
+                r = subprocess.run(([sandbox, "-f", str(t / "nonet.sb")] if sandbox else []) + cmd, cwd=t,
+                                   capture_output=True, text=True, timeout=300)
+                if sandbox and "sandbox_apply" in (r.stderr or ""):
+                    # already inside a sandbox (e.g. the offline demo), which cannot be nested: rely on it
+                    note = "inside the caller's sandbox"
+                    r = subprocess.run(cmd, cwd=t, capture_output=True, text=True, timeout=300)
             except subprocess.TimeoutExpired:
                 return {"files": {}, "status": "inconclusive", "detail": "WIDOCO timed out", "version": ver}
             out = t / "out" / "doc" if (t / "out" / "doc").is_dir() else t / "out"  # -getOntologyMetadata uses doc/
@@ -131,7 +135,7 @@ class DocsMixin:
                 if p.is_file() and not p.relative_to(out).parts[0] == "webvowl":
                     files["docs/" + p.relative_to(out).as_posix()] = p.read_bytes()
         files = self._normalise_docs(files, formats, ttl, date, str(t))
-        return {"files": files, "status": "pass", "detail": f"WIDOCO {ver}, EN and FR", "version": ver}
+        return {"files": files, "status": "pass", "detail": f"WIDOCO {ver}, EN and FR, {note}", "version": ver}
 
     @staticmethod
     def _normalise_docs(files: dict[str, bytes], formats: dict[str, bytes], ttl: bytes, date: str,

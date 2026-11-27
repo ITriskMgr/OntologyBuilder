@@ -174,6 +174,74 @@ async function smokeReviewFlows(): Promise<Record<string, any>> {
   return f;
 }
 
+const setInput = (n: Element | null | undefined, v: string): void => { const i = n as HTMLInputElement; i.value = v; i.dispatchEvent(new Event(i.tagName === "SELECT" ? "change" : "input", { bubbles: true })); };
+
+// Plain smoke: the metadata form path (fill the form, press Save, read it back), the policy_denied link, docs path checks
+async function smokePublishForm(): Promise<Record<string, any>> {
+  const o: Record<string, any> = {};
+  pubMetaLoaded = false; pubMeta = null;
+  await showScreen("publish");
+  setInput(document.getElementById("pub-licence"), "CC-BY-4.0");
+  await sleep(150);
+  const texts = Array.from(document.querySelectorAll("#pub-metadata input[type=text]"));
+  const areas = Array.from(document.querySelectorAll("#pub-metadata textarea"));
+  setInput(texts[0], "Smoke Author"); setInput(texts[1], "https://orcid.org/0000-0002-1825-0097"); setInput(texts[2], "Smoke University");
+  setInput(texts[3], "Smoke ontology"); setInput(texts[4], "Ontologie de fumée");
+  setInput(areas[0], "A throw-away ontology."); setInput(areas[1], "Une ontologie jetable.");
+  setInput(texts[texts.length - 1], "smoke, test");
+  (document.getElementById("btn-save-metadata") as HTMLElement).click();
+  await waitFor(() => !$("notice-box").hidden && ($("notice-box").textContent ?? "") === t("pub.meta_saved"), 5000);
+  const back = await window.obai.api("GET", "/api/publication/metadata");
+  const md = isErr(back) ? null : back.metadata;
+  o.save_error = lastError;
+  o.metadata = { presets: isErr(back) ? 0 : Object.keys(back.licences ?? {}).length, saved: !!md, licence: md?.licence, creators: md?.creators?.length, keywords: md?.keywords,
+    ok: !!md && JSON.stringify(md.licence).includes("CC-BY-4.0") || !!md && JSON.stringify(md.licence).includes("creativecommons") };
+  o.metadata.ok = !!md && (md.creators ?? []).some((c: any) => c.name === "Smoke Author" && c.orcid) && (md.keywords ?? []).length === 2 && o.metadata.presets >= 3;
+  // a failed release for missing metadata links to the form
+  pipelineJob = { id: "JOB-smoke", state: "failed", steps: [], error: { error: "policy_denied", message: "a release needs a licence and creators" } };
+  await renderScreen();
+  const link = document.getElementById("btn-goto-metadata") as HTMLElement | null;
+  link?.click();
+  o.metadata_link = !!link;
+  pipelineJob = null;
+  await sleep(100);
+  const bad = await window.obai.openDocs({ version: "../x", lang: "en" });
+  const missing = await window.obai.openDocs({ version: "9.9.9", lang: "en" });
+  o.docs_checks = { bad_version: isErr(bad) && bad.error === "invalid_request", missing: isErr(missing) && missing.error === "not_found" };
+  o.panel = !!document.getElementById("pub-panel") && !!document.getElementById("verify-panel");
+  o.ok = o.metadata.ok && o.metadata_link && o.docs_checks.bad_version && o.docs_checks.missing && o.panel;
+  return o;
+}
+
+// Approvals smoke, called by main after the release exists: prepare, remote panel, authorize + submit (folder, git with tag), docs, verify
+(window as any).smokePublish = async (): Promise<Record<string, any>> => {
+  const o: Record<string, any> = {};
+  try {
+    pubMetaLoaded = false; pubVersion = "";
+    await showScreen("publish");
+    o.release = pubVersion;
+    (document.getElementById("btn-prepare") as HTMLElement).click();
+    await waitFor(() => !!pubRec, 20000);
+    o.prepared = { commit: String(pubRec?.commit ?? "").slice(0, 8), files: Array.isArray(pubRec?.files) ? pubRec.files.length : pubRec?.files, withheld: (pubRec?.withheld ?? []).length };
+    o.remote = { rows: document.querySelectorAll("#remote-panel tbody tr").length, states: Object.values(pubRec?.remote_prepared ?? {}).map((x: any) => x.state), rules_chars: ($("rules-text")?.textContent ?? "").length };
+    const de = await window.obai.openDocs({ version: pubVersion, lang: "en" }), df = await window.obai.openDocs({ version: pubVersion, lang: "fr" });
+    o.docs = { en: isErr(de) ? de : "found", fr: isErr(df) ? df : "found" };
+    await doPublish("folder", false);
+    await doPublish("git", true);
+    const ds = Object.entries(pubRec?.destinations ?? {}) as [string, any][];
+    const folder = ds.find(([k]) => k.startsWith("folder:"))?.[1], git = ds.find(([k]) => k.startsWith("git:"))?.[1];
+    o.folder = { state: folder?.state, steps: (folder?.receipts ?? []).map((r: any) => `${r.step}:${r.ok}`) };
+    o.git = { state: git?.state, steps: (git?.receipts ?? []).map((r: any) => `${r.step}:${r.ok}`) };
+    await doVerify(true);
+    o.verify = { ok: pubVerify?.ok, problems: pubVerify?.problems, scenarios: (pubVerify?.scenarios ?? []).length, languages: pubVerify?.languages };
+    await renderScreen();
+    o.verify_panel = !!document.getElementById("verify-result");
+    o.ok = !!pubRec && o.prepared.files > 0 && o.remote.rows === 3 && o.remote.rules_chars > 0 && o.docs.en === "found" && o.docs.fr === "found" &&
+      o.folder.state === "externally-verified" && o.git.state === "externally-verified" && o.verify.ok === true && o.verify_panel;
+  } catch (e) { o.error = String(e); o.ok = false; }
+  return o;
+};
+
 // ---- smoke: drives the same bridge and the same screens a user session would
 async function smoke(skipDraft: boolean): Promise<void> {
   const out: Record<string, any> = {};
@@ -231,6 +299,7 @@ async function smoke(skipDraft: boolean): Promise<void> {
       out.run_result = isErr(j) ? { error: j.error } : { state: j.state, status: j.result?.status, passages: j.result?.passages, error: j.error };
     }
     out.review = await smokeReview();
+    out.publish_form = await smokePublishForm();
     if (skipDraft) {
       // a new ORSD draft would move the accepted-ORSD basis the example design was built on, which the approvals chain needs
       out.draft_roundtrip = { skipped: "approvals chain", ok: true };

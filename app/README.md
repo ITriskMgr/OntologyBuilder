@@ -30,7 +30,14 @@ of content editing: ORSD, CQ question and design title text is always edited sid
    - Conflict recovery: a banner for files edited outside the app ("Review and accept" shows the preview, then reconciles; if a
      file is unreadable it says to fix or restore it, e.g. with git); a stale revision reloads the screen and says why.
 6. **Quality**: gate checks (blocking ones highlighted), CQ scenarios, trace matrix with findings.
-7. **Publish**: pipeline button and releases (version, parent, compatibility, changes, quality, approvals, notice).
+7. **Publish** (increment E): publication metadata form (licence preset or custom IRI and name, creators with ORCID IRI, title and
+   description EN | FR, keywords; a release fails with policy_denied until licence and creators are set, and the pipeline error links to
+   the form), the pipeline and releases list, then per release: "Open docs (EN/FR)" (opened by main from the project's releases folder
+   only), "Prepare publication" (commit, files, withheld files, or the leak list), "Publish to a folder…" and "Push to a local Git
+   repository…" (the folder comes from a native dialog; the owner signs this exact release and destination, then main submits with the
+   returned authorization; Retry resumes; "needs a new authorization" when the authorization no longer applies), the remote panel
+   (GitHub, Zenodo, w3id: prepared only, with the .htaccess rules and a copy button) and "Verify as a consumer…" (main runs the
+   engine's `obai publish verify`).
 8. **Settings**: Backup (save dialog; include-private checkbox with a warning), Restore (zip and empty folder from dialogs, then
    "Open the restored project" restarts the engine on it); UI language, owner-key card, engine and shell version, and **Providers**: per provider LOCAL/CLOUD badge, model,
    base URL (saved through the engine), key present or the terminal command to set it (keys are never entered in the app),
@@ -80,6 +87,12 @@ The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --s
   (accept ORSD / CQ, approve design / group, enrol) exist only as dedicated IPC handlers that sign with the owner's key.
 - Key file: `$OBAI_OWNER_KEY_FILE` or `~/Library/Application Support/OntologyBuilder/owner-key.json`.
   Smoke mode points it at a non-existent temp path and never calls `sign` or `create`.
+
+## Smoke (increment E)
+Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
+A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after
+the pipeline: prepare, remote panel and rules, docs, authorize and submit to a folder and to a bare Git repository with a tag (created
+in main with `git init --bare` in the temp workspace, smoke only; dialogs are fixed paths in smoke mode), and consumer verify.
 
 ## Smoke (increment D)
 `review` in the smoke JSON covers: inbox paging (page size 2, distinct pages) and filters (status, text), adding a note, keyboard

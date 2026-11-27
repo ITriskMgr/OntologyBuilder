@@ -105,8 +105,8 @@ def test_folder_destination_needs_authorization_and_is_verified(released, tmp_pa
 
 def test_git_destination_with_tag_resumes_from_its_receipt(released, tmp_path, monkeypatch):
     released.prepare_publication("0.1.0", request_id="p")
-    remote = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    from obai import gitlite
+    remote = gitlite.init(tmp_path / "remote.git", bare=True)
     ev = _authorize(released, {"kind": "git", "target": str(remote)}, tag=True)
     monkeypatch.setenv("OBAI_TEST_FAIL_PUBLISH_STEP", "tag")
     first = released.submit_publication("0.1.0", ev, request_id="s1")
@@ -115,18 +115,16 @@ def test_git_destination_with_tag_resumes_from_its_receipt(released, tmp_path, m
     second = released.submit_publication("0.1.0", ev, request_id="s2")
     steps = [r["step"] for r in second["receipts"]]
     assert second["state"] == "externally-verified" and steps.count("push") == 1 and "tag" in steps
-    refs = subprocess.run(["git", "ls-remote", str(remote)], capture_output=True, text=True).stdout
-    assert "refs/tags/v0.1.0" in refs
+    assert gitlite.read_ref(remote, "refs/tags/v0.1.0") == gitlite.read_ref(remote, "refs/heads/main")
 
 
 def test_no_tag_without_its_own_authorization(released, tmp_path):
     released.prepare_publication("0.1.0", request_id="p")
-    remote = tmp_path / "r.git"
-    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    from obai import gitlite
+    remote = gitlite.init(tmp_path / "r.git", bare=True)
     ev = _authorize(released, {"kind": "git", "target": str(remote)}, tag=False)
     assert released.submit_publication("0.1.0", ev, request_id="s")["state"] == "externally-verified"
-    refs = subprocess.run(["git", "ls-remote", str(remote)], capture_output=True, text=True).stdout
-    assert "refs/heads/main" in refs and "refs/tags" not in refs
+    assert gitlite.read_ref(remote, "refs/heads/main") and not any((remote / "refs/tags").iterdir())
 
 
 def test_changes_after_authorization_invalidate_it(released, tmp_path):
@@ -165,3 +163,35 @@ def test_redirect_rules_negotiate_formats_languages_and_versions(released):
     for (path, accept, lang), want in cases.items():
         assert redirects.resolve(rules, path, accept, lang) == (303, want), (path, accept, lang)
     assert redirects.resolve(rules, "nothing/here", "text/html") is None
+
+
+def test_gitlite_commits_are_real_git_commits(tmp_path):
+    """Same files, author and date: gitlite's commit id equals git's, and git accepts the repository."""
+    import shutil as sh
+    from obai import gitlite
+    if not sh.which("git"):
+        pytest.skip("no git to compare with")
+    files = {"a.txt": b"one\n", "docs/index-en.html": b"<p>x</p>\n", "docs/sub/z.ttl": b"<a> <b> <c> .\n",
+             "docs-x.txt": b"ordering check\n", ".htaccess": b"RewriteEngine on\n"}
+    oid = gitlite.commit_tree(tmp_path / "lite", files, "msg", "A U Thor", "a@example.invalid", "2026-11-26")
+    real = tmp_path / "real"
+    real.mkdir()
+    for k, v in files.items():
+        (real / k).parent.mkdir(parents=True, exist_ok=True)
+        (real / k).write_bytes(v)
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "A U Thor", "GIT_AUTHOR_EMAIL": "a@example.invalid", "GIT_COMMITTER_NAME": "A U Thor",
+           "GIT_COMMITTER_EMAIL": "a@example.invalid", "GIT_AUTHOR_DATE": "2026-11-26T00:00:00Z",
+           "GIT_COMMITTER_DATE": "2026-11-26T00:00:00Z"}
+    run = lambda *a, cwd=real: subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", *a],  # noqa: E731
+                                             cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
+    run("init", "-q")
+    run("add", "-A")
+    run("commit", "-q", "-m", "msg")
+    assert run("rev-parse", "HEAD") == oid
+    run("fsck", "--strict", cwd=tmp_path / "lite")
+    bare = tmp_path / "bare.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, env=env)
+    gitlite.push(tmp_path / "lite" / ".git", bare, oid, "refs/tags/v1")
+    assert run("rev-parse", "v1", cwd=bare) == oid
+    run("fsck", "--strict", cwd=bare)

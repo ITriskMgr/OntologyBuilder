@@ -1,5 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
-import { ChildProcess, spawn } from "node:child_process";
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import { ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -108,6 +108,7 @@ async function engineCall(method: string, p: string, body?: unknown): Promise<an
     try {
       return JSON.parse(text);
     } catch {
+      if (SMOKE) process.stderr.write(`[smoke] ${method} ${p} -> ${res.status}\n`);
       return { error: "bad_response", message: `engine answered ${res.status} with non-JSON` };
     }
   } catch (e) {
@@ -121,13 +122,14 @@ const GET_EXACT = new Set([
   "/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key",
   "/api/orsd", "/api/cqs", "/api/trace", "/api/quality", "/api/releases", "/api/imports",
   "/api/sources", "/api/providers", "/api/runs", "/api/prompts", "/api/reports/compare",
-  "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile",
+  "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile", "/api/publication/metadata",
 ]);
 const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork",
-  "/api/runs/plan", "/api/providers/default", "/api/proposals/merge", "/api/reconcile"]);
+  "/api/runs/plan", "/api/providers/default", "/api/proposals/merge", "/api/reconcile", "/api/publication/metadata"]);
 const PROVIDER_IDS = "(?:claude|openai|google|omlx|ollama|lmstudio)";
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}";
 const PID = "P-[0-9]{1,8}";
+const VER = "[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}(?:-[0-9A-Za-z.]{1,20})?";
 const GET_PATTERNS = [
   /^\/api\/jobs\/JOB-[0-9a-f]{1,32}$/,
   /^\/api\/orsd\/[0-9]{1,6}$/,
@@ -140,11 +142,14 @@ const GET_PATTERNS = [
   new RegExp(`^/api/proposals/${PID}/notes$`),
   new RegExp(`^/api/proposals/${PID}/diff(\\?a=[0-9]{1,6}&b=[0-9]{1,6})?$`),
   /^\/api\/workbooks\/imports\/IMP-[0-9]{1,8}$/,
+  new RegExp(`^/api/publications/${VER}$`),
+  new RegExp(`^/api/publications/${VER}/rules$`),
 ];
 const POST_PATTERNS = [
   new RegExp(`^/api/providers/${PROVIDER_IDS}/configure$`),
   /^\/api\/runs\/RUN-[0-9]{1,6}\/cancel$/,
   new RegExp(`^/api/proposals/${PID}/(?:revise|notes|split)$`),
+  new RegExp(`^/api/publications/${VER}/(?:prepare|submit)$`),
 ];
 // Query strings are validated key by key (names and value shapes), so a path cannot smuggle other parameters.
 const QUERY_RULES: Record<string, Record<string, RegExp>> = {
@@ -544,6 +549,80 @@ async function openRestored(): Promise<any> {
   return { opened: dir };
 }
 
+// ---------------------------------------------------------------- publication (increment E)
+
+const VER_RE = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[0-9A-Za-z.]{1,20})?$/;
+let lastFolderDest: string | null = null;
+
+// Authorize publishing a prepared release to a local folder or bare Git repository. The target comes from a native
+// dialog (in smoke mode a fixed path in the temp workspace; a bare repository is created there, smoke only).
+async function publishAuthorize(a: { version: string; kind: string; tag?: boolean }): Promise<any> {
+  if (!a || !VER_RE.test(String(a.version)) || (a.kind !== "folder" && a.kind !== "git")) {
+    return { error: "invalid_request", message: "version and kind (folder or git) are required" };
+  }
+  let target: string | null;
+  if (SMOKE) {
+    // the engine initialises a new or empty git destination itself (no git executable needed)
+    target = path.join(smokeDir(), a.kind === "git" ? "publish-repo.git" : "publish-folder");
+  } else {
+    const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"] });
+    target = r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+  }
+  if (!target) return { cancelled: true };
+  const tag = a.kind === "git" && a.tag === true;
+  const d = await ownerDecision("publish", { version: a.version, destination: { kind: a.kind, target }, tag }, () =>
+    `OntologyBuilder: publish ${a.version} to ${a.kind} ${target} (tag: ${tag ? "yes" : "no"})`);
+  if (isErr(d)) return d;
+  if (!d || typeof d.event !== "string") return { error: "owner_authorization_missing", message: "the engine did not return an authorization event" };
+  if (a.kind === "folder") lastFolderDest = target;
+  return { event: d.event, kind: a.kind, target, tag };
+}
+
+// Consumer verification: the engine CLI (`obai publish verify FOLDER`) in the frozen engine when packaged, the venv otherwise.
+async function verifyConsumer(a: { useLast?: boolean }): Promise<any> {
+  let folder: string | null = null;
+  if (a && a.useLast && lastFolderDest) folder = lastFolderDest;
+  else if (SMOKE) folder = path.join(smokeDir(), "publish-folder");
+  else {
+    const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory"] });
+    folder = r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+  }
+  if (!folder) return { cancelled: true };
+  const cliArgs = ["--json", "publish", "verify", folder];
+  const [cmd, args, cwd] = PACKAGED
+    ? [path.join(RES, "obai-engine", "obai-engine"), cliArgs, RES]
+    : [path.join(REPO, ".venv", "bin", "python"), ["-m", "obai.cli", ...cliArgs], path.join(REPO, "engine")];
+  return new Promise((resolve) => {
+    execFile(cmd, args, { cwd, maxBuffer: 16 * 1024 * 1024, timeout: 120000 }, (_err, stdout, stderr) => {
+      try {
+        const rep = JSON.parse(stdout);
+        resolve({ folder, ...rep });
+      } catch {
+        let e: any = {};
+        try { e = JSON.parse(stderr); } catch { /* not JSON */ }
+        resolve({ error: String(e.error ?? "verify_failed"), message: String(e.message ?? (stderr || stdout || "verification did not run")).slice(0, 500) });
+      }
+    });
+  });
+}
+
+// Open a release's generated documentation, only from inside the open project's releases folder.
+async function openDocs(a: { version: string; lang: string }): Promise<any> {
+  if (!a || !VER_RE.test(String(a.version)) || (a.lang !== "en" && a.lang !== "fr")) {
+    return { error: "invalid_request", message: "version and language (en or fr) are required" };
+  }
+  const h = await engineCall("GET", "/api/health");
+  if (isErr(h) || !h.project) return { error: "not_found", message: "no project is open" };
+  const releases = path.join(fs.realpathSync(h.project), "releases");
+  const file = path.join(releases, a.version, "docs", `index-${a.lang}.html`);
+  let real: string;
+  try { real = fs.realpathSync(file); } catch { return { error: "not_found", message: `no documentation for ${a.version} (${a.lang})` }; }
+  if (!real.startsWith(releases + path.sep)) return { error: "policy_denied", message: "the page is outside the project's releases folder" };
+  if (SMOKE) return { path: real, opened: false };
+  const err = await shell.openPath(real);
+  return err ? { error: "open_failed", message: err } : { path: real, opened: true };
+}
+
 async function enrollOwnerKey(): Promise<any> {
   const pk = await localPublicKey();
   if ("error" in pk) return pk.error;
@@ -578,6 +657,9 @@ function registerIpc(): void {
     fs.writeFileSync(f, "note: written outside the app by the smoke harness\n");
     return { touched: path.relative(h.project, f) };
   });
+  ipcMain.handle("obai:publish-authorize", (_e, a) => publishAuthorize(a));
+  ipcMain.handle("obai:verify-consumer", (_e, a) => verifyConsumer(a));
+  ipcMain.handle("obai:open-docs", (_e, a) => openDocs(a));
   ipcMain.handle("obai:reject", (_e, a) => rejectProposals(a));
   ipcMain.handle("obai:deprecate", (_e, a) => deprecateTerm(a));
   ipcMain.handle("obai:apply-import", (_e, a) => applyImport(a));
@@ -654,6 +736,11 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   if (!step("design_approved", await approveDesign({ design: d.design, revision: d.revision, digest: d.digest }))) return out;
   const v = await engineCall("GET", "/api/review/terms/core");
   if (!step("group_approved", await approveGroup({ group: "terms/core", members: v.members, design_digest: v.design.digest }))) return out;
+  // a release needs publication metadata (licence, creators); the renderer smoke saved it through the form
+  const md = await engineCall("GET", "/api/publication/metadata");
+  if (!isErr(md) && !md.metadata) {
+    await engineCall("POST", "/api/publication/metadata", { metadata: { licence: "CC-BY-4.0", creators: [{ name: "Smoke Author" }], title: { en: "Smoke", fr: "Fumée" }, description: { en: "x", fr: "x" }, keywords: [] }, request_id: "ui-" + randomUUID() });
+  }
   const job = await engineCall("POST", "/api/jobs/pipeline");
   let j: any = null;
   for (let i = 0; i < 600; i++) { // up to 60 s: the pipeline runs the full gate (two ROBOT passes)
@@ -667,6 +754,9 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   if (win) {
     out.after_chain_screens = await win.webContents.executeJavaScript("window.smokeRerender()");
   }
+  // publication (increment E): prepare, authorize + submit to a folder and a bare git repository, consumer verify
+  if (win && j?.state === "done") out.publish = await win.webContents.executeJavaScript("window.smokePublish()");
+  else out.publish = { ok: false, error: "no release" };
   // review decisions (increment D), after the release so its 4 signatures stay as counted
   const imps = await engineCall("GET", "/api/workbooks/imports");
   const imp = isErr(imps) ? null : (imps.imports ?? []).find((i: any) => (i.summary?.valid ?? 0) > 0 && !i.applied_by);
@@ -694,7 +784,7 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
     out.deprecate = isErr(dp) ? dp : { term: terms[0].term_id, replacement: terms[1].term_id, listed_deprecated: listed };
   } else out.deprecate = { error: "no_terms", message: "fewer than two approved terms" };
   out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 4 && verify?.signatures?.checked === 4 &&
-    out.workbook_apply?.applied >= 1 && out.deprecate?.listed_deprecated === true && out.reject?.status === "rejected" &&
+    out.publish?.ok === true && out.workbook_apply?.applied >= 1 && out.deprecate?.listed_deprecated === true && out.reject?.status === "rejected" &&
     out.after_chain_screens?.rendered?.length === 9 && out.after_chain_screens?.errors?.length === 0;
   return out;
 }
@@ -723,6 +813,7 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     run_plan: r.run_plan ?? null,
     run_result: r.run_result ?? null,
     review: r.review ?? null,
+    publish_form: r.publish_form ?? null,
     workspace,
     renderer_error: r.renderer_error ?? null,
     approvals,
@@ -746,6 +837,7 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     result.run_plan?.planned > 0 &&
     result.run_result?.status === "merged" &&
     result.review?.ok === true &&
+    result.publish_form?.ok === true &&
     (!SMOKE_APPROVALS || approvals.ok === true);
   const out = process.env.OBAI_SMOKE_OUT || path.join(__dirname, "..", "out", "smoke.json");
   fs.mkdirSync(path.dirname(out), { recursive: true });

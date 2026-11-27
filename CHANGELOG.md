@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.28 — 2026-11-27 — Increment E, items 6–7: Publish screen, publication without a git executable
+- Publish screen (Sonnet subagent, `app/src/renderer/screens7.ts`): metadata form (licence presets or custom IRI, creators with ORCID, EN/FR title and description, keywords), "Open docs (EN/FR)" from inside the project's releases folder, prepare publication (commit, files, withheld, or the leak list), folder and local Git destinations through the owner decision "publish" (tag checkbox), receipts and retry, "needs a new authorization", remote panel (GitHub, Zenodo, w3id: prepared) with the .htaccess text, consumer verification. 681 i18n keys. The approvals smoke prepares, publishes to a folder and a bare repository with a tag, and verifies as a consumer.
+- `gitlite.py`: publication writes Git objects itself (blob, tree, commit, refs), so a Mac without developer tools can publish; commit ids equal git's for the same files, author and date, and `git fsck --strict` accepts the result (`test_gitlite_commits_are_real_git_commits`). A new or empty git destination is initialised as a bare repository.
+- WIDOCO inside an outer sandbox (the offline demo) runs without nesting its own; the docs detail says which.
+- Governance annotation properties have French labels (the French docs list them in French).
+- VM journey: consumer verification of the published folder and EN/FR documentation rendered by the system WebKit (Quick Look).
+- BACKLOG 41–46.
+
 ## 0.1.27 — 2026-11-27 — Increment E, items 1–5: metadata, formats, bilingual docs, publication, local destinations
 - Publication metadata (`docs.py`, `publication/metadata.yaml`, `obai publish metadata FILE`): licence (CC BY 4.0, CC0 1.0, CC BY-SA 4.0 or any https IRI with a name) and creators are required before a release; EN/FR title and description, keywords, optional ORCID. The ontology header carries `dcterms:license`, `dcterms:title`, `dcterms:description`, `dcterms:creator`, `vann:` prefix and namespace, and `owl:priorVersion`.
 - Formats: RDF/XML, JSON-LD and N-Triples beside the canonical Turtle, written by deterministic serializers (rdflib's depend on the process hash seed) and checked to round-trip to the same graph.

@@ -12,7 +12,8 @@ publication digest and approved-graph digest, plus whether a tag may be created.
 prepared → owner-authorized → submitted → externally-verified (or failed). Submissions keep a receipt per step,
 and a retry resumes after the last verified step.
 
-Destinations in this build: `folder` (a local directory) and `git` (a local bare repository). GitHub,
+Destinations in this build: `folder` (a local directory) and `git` (a local bare repository). Git objects are
+written by obai.gitlite, so no git executable (or developer tools) is needed. GitHub,
 Zenodo and w3id are prepared only: their artefacts are built and checked, and submitting is refused.
 """
 from __future__ import annotations
@@ -23,9 +24,9 @@ import os
 import re
 import shutil
 import socket
-import subprocess
 from pathlib import Path
 
+from . import gitlite
 from .docs import digest_files
 from .util import ObaiError, check_id, dump_yaml, pretty_json, sha256_bytes
 
@@ -37,19 +38,6 @@ OPEN_LICENCES = ("CC0", "CC-BY", "CC BY", "MIT", "Apache", "BSD", "ODbL", "PDDL"
 REMOTE_KINDS = ("github", "zenodo", "w3id")
 LOCAL_KINDS = ("folder", "git")
 AUTHOR = ("OntologyBuilder publication", "publication@ontologybuilder.invalid")
-
-
-def _git(cwd: Path, *args: str, date: str | None = None, check: bool = True) -> str:
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(cwd), "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_AUTHOR_NAME": AUTHOR[0], "GIT_AUTHOR_EMAIL": AUTHOR[1],
-           "GIT_COMMITTER_NAME": AUTHOR[0], "GIT_COMMITTER_EMAIL": AUTHOR[1]}
-    if date:
-        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"{date}T00:00:00Z"
-    r = subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "init.defaultBranch=main",
-                        *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
-    if check and r.returncode != 0:
-        raise ObaiError("unavailable_provider", f"git {args[0]} failed: {r.stderr.strip()[:300]}")
-    return r.stdout.strip()
 
 
 class PublishMixin:
@@ -182,10 +170,8 @@ class PublishMixin:
             p = tree / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(data)
-        _git(tree, "init", "-q")
-        _git(tree, "add", "-A")
-        _git(tree, "commit", "-q", "-m", f"{man['title']['en']} {version}", date=man["release_date"])
-        commit = _git(tree, "rev-parse", "HEAD")
+        commit = gitlite.commit_tree(tree, files, f"{man['title']['en']} {version}", AUTHOR[0], AUTHOR[1],
+                                     man["release_date"])
         record = {"version": version, "commit": commit, "publication_digest": pub_digest,
                   "graph_digest": man["graph_digest"], "files": len(files), "release_date": man["release_date"],
                   "destinations": {}, "remote_prepared": {
@@ -271,7 +257,7 @@ class PublishMixin:
         if problem:
             raise ObaiError("conflict", f"authorization {authorization} no longer applies: {problem}; authorize again")
         tree = self.store.path(f"{WORK}/{version}/tree")
-        if not tree.is_dir() or _git(tree, "rev-parse", "HEAD", check=False) != rec["commit"]:
+        if not tree.is_dir() or gitlite.read_ref(tree / ".git", "refs/heads/main") != rec["commit"]:
             raise ObaiError("missing_dependency", "the publication tree is missing or changed; prepare it again")
         receipts = list(d.get("receipts", []))
         done = {r["step"] for r in receipts if r.get("ok")}
@@ -294,22 +280,22 @@ class PublishMixin:
                 state = "externally-verified" if rep["ok"] else "failed"
             else:  # local bare git repository
                 target = Path(dest["target"])
+                if not target.exists() or (target.is_dir() and not any(target.iterdir())):
+                    gitlite.init(target, bare=True)  # the authorized target is new or empty: make it a bare repository
                 if not (target / "HEAD").exists():
-                    raise ObaiError("not_found", f"{target} is not a bare git repository (git init --bare)")
+                    raise ObaiError("not_found", f"{target} is not a bare git repository and is not empty")
                 if "push" not in done:
                     if os.environ.get("OBAI_TEST_FAIL_PUBLISH_STEP") == "push":
                         raise ObaiError("unavailable_provider", "simulated failure during push (test hook)")
-                    _git(tree, "push", "-q", str(target), f"{rec['commit']}:refs/heads/main")
+                    gitlite.push(tree / ".git", target, rec["commit"], "refs/heads/main")
                     receipts.append({"step": "push", "ok": True, "commit": rec["commit"], "time": self.clock.now()})
                 if ev["tag"] and "tag" not in done:
                     if os.environ.get("OBAI_TEST_FAIL_PUBLISH_STEP") == "tag":
                         raise ObaiError("unavailable_provider", "simulated failure before the tag (test hook)")
-                    _git(tree, "tag", "-f", f"v{version}", rec["commit"])
-                    _git(tree, "push", "-q", str(target), f"refs/tags/v{version}")
+                    gitlite.push(tree / ".git", target, rec["commit"], f"refs/tags/v{version}")
                     receipts.append({"step": "tag", "ok": True, "tag": f"v{version}", "time": self.clock.now()})
-                heads = _git(target, "ls-remote", ".")
-                ok = f"{rec['commit']}\trefs/heads/main" in heads and (
-                    not ev["tag"] or f"{rec['commit']}\trefs/tags/v{version}" in heads)
+                ok = gitlite.read_ref(target, "refs/heads/main") == rec["commit"] and (
+                    not ev["tag"] or gitlite.read_ref(target, f"refs/tags/v{version}") == rec["commit"])
                 receipts.append({"step": "verify", "ok": ok, "time": self.clock.now()})
                 state = "externally-verified" if ok else "failed"
         except ObaiError as e:

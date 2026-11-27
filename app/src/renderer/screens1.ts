@@ -48,7 +48,11 @@ function pipelineCard(): HTMLElement {
   pl.append(btn("btn.pipeline", () => { void pollPipeline(); }, { id: "btn-pipeline", primary: true, disabled: !proj || (pipelineJob && pipelineJob.state === "running") }));
   if (pipelineJob) {
     pl.append(el("div", { class: "steps" }, ...pipelineJob.steps.map((s: any) => el("span", { class: "step " + s.status }, `${s.name}: ${s.status}`))));
-    if (pipelineJob.error) pl.append(el("p", { class: "bad" }, `${pipelineJob.error.error} — ${pipelineJob.error.message}`));
+    if (pipelineJob.error) {
+      pl.append(el("p", { class: "bad" }, `${pipelineJob.error.error} — ${pipelineJob.error.message}`));
+      // a release needs a licence and creators: link to the metadata form
+      if (pipelineJob.error.error === "policy_denied") pl.append(btn("btn.goto_metadata", () => gotoMetadata(), { id: "btn-goto-metadata", ghost: true }));
+    }
   }
   if (pipelineVerify) {
     const v = pipelineVerify;

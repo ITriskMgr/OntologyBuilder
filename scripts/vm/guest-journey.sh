@@ -37,6 +37,15 @@ t0=$(date +%s)
 OBAI_BIN="$ENG" OBAI_EXAMPLES_DIR="$APP/Contents/Resources/examples/dependency-demo" OBAI_DEMO_DIR="$W/demo-project" \
   bash "$SHARE/demo.sh" > "$W/journey.log" 2>&1; rc=$?
 say journey "$(tf $rc)" "part 7 journey (fixture owner) in $(( $(date +%s) - t0 )) s; $(tail -4 "$W/journey.log" | tr '\n' ' ')"
+SITE="$W/demo-site"
+"$ENG" publish verify "$SITE" > "$W/publish-verify.json" 2>&1; rc=$?
+say publication "$(tf $rc)" "folder destination verified as a consumer: $(grep -o '"ok": [a-z]*' "$W/publish-verify.json" | head -1), languages $(tr -d '\n ' < "$W/publish-verify.json" | grep -o '"languages":\[[^]]*\]')"
+ok=0
+for lang in en fr; do
+  qlmanage -t -s 900 -o "$W" "$SITE/docs/index-$lang.html" >/dev/null 2>&1
+  if [[ -s "$W/index-$lang.html.png" ]]; then ok=$((ok + 1)); fi
+done
+say docs-open "$([[ $ok == 2 ]] && echo true || echo false)" "EN and FR documentation rendered by the system WebKit (Quick Look): $ok of 2"
 "$ENG" --project "$W/demo-project" --json check > "$W/check.json" 2>&1
 if grep -q '"QA-REASON-01"' "$W/check.json" && ! grep -q '"not_run"' "$W/check.json" && grep -q '"ok": true' "$W/check.json"; then
   say reasoner-checks true "HermiT, ELK, DL profile, SHACL and CQs ran on the bundled Java"

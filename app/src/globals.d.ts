@@ -40,6 +40,9 @@ interface ObaiBridge {
   registerSource(args: ObaiRegisterArgs): Promise<any>;
   confirmSourceMove(args: { source: string }): Promise<any>;
   startRun(args: ObaiStartRunArgs): Promise<any>;
+  publishAuthorize(args: { version: string; kind: "folder" | "git"; tag?: boolean }): Promise<any>;
+  verifyConsumer(args: { useLast?: boolean }): Promise<any>;
+  openDocs(args: { version: string; lang: "en" | "fr" }): Promise<any>;
   smokeTouch(): Promise<any>;
   rejectProposals(args: { members: { proposal: string; revision: number; hash: string }[]; reason: string }): Promise<any>;
   deprecateTerm(args: { term: string; replacement?: string | null; note: string }): Promise<any>;

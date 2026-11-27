@@ -42,7 +42,7 @@ expect {
 expect eof
 EXP
 ssh "${SSHO[@]}" -i "$KEY" "admin@$IP" 'bash "/Volumes/My Shared Files/share/guest-journey.sh"' | tee "$OUT/report.jsonl"
-for f in doctor.json journey.log check.json smoke.json; do
+for f in doctor.json journey.log check.json smoke.json publish-verify.json index-en.html.png index-fr.html.png; do
   scp "${SSHO[@]}" -i "$KEY" -q "admin@$IP:obai-fresh/$f" "$OUT/$f" 2>/dev/null || true
 done
 python3 - "$OUT/report.jsonl" <<'PY'
