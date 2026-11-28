@@ -172,3 +172,30 @@ def test_a_budget_stop_resumes_under_a_new_signed_total_cap(tmp_path, stub):
     ev2 = svc.authorize_run(plan2, fixture_owner(svc), request_id="a2")["event"]
     second = svc.start_run(prov, budget_usd=1.0, authorization=ev2, run_id=first["run"], merge=False, request_id="r2")
     assert second["status"] == "completed" and second["cost"]["actual_usd"] > spent
+
+
+def test_a_run_that_did_no_work_is_left_out_of_the_report(tmp_path, refdir, stub):
+    """0.1.36: the owner's first CRGO run failed every call (0 passages done); the report listed it as a run and
+    compared the real run against it (jaccard 0.0)."""
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "a.md").write_text("# Agents\n\nAgent A revision 1 declares skill S release 2 as a dependency.\n")
+    ws = tmp_path / "ws"
+    ApplicationService.init_project(ws, "bench", "https://example.org/b/", data_origin="synthetic benchmark test")
+    svc = ApplicationService(ws)
+    svc.benchmark_init(str(refdir), ["core"], [str(corpus / "a.md")], rights="reusable", name="b", request_id="b")
+    prov = P.Provider("omlx", secrets=SECRETS)
+    Stub.mode = "status:422"  # a configuration error: aborted on the first passage, nothing done
+    dead = svc.start_run(prov, merge=False, request_id="r1")
+    assert dead["status"] == "aborted" and dead["passages"]["done"] == 0
+    Stub.mode = ""
+    good = svc.start_run(prov, merge=False, request_id="r2")
+    for i, rid in enumerate((dead["run"], good["run"])):
+        svc.benchmark_align(rid, request_id=f"al{i}", semantic=False)
+    rep = svc.benchmark_report(request_id="rep")
+    assert [r["run"] for r in rep["runs"]] == [good["run"]]
+    assert rep["skipped_runs"] == [{"run": dead["run"], "status": "aborted", "failures": 1}]
+    assert rep["provider_agreement"] is None  # one real run: nothing to compare
+    md = svc.store.read_bytes("benchmark/report.md").decode()
+    assert f"Left out, no passage done: {dead['run']} (aborted" in md and "Provider agreement" not in md
+    assert f"| {dead['run']} |" not in md

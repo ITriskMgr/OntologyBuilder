@@ -355,6 +355,12 @@ class BenchmarkMixin:
                          "rules": r.get("rules", {}).get("version", "align@1"),
                          "domain_range_agreement": r.get("domain_range_agreement", {}).get("rate"),
                          "french_labels": r["french_label_on_matches"]["rate"], "independent": r["independent"]})
+        # A run that did no work (every call failed, or it stopped before its first passage) is not a result:
+        # it is named under the table and left out of the rows and of the provider comparison.
+        empty = [r for r in rows if not r["passages_done"] and not r["candidates"]]
+        rows = [r for r in rows if r not in empty]
+        runs = {rid: r for rid, r in runs.items() if rid in {x["run"] for x in rows}}
+        skipped = [{"run": r["run"], "status": r["status"], "failures": r["failures"]} for r in empty]
         agreement = None
         rule_versions = {r["rules"] for r in rows}
         if len(rule_versions) > 1:
@@ -368,7 +374,8 @@ class BenchmarkMixin:
                          "jaccard": round(len(sa & sb) / len(sa | sb), 3) if sa | sb else None}
         public = {"benchmark": m["name"], "reference": m["reference"]["counts"], "modules": m["reference"]["modules"],
                   "corpus_sources": m["corpus"]["sources"], "prompt": m["prompt"], "independent": m["independent"],
-                  "tuning_changes": len(m.get("tuning_log", [])), "runs": rows, "provider_agreement": agreement,
+                  "tuning_changes": len(m.get("tuning_log", [])), "runs": rows, "skipped_runs": skipped,
+                  "provider_agreement": agreement,
                   "reviewed_precision": "pending (grading deferred)", "obai_version": m["obai_version"],
                   "corpus_disclosure": m.get("corpus_disclosure"), "calibration": m.get("calibration")}
         lines = [f"# Benchmark report — {m['name']}", "",
@@ -386,6 +393,9 @@ class BenchmarkMixin:
                          f"{r['domain_range_agreement']} | {r['french_labels']} | {r['rules']} |")
         if not rows:
             lines.append("| — | no runs yet (the owner starts them with scripts/benchmark-run.sh) |" + " |" * 12)
+        if skipped:
+            lines += ["", "Left out, no passage done: " + "; ".join(
+                f"{x['run']} ({x['status']}, {x['failures']} failed calls)" for x in skipped) + "."]
         lines += ["", "Alignment precision is automatic and is not the reviewed precision, which stays pending until "
                       "a human grades a stratified sample. Datatype properties are outside term-extraction@1 and are "
                       "reported, not counted, in recall.", ""]

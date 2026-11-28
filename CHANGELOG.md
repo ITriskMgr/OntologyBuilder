@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.36 — 2026-11-28 — Benchmark report leaves out runs that did no work
+- A run with no passage done and no candidate (every call failed, or it stopped before its first passage) is no longer a row of `benchmark/report.md` or `public-metrics.json`, and is never compared with another run. It is named under the table ("Left out, no passage done: …") and in `skipped_runs`. Found on the CRGO benchmark: the first run's 7,517 failed calls appeared as a completed run, and the provider-agreement line compared the Haiku run against it (jaccard 0.0).
+- Test: `tests/test_benchmark.py` (6).
+
 ## 0.1.35 — 2026-11-27 — Apache-2.0 licence; repository published
 - The owner chose Apache-2.0 for the tool (BACKLOG 46, 8): `LICENSE` (the canonical text from apache.org) and `NOTICE` (copyright; third-party components downloaded at build time keep their own licences). Licence fields added to `app/package.json`, `app/package-lock.json` and `engine/pyproject.toml` (SPDX form, so the build floor is now setuptools 77).
 - Before the first push, the whole history (44 commits) was scanned for keys, tokens, private keys, personal paths and addresses, private repository names and real project content: none found. The demo files are synthetic, and their embedded author is "OntologyBuilder fixture".
