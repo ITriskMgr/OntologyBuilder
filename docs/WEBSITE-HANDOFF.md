@@ -2,14 +2,14 @@
 
 **For:** the website agent for leger.ca. The site is static, hosted at GoDaddy, with French and English on one page.
 **Task:** add the OntologyBuilder AI page at **https://www.leger.ca/ontologybuilder/**. It describes the app and connects it to the ontologies, the ontology training material and the other projects. Also add a card on the home page, and links back from the related pages.
-**Source of truth:** this document and https://github.com/ITriskMgr/OntologyBuilder (once it has content: see §6). Take every figure from here or from the repository, never from memory.
-**Prepared:** 2026-11-27, at app version 0.1.34 (pre-release).
+**Source of truth:** this document and https://github.com/ITriskMgr/OntologyBuilder. Take every figure from here or from the repository, never from memory.
+**Prepared:** 2026-11-27, at app version 0.1.34. **Updated:** 2026-11-28, at 0.1.36 (pre-release): the source code is now public on GitHub.
 
-## 0. Read first: three things not live yet
-| Link | State on 2026-11-27 | What to do |
+## 0. Read first: what is live and what isn't
+| Link | State on 2026-11-28 | What to do |
 |---|---|---|
-| https://github.com/ITriskMgr/OntologyBuilder | The repository is public but **empty**: no files, licence or description. Pushing the code is the owner's decision. | Until the owner confirms the push, show the GitHub line as "coming", with no link. Check again just before uploading. |
-| https://www.leger.ca/formationconto/ | **404**: the training page doesn't exist yet. | Publish the training page first, or keep the line without a link until it returns 200. Don't describe its contents beyond §3. |
+| https://github.com/ITriskMgr/OntologyBuilder | **Live.** The source code was published on 2026-11-27, on the owner's instruction. | Link it as the source code. It holds code only: there is no download or release there yet (§3.1). |
+| https://www.leger.ca/formationconto/ | **404** on 2026-11-27: the training page doesn't exist yet. | Publish the training page first, or keep the line without a link until it returns 200. Don't describe its contents beyond §3. |
 | https://www.leger.ca/ontologybuilder/ | 404: this is the page you're making. | — |
 
 ## 1. What OntologyBuilder AI is (base wording)
@@ -37,12 +37,12 @@ One-line summary for the home card:
 | Extension mode | Adds a module to an existing ontology while keeping its identifiers and the answers to its existing queries |
 | Review tools | Inbox, graph and tree views, differences between versions, Excel review workbooks, keyboard review |
 | Accessibility | Automated WCAG 2.1 A/AA checks (axe-core) on every screen in EN and FR: no violations. No manual screen-reader test yet. |
-| Licence | **Not chosen yet.** Don't state one. |
+| Licence | The source code on GitHub is under Apache-2.0. **Don't state a licence on the page** until the first release (§9): there is no app to download yet, and the page must not suggest there is. |
 
 ## 3. Mandatory messages (do not omit or soften)
 1. **Pre-release.** Say "in development" / « en développement ». No download button, no price, no release date. Never write "available now", "released", "certified" or "production-ready".
 2. **The ontologies were not built with it.** CRGO, FCGO, CAO, AAO and CyberSecOnto are separate projects that came before the app. Never write "built with OntologyBuilder". You can say that the app grew out of building them, and that CRGO is its reference test case (§4).
-3. **No benchmark results yet.** A benchmark against CRGO is under way, but its results are not public. Publish no figures until the owner releases them.
+3. **No benchmark results yet.** The first benchmark run against CRGO is done, but its results are not public, and a second run is still to come. Publish no figures until the owner releases them.
 4. **AI proposes, the owner decides.** Never suggest the app builds ontologies automatically or without review.
 5. **No endorsement.** The app is not affiliated with or endorsed by Anthropic, OpenAI, Google, or the makers of oMLX, Ollama, LM Studio, Protégé, ROBOT or WIDOCO. Name them in text only, with no logos.
 6. **Training page.** Only say that ontology training material is offered in English and French at /formationconto/. Don't describe its content or claim it teaches the app unless the owner confirms it.
@@ -63,7 +63,7 @@ Short banner:
 | AgentFlow+ | /agentflowplus/ | Another of the author's apps. Same principle: AI proposes, people approve. No integration exists; don't claim one. |
 | Metadata Workbench | /metadata-workbench/ | Another app; link it in "Other projects" only. |
 | CyberRiskGuardian | https://cyberriskguardian.ca/ | The risk tool that CRGO describes. Link it from the CRGO row. |
-| Source code | https://github.com/ITriskMgr/OntologyBuilder | Only after the push (§0) |
+| Source code | https://github.com/ITriskMgr/OntologyBuilder | Public. Link it as the source code, not as a download. |
 
 Link only public targets. Several ITriskMgr repositories are private; don't link anything that isn't in this table.
 
@@ -75,9 +75,9 @@ Reuse the existing page shell. Don't design a new one.
 4. **How it checks its work:** reasoning, exact-answer competency tests, a quality gate, verifiable releases.
 5. **Key facts:** the table in §2.
 6. **Ontologies and training:** the rows of §4 for CRGO, FCGO, CAO, AAO, CyberSecOnto and the training page.
-7. **Status and roadmap:** pre-release. A public release follows the licence choice, an updated Java runtime, Apple notarization and the benchmark results. Don't give a date.
+7. **Status and roadmap:** pre-release. The source code is public. A release of the app follows an updated Java runtime, Apple notarization and the benchmark results. Don't give a date.
 8. **Other projects:** AgentFlow+, Metadata Workbench.
-9. **Source code and contact:** GitHub (per §0), and the contact address already published in the site's contact section.
+9. **Source code and contact:** GitHub (§0), and the contact address already published in the site's contact section.
 
 ## 6. Site conventions observed on 2026-11-27 (follow them)
 - **Address.** One folder per project with an `index.html`, served with a trailing slash. `/crgo`, `/fcgo`, `/cao` and `/aao` all answer 301 to the slash form. Do the same, so that https://www.leger.ca/ontologybuilder ends at `/ontologybuilder/`.
@@ -91,7 +91,7 @@ Reuse the existing page shell. Don't design a new one.
 None exist yet. Screenshots must come from the app's **synthetic demo project**, never from the owner's real projects or the benchmark workspace. Ask the owner for them. Until they arrive, publish without images rather than with placeholders or stock pictures.
 
 ## 8. Before upload: checklist
-- [ ] The GitHub repository has content and the owner says to link it. Otherwise the line says "coming" with no link.
+- [ ] The GitHub link opens https://github.com/ITriskMgr/OntologyBuilder, and the page calls it source code, not a download.
 - [ ] /formationconto/ returns 200. Otherwise the line has no link.
 - [ ] Every message in §3 is present, in both languages.
 - [ ] No licence, price, download, date or benchmark figure appears.
