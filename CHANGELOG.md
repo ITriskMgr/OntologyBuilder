@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.37 — 2026-11-28 — A stuck local call can no longer hang a run
+- A call to a local server (oMLX, Ollama, LM Studio) now has a limit on its total time: 600 s, or `OBAI_LOCAL_CALL_TIMEOUT` seconds for a slow model. The old 300 s timeout restarted with every byte received, and oMLX sends a space every 10 s while a call is open. When oMLX unloaded the model during a call, the call never ended. Found on the owner's CRGO oMLX run, which stopped making progress at 3,421 of 7,517 passages.
+- A call past the limit is closed and counts as unanswered: the run goes on to the next passage, stops as `interrupted` after 5 in a row, and a resume retries those passages. The message points at the model, not the network. The limit is checked as bytes arrive; a server that sends nothing still meets the 300 s read timeout, so one call can take up to 900 s by default.
+- Cloud calls are unchanged. The plan digest does not include the app version, so a run started on an earlier version resumes on this one.
+- Tests: `tests/test_run_stops.py` (3 new): a stub that sends spaces and no answer, one stuck call followed by good ones, and a slow answer after spaces.
+
 ## 0.1.36 — 2026-11-28 — Benchmark report leaves out runs that did no work
 - A run with no passage done and no candidate (every call failed, or it stopped before its first passage) is no longer a row of `benchmark/report.md` or `public-metrics.json`, and is never compared with another run. It is named under the table ("Left out, no passage done: …") and in `skipped_runs`. Found on the CRGO benchmark: the first run's 7,517 failed calls appeared as a completed run, and the provider-agreement line compared the Haiku run against it (jaccard 0.0).
 - Test: `tests/test_benchmark.py` (6).

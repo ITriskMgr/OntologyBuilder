@@ -113,6 +113,32 @@ def configure(provider_id: str, *, model: str | None = None, base_url: str | Non
     return {"provider": provider_id, **cfg}
 
 
+# ----------------------------------------------------------------------------- calls
+def local_call_limit() -> float:
+    """Total seconds one call to a local server may take (OBAI_LOCAL_CALL_TIMEOUT)."""
+    return float(os.environ.get("OBAI_LOCAL_CALL_TIMEOUT", "600"))
+
+
+def _post_local(name: str, url: str, body: dict, headers: dict):
+    """POST to a local model server with a limit on the whole call. httpx's timeout restarts with every byte
+    received, and oMLX sends a space every 10 s while it works, so a call whose model was unloaded would never
+    end. The limit is checked as each piece arrives; leaving the block closes the connection, which tells the
+    server to stop. A server that sends nothing at all still meets the 300 s read timeout."""
+    import httpx
+    limit = local_call_limit()
+    deadline = time.monotonic() + limit
+    parts = []
+    with httpx.stream("POST", url, json=body, headers={**headers, "Accept-Encoding": "identity"}, timeout=300) as r:
+        for part in r.iter_bytes():
+            parts.append(part)
+            if time.monotonic() > deadline:
+                raise ObaiError("unavailable_provider", f"{name} kept the call open for more than {limit:g} s without "
+                                                        "finishing the answer; check that its model was not unloaded or "
+                                                        "reloaded (slow model: set OBAI_LOCAL_CALL_TIMEOUT)",
+                                {"transient": True})
+        return httpx.Response(r.status_code, content=b"".join(parts))
+
+
 # ----------------------------------------------------------------------------- secrets
 def _connection_error(target: str, cause) -> ObaiError:
     """A request that never got an answer. A malformed header (a key with a space or a line break) is a
@@ -389,11 +415,17 @@ class Provider:
         body = {"model": self.model, "max_tokens": MAX_OUTPUT_TOKENS,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                 "response_format": {"type": "json_object"}}
+        url = f"{self.base_url}/chat/completions"
+
+        def post():
+            if self.local:
+                return _post_local(self.id, url, body, headers)
+            return httpx.post(url, json=body, headers=headers, timeout=300)
         try:
-            r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=headers, timeout=300)
+            r = post()
             if r.status_code == 400 and "response_format" in r.text:  # some local servers refuse JSON mode
                 body.pop("response_format")
-                r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=headers, timeout=300)
+                r = post()
         except httpx.HTTPError as e:
             raise _connection_error(self.id, e) from None
         if r.status_code in (401, 403):

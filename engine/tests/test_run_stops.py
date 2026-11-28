@@ -2,6 +2,7 @@
 checked before anything is signed or sent, and a resume names a real run and retries its failures cleanly.
 Found on the owner's first CRGO benchmark run (a key stored with a trailing space looped through every passage)."""
 import json
+import time
 
 import httpx
 import pytest
@@ -60,7 +61,7 @@ def test_a_header_error_aborts_on_the_first_passage(tmp_path, stub, monkeypatch)
 
     def refuse(*a, **k):
         raise httpx.LocalProtocolError("Illegal header value")
-    monkeypatch.setattr(httpx, "post", refuse)
+    monkeypatch.setattr(httpx, "stream", refuse)
     res = svc.start_run(prov, merge=False, request_id="r")
     assert res["status"] == "aborted" and res["passages"]["failed"] == 1
     assert "could not be built" in _state(svc, res["run"])["stop_detail"]
@@ -109,3 +110,42 @@ def test_resume_needs_a_run_of_this_project(tmp_path, stub, monkeypatch, capsys)
                    "--budget-usd", "8", "--no-merge"])
     out = capsys.readouterr()
     assert rc != 0 and "no run RUN-ID" in out.out + out.err  # refused before any digest prompt
+
+
+# 0.1.37: oMLX unloaded its model during a call but kept the connection open with a space every 10 s. Each space
+# restarted the read timeout, so the owner's CRGO run hung for hours on one passage.
+def test_keepalive_spaces_do_not_hold_a_local_call_open(tmp_path, stub, monkeypatch):
+    monkeypatch.setenv("OBAI_LOCAL_CALL_TIMEOUT", "0.5")
+    svc = demo(tmp_path)
+    prov = P.Provider("omlx", secrets=SECRETS)
+    planned = svc.plan_run(prov)["passages"]["planned"]
+    Stub.mode = "trickle"
+    t0 = time.monotonic()
+    first = svc.start_run(prov, merge=False, request_id="r1")
+    assert time.monotonic() - t0 < 0.5 * MAX_TRANSIENT_IN_A_ROW + 5  # without the limit each call takes 4 s
+    assert first["status"] == "interrupted" and first["passages"]["failed"] == MAX_TRANSIENT_IN_A_ROW
+    detail = _state(svc, first["run"])["stop_detail"]
+    assert "more than 0.5 s" in detail and "resume " + first["run"] in detail and "network" not in detail
+    Stub.mode = ""
+    second = svc.start_run(prov, merge=False, run_id=first["run"], resume=True, request_id="r2")
+    assert second["status"] == "completed" and second["passages"]["done"] == planned
+
+
+def test_one_stuck_call_does_not_stop_the_run_and_a_resume_retries_it(tmp_path, stub, monkeypatch):
+    monkeypatch.setenv("OBAI_LOCAL_CALL_TIMEOUT", "0.5")
+    svc = demo(tmp_path)
+    prov = P.Provider("omlx", secrets=SECRETS)
+    planned = svc.plan_run(prov)["passages"]["planned"]
+    Stub.mode = "trickle_once"
+    first = svc.start_run(prov, merge=False, request_id="r1")
+    assert first["status"] == "completed"
+    assert first["passages"]["failed"] == 1 and first["passages"]["done"] == planned - 1
+    second = svc.start_run(prov, merge=False, run_id=first["run"], resume=True, request_id="r2")
+    assert second["passages"]["failed"] == 0 and second["passages"]["done"] == planned
+
+
+def test_a_slow_answer_after_keepalive_spaces_is_still_read(tmp_path, stub):
+    svc = demo(tmp_path)
+    Stub.mode = "slow"
+    res = svc.start_run(P.Provider("omlx", secrets=SECRETS), merge=False, request_id="r")
+    assert res["status"] == "completed" and res["passages"]["failed"] == 0

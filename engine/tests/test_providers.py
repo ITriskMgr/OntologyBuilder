@@ -6,6 +6,7 @@ import json
 import re
 import socket
 import threading
+import time
 
 import pytest
 import yaml
@@ -37,7 +38,7 @@ def _candidates(text: str) -> dict:
 class Stub(http.server.BaseHTTPRequestHandler):
     bodies: list = []
     bad_json_first: set = set()
-    mode: str = ""  # "" | "reasoning_only" | "status:NNN"
+    mode: str = ""  # "" | "reasoning_only" | "status:NNN" | "trickle" | "trickle_once" | "slow"
 
     def _send(self, obj, status=200):
         b = json.dumps(obj).encode()
@@ -69,6 +70,25 @@ class Stub(http.server.BaseHTTPRequestHandler):
         if Stub.mode.startswith("status:"):
             return self._send({"error": {"type": "invalid_request_error", "message": "stub refusal"}},
                               int(Stub.mode.split(":")[1]))
+        if self.path.endswith("/chat/completions") and Stub.mode in ("trickle", "trickle_once", "slow"):
+            # oMLX on a non-streaming call: status 200 at once, then spaces until the answer is ready. "trickle"
+            # never answers (its model was unloaded); bounded here so that a missing limit fails instead of hanging.
+            spaces = 3 if Stub.mode == "slow" else 40
+            if Stub.mode == "trickle_once":
+                Stub.mode = ""
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            try:
+                for _ in range(spaces):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+                self.wfile.write(json.dumps({"model": body["model"], "choices": [{"message": {"content": reply}}],
+                                             "usage": {"prompt_tokens": 500, "completion_tokens": 200}}).encode())
+            except OSError:  # the client gave up and closed the connection
+                pass
+            return
         if self.path.endswith("/chat/completions") and Stub.mode == "reasoning_only":
             return self._send({"model": body["model"], "choices": [{"message": {
                 "content": "", "reasoning_content": "Let me think about this passage at length..."}}],
