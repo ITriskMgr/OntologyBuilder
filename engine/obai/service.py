@@ -805,8 +805,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         compat = None
         if parent:
             from .compat import compare
+            from .quality import reasoner_timeout
             compat = compare(self.store.path(f"releases/{parent}"), files["ontology/core.ttl"].decode("utf-8"),
-                             cfg["base_iri"])
+                             cfg["base_iri"], imports=self.locked_import_texts(),
+                             shapes=files["ontology/shapes.ttl"].decode("utf-8"), timeout=reasoner_timeout(cfg))
             files["compatibility.json"] = pretty_json(compat)
             note = self.store.path(f"docs/migrations/{version}.md")
             if compat["classification"] == "breaking":

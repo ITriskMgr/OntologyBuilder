@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.47 — 2026-11-29 — Compatibility report: inferred changes and shapes
+- The compatibility report of a release now includes inferred changes (BACKLOG 21). HermiT classifies the parent and the new release, each with the imports it ships, and the named superclasses, superproperties and equivalents of every released term are compared. A gained or lost one is breaking, unless it only shows where a new term sits (additive). An import that moves a term in the hierarchy is now seen: before, the report could say "none".
+- **A release that was not breaking before can now need a migration note**, when only its inferences changed.
+- Generated shapes are compared constraint by constraint. They apply only to the ontology's own terms, never to consumer data, so a change is editorial.
+- If the reasoner cannot run, times out or fails, the report says so (`inferred`, `scope`) and the classification rests on the rest. Each check uses the project's reasoner time limit (0.1.42). Not compared: other consequences, hand-written shapes, and the app's quick comparison with the latest release, which does not run the reasoner and says so in its `scope` field.
+- Tests: `tests/test_releases.py` (7 new), including a consequence only the reasoner finds.
+
 ## 0.1.46 — 2026-11-29 — Leak scans: refuse when a source cannot be read, and read escaped text
 - Fixed: preparing a publication now refuses when a restricted source cannot be read, as a release already did. Before, the publication scan dropped that error and continued without scanning for restricted text (BACKLOG 58).
 - The release and publication scans now also read each file with its HTML/XML entities decoded, and with its JSON/Turtle escapes decoded, so an escaped character no longer hides restricted text (BACKLOG 44). The checks on the text as stored are unchanged. Text escaped twice, paraphrases and very short strings are still not caught.

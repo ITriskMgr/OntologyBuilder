@@ -94,3 +94,95 @@ def test_ask_count_and_ordered_oracles():
         "status"] == "passed"
     assert run_oracle(ONTO, FX, sel, rows, {"rows": [["https://example.org/f/b"], ["https://example.org/f/c"]]})[
         "status"] == "failed"
+
+
+# 0.1.47 (BACKLOG 21): inferred changes and generated shapes
+BASE = "https://example.org/ob/"
+SUB = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+
+
+@pytest.fixture(scope="module")
+def released(tmp_path_factory):
+    svc = build_demo(tmp_path_factory.mktemp("compat") / "p")
+    bundle = Path(svc.prepare_release()["path"])
+    return bundle, (bundle / "ontology/core.ttl").read_text(), svc.locked_import_texts(), \
+        (bundle / "ontology/shapes.ttl").read_text()
+
+
+OBUV = "https://example.org/obuv/"
+CLASSES = {BASE + "OB_0000001", BASE + "OB_0000002"}  # both are subclasses of obuv:ArtifactRevision
+
+
+def test_nothing_changed_infers_nothing(released):
+    from obai.compat import compare
+    bundle, ttl, imports, shapes = released
+    rep = compare(bundle, ttl, BASE, imports=imports, shapes=shapes)
+    assert rep["classification"] == "none" and rep["inferred"] == "ok" and rep["shapes"] == "ok"
+    assert "HermiT" in rep["scope"] and "generated shapes" in rep["scope"]
+
+
+def test_an_import_that_changes_a_terms_superclasses_is_breaking(released):
+    from obai.compat import compare
+    bundle, ttl, imports, _ = released
+    changed = [t.replace("rdfs:subClassOf obuv:Artifact ;", "rdfs:subClassOf obuv:Record ;")
+               + "\nobuv:Record a owl:Class .\n" for t in imports]
+    assert changed != imports
+    assert compare(bundle, ttl, BASE)["classification"] == "none"  # asserted changes alone see nothing
+    rep = compare(bundle, ttl, BASE, imports=changed)
+    assert {(c["term"], c["change"], c["value"], c["class"]) for c in rep["changes"]} == {
+        (t, change, f"<{OBUV}{name}>", "breaking") for t in CLASSES
+        for change, name in (("inferred lost", "Artifact"), ("inferred gained", "Record"))}
+    assert rep["classification"] == "breaking"
+
+
+def test_a_consequence_only_the_reasoner_finds_is_reported(released):
+    """The import gains an axiom on an anonymous class: no plain subclass link to the new superclass is written."""
+    from obai.compat import compare
+    bundle, ttl, imports, _ = released
+    axiom = ("\nobuv:ArtifactRevision rdfs:subClassOf [ a owl:Class ; owl:intersectionOf ( obuv:Artifact obuv:Dated ) ] ."
+             "\nobuv:Dated a owl:Class .\n")
+    rep = compare(bundle, ttl, BASE, imports=[imports[0] + axiom, *imports[1:]])
+    assert {(c["term"], c["change"], c["value"]) for c in rep["changes"]} == {
+        (t, "inferred gained", f"<{OBUV}Dated>") for t in CLASSES}
+
+
+def test_an_asserted_change_is_reported_once_with_its_consequences(released):
+    from obai.compat import compare
+    bundle, ttl, imports, _ = released
+    extra = "\nobuv:Base a owl:Class .\nobuv:Extra a owl:Class ; rdfs:subClassOf obuv:Base .\n"
+    first = BASE + "OB_0000001"
+    rep = compare(bundle, ttl + f"\n<{first}> <{SUB}> <{OBUV}Extra> .\n", BASE, imports=[imports[0] + extra])
+    assert [(c["term"], c["change"], c.get("value")) for c in rep["changes"]] == [
+        (first, "modified", None), (first, "inferred gained", f"<{OBUV}Base>")]
+
+
+def test_a_new_term_that_becomes_a_superterm_is_not_breaking_by_inference(released):
+    """Only its inferred place is additive: an asserted superclass added to a released term stays breaking."""
+    from obai.compat import compare
+    bundle, ttl, imports, _ = released
+    new = BASE + "OB_0000009"
+    ttl2 = ttl + (f"\n<{new}> a <http://www.w3.org/2002/07/owl#Class> .\n<{OBUV}ArtifactRevision> <{SUB}> <{new}> .\n")
+    rep = compare(bundle, ttl2, BASE, imports=imports)
+    assert {c["class"] for c in rep["changes"]} == {"additive"} and rep["classification"] == "additive"
+    assert {c["term"] for c in rep["changes"] if c["change"] == "inferred gained"} == CLASSES
+
+
+def test_without_a_usable_reasoner_the_report_says_so(released, monkeypatch):
+    from obai import quality
+    from obai.compat import compare
+    bundle, ttl, imports, _ = released
+    late = compare(bundle, ttl, BASE, imports=imports, timeout=0.01)
+    assert late["inferred"] == "inconclusive" and "inferred changes: inconclusive" in late["scope"]
+    monkeypatch.setattr(quality, "toolchain", lambda: {"ok": False, "problems": ["none"]})
+    assert compare(bundle, ttl, BASE, imports=imports)["inferred"] == "not_run"
+
+
+def test_generated_shape_constraints_are_compared(released):
+    from obai.compat import compare
+    from obai.quality import generated_shapes
+    bundle, ttl, _, shapes = released
+    more = generated_shapes([P3], ["en", "fr", "es"], BASE + "gov/").decode()
+    rep = compare(bundle, ttl, BASE, shapes=more)
+    assert rep["classification"] == "editorial" and rep["inferred"] == "not_analysed"
+    assert all(c["change"] == "shape constraint added" for c in rep["changes"])
+    assert any("Language-label-es" in c["term"] for c in rep["changes"])
