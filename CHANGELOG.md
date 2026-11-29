@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.48 — 2026-11-29 — Term tables written by the build
+- `obai build` now also writes `ontology/tables/classes.tsv`, `properties.tsv` and `labels.tsv`: the approved terms, for reading and for git diffs (BACKLOG 4). They are output only. Proposals and signed approvals stay the only source, nothing reads the tables back, and the next build replaces any change made by hand. They are not part of release bundles, so bundles are unchanged.
+- The specification (D5) puts these tables under `src/`. They are in `ontology/` because `src/` holds authoritative files, where a build rewriting them would look like an outside edit.
+- Tests: `tests/test_editing.py` (1 new).
+
 ## 0.1.47 — 2026-11-29 — Compatibility report: inferred changes and shapes
 - The compatibility report of a release now includes inferred changes (BACKLOG 21). HermiT classifies the parent and the new release, each with the imports it ships, and the named superclasses, superproperties and equivalents of every released term are compared. A gained or lost one is breaking, unless it only shows where a new term sits (additive). An import that moves a term in the hierarchy is now seen: before, the report could say "none".
 - **A release that was not breaking before can now need a migration note**, when only its inferences changed.

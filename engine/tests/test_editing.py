@@ -50,3 +50,30 @@ def test_trace_matrix_reports_missing_links_and_status(tmp_path):
     assert row["requirement"] == "R-001" and row["use_cases"] == ["UC-001"] and row["decisions"] == ["DEC-001"]
     assert row["tests"] == {"CQ-001": "not run"} and row["accepted"] == {"CQ-001": False}
     assert any(f["item"] == "R-001 → CQ-001" and f["action"] == "run obai check" for f in t["findings"])
+
+
+def test_build_writes_read_only_tables_of_the_approved_terms(tmp_path):
+    """BACKLOG 4: proposals and signed events stay the only source; the tables are build output."""
+    import csv
+    import io
+
+    from conftest import build_demo
+    from obai.service import ApplicationService
+    svc = build_demo(tmp_path / "p")
+    first = svc.build()
+
+    def read(name):
+        data = svc.store.read_bytes(f"ontology/tables/{name}")
+        return data, list(csv.DictReader(io.StringIO(data.decode("utf-8")), delimiter="\t"))
+    classes, props, labels = read("classes.tsv"), read("properties.tsv"), read("labels.tsv")
+    assert {r["id"] for r in classes[1] + props[1]} == {r["id"] for r in svc.ids()}
+    assert classes[1][0]["parent"] == "https://example.org/obuv/ArtifactRevision"
+    assert any(r["domain"] == "https://example.org/ob/OB_0000001" for r in props[1])
+    assert {"id": "OB_0000001", "lang": "fr", "kind": "label", "text": "révision d'agent",
+            "status": "approved"} in labels[1]
+    assert svc.store.external_changes() == []  # build output, not an outside edit
+    svc.store.path("ontology/tables/labels.tsv").write_text("edited by hand\n")
+    again = ApplicationService(svc.store.root)
+    assert again.store.external_changes() == [] and again.build()["graph_digest"] == first["graph_digest"]
+    assert [read(n)[0] for n in ("classes.tsv", "properties.tsv", "labels.tsv")] == [
+        classes[0], props[0], labels[0]]  # never read back, and rewritten byte for byte

@@ -52,6 +52,7 @@ IDS_PATH = "src/ids.tsv"
 APPROVALS_TSV = "src/approvals.tsv"
 ONTOLOGY_OUT = "ontology/core.ttl"
 SHAPES_OUT = "ontology/shapes.ttl"
+TABLES_OUT = "ontology/tables"  # read-only tables of the approved terms, rewritten by every build (never read back)
 QUALITY_OUT = "reports/quality.json"
 DATA_ORIGIN = ("Synthetic fixture: original EN/FR text written for OntologyBuilder AI tests. "
                "Vocabulary candidates come from the recorded provider (hand-authored, not model output).")
@@ -607,10 +608,33 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         _atomic_write(self.store.path(ONTOLOGY_OUT), ttl)
         from .quality import shapes_bytes
         _atomic_write(self.store.path(SHAPES_OUT), shapes_bytes(self, sorted(base + t["id"] for t in terms)))
+        for name, data in self._term_tables(terms, iri_of, deprecated).items():
+            _atomic_write(self.store.path(f"{TABLES_OUT}/{name}"), data)
         pending = [s for s in self.proposal_states() if s["status"] != "approved"]
         return {"ontology": ONTOLOGY_OUT, "graph_digest": sha256_bytes(ttl), "triples": len(T),
                 "approved_terms": len(terms), "pending_excluded": [p["proposal"] for p in pending],
                 "design": f"{design['design']}@{design['revision']}"}
+
+    @staticmethod
+    def _term_tables(terms: list[dict], iri_of: dict[str, str], deprecated: dict) -> dict[str, bytes]:
+        """classes.tsv, properties.tsv and labels.tsv of the approved terms, for reading and for git diffs.
+        Proposals and signed approval events stay the only source (BACKLOG 4): nothing reads these files back."""
+        rows: dict[str, list[dict]] = {"class": [], "object_property": []}
+        texts = []
+        for t in sorted(terms, key=lambda t: t["id"]):
+            pl = t["payload"]
+            status = "deprecated" if t["id"] in deprecated else "approved"
+            rows[pl["kind"]].append({
+                "id": t["id"], "name": pl["name"], "status": status, "first_version": t["first_version"],
+                "proposal": f"{t['proposal']}@{t['revision']}", "event": t["event"]["id"],
+                **{ref: iri_of.get(pl[ref], pl[ref]) for ref in ("parent", "domain", "range") if pl.get(ref)}})
+            texts += [{"id": t["id"], "lang": lang, "kind": kind, "text": text, "status": status}
+                      for field, kind in (("labels", "label"), ("definitions", "definition"))
+                      for lang, text in sorted(pl[field].items())]
+        common = ["id", "name", "status", "first_version", "parent"]
+        return {"classes.tsv": _tsv(rows["class"], [*common, "proposal", "event"]),
+                "properties.tsv": _tsv(rows["object_property"], [*common, "domain", "range", "proposal", "event"]),
+                "labels.tsv": _tsv(texts, ["id", "lang", "kind", "text", "status"])}
 
     # ======================================================================
     # competency questions (exact oracle)
