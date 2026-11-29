@@ -162,13 +162,14 @@ async function smokeReviewFlows(): Promise<Record<string, any>> {
   const banner = !$("conflict-box").hidden && !!document.getElementById("btn-reconcile");
   (document.getElementById("btn-reconcile") as HTMLElement | null)?.click();
   const ready = await waitFor(() => { const b = document.getElementById("btn-accept-reconcile") as HTMLButtonElement | null; return !!b && !b.disabled; });
+  const editShown = (document.querySelector("#dlg-reconcile .reconcile-diff pre")?.textContent ?? "").includes("+note: written outside the app");
   (document.getElementById("btn-accept-reconcile") as HTMLElement | null)?.click();
   const cleared = await waitFor(() => $("conflict-box").hidden && !document.getElementById("dlg-reconcile"), 6000);
   setError(null);
   await showScreen("review");
   await loadDetail(X); await addNote("comment", "", "after reconcile");
   const writable = lastError === null;
-  f.reconcile = { touched: touched?.touched, banner, accept_enabled: ready, cleared, write_after: writable, ok: !!touched?.touched && banner && ready && cleared && writable };
+  f.reconcile = { touched: touched?.touched, banner, accept_enabled: ready, diff_shown: editShown, cleared, write_after: writable, ok: !!touched?.touched && banner && ready && editShown && cleared && writable };
   setError(null);
   f.ok = ["evidence_link", "edit_diff", "split", "merge", "stale", "reconcile"].every((k) => f[k]?.ok === true);
   return f;

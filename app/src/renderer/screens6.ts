@@ -628,6 +628,10 @@ async function openReconcile(): Promise<void> {
   const files: any[] = p.external_changes ?? [];
   const body = el("div", { class: "form" }, el("p", { class: "muted" }, t("conflict.preview_note")),
     files.length ? table(["conflict.file", "conflict.change", "conflict.parses", "conflict.hashes"], files.map((f) => [f.file, f.change, f.parses === undefined ? "—" : f.parses ? t("prov.yes") : t("prov.no"), f.proposal_hashes_ok === undefined ? "—" : f.proposal_hashes_ok ? t("prov.yes") : t("prov.no")])) : el("p", { class: "muted" }, t("conflict.none")),
+    ...files.filter((f) => f.diff !== undefined).map((f) => el("details", { class: "reconcile-diff" },
+      el("summary", {}, `${t("conflict.diff")} ${f.file}`),
+      f.diff_note ? el("p", { class: "muted" }, t(`conflict.note_${f.diff_note}`)) : null,
+      f.diff ? el("pre", { class: "md", tabindex: "0", "aria-label": `${t("conflict.diff")} ${f.file}` }, f.diff) : null)),
     (p.event_problems ?? []).length ? el("div", {}, el("h3", {}, t("owner.problem")), el("ul", { class: "findings" }, ...p.event_problems.map((x: any) => el("li", { class: "warn" }, typeof x === "string" ? x : JSON.stringify(x))))) : null,
     p.can_accept ? null : el("p", { class: "bad", id: "reconcile-blocked" }, t("conflict.cannot_accept")));
   const dlg = openDialog("conflict.dialog", body, [btn("btn.accept_changes", () => { void (async () => {

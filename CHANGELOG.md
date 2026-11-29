@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.44 — 2026-11-29 — Edits made outside the app: what changed, and detection without .obai/
+- The preview of files changed outside OntologyBuilder (the app's window and `obai reconcile`) now shows what changed in each, up to 200 lines per file and 50 files (BACKLOG 37). To do this, the last content written or accepted is kept, compressed, in `.obai/last.sqlite`. That file is git-ignored and left out of backups, and it only serves this display: hashes still decide what changed. The differences are not written to the project's records. To discard an edit, restore the file yourself (for example with git).
+- If `.obai/` is missing, changed or removed files are now detected when the project is next checked (BACKLOG 38). Each record in `meta/requests/` now holds the SHA-256 of the files it wrote or accepted. Still not detected while `.obai/` is missing: new files, files last written before 0.1.44, and a process that also edits the records. Signed decisions are checked as before. Releases and builds are unchanged.
+- Fixed: if a competency question's query file had been deleted, the preview crashed. It now reports the accepted question as changed.
+- Tests: `tests/test_ops.py` (9 new cases). The app's smoke check also confirms that its recovery window shows the change.
+
 ## 0.1.43 — 2026-11-29 — Copied text from restricted sources: a stronger check
 - When candidates from a non-quotable source are merged, the check for copied text now ignores accents, punctuation, case and spacing, and also checks labels. A label is withheld only for 8 or more words in a row, because a short label is normally the passage's own term (BACKLOG 32).
 - A term that still has withheld text in a label or definition can no longer be approved: the message names the fields to reword. Before, the `[withheld: …]` marker could be approved and released. Terms approved earlier are not rechecked.

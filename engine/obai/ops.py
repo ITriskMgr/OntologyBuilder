@@ -2,7 +2,8 @@
 
 External edits: the store remembers the hash of every authoritative file it writes. A file added, removed or
 changed by anything else (an editor, git, a second program) stops the next write with a conflict listing the
-files. `reconcile_preview` validates them (YAML parses, event chain, proposal shape); `reconcile` accepts them
+files. `reconcile_preview` shows what changed in each and validates them (YAML parses, event chain, proposal
+shape); `reconcile` accepts them
 as a new project revision (recorded with the file list) — it never makes an invalid signed event valid.
 To discard instead, restore the files (for example with git) and the conflict clears by itself.
 
@@ -12,6 +13,7 @@ archives, and writes into an empty folder.
 """
 from __future__ import annotations
 
+import difflib
 import io
 import json
 import zipfile
@@ -24,6 +26,21 @@ SKIP_TOP = {".obai", "release-staging"}
 SKIP_PREFIX = ("meta/txn/",)
 MAX_FILES = 200_000
 MAX_BYTES = 4 * 1024 ** 3
+DIFF_LINES = 200  # per file
+DIFF_FILES = 50  # with a diff per preview; the rest are listed without one
+DIFF_BYTES = 256 * 1024
+
+
+def _diff(before: bytes, after: bytes) -> dict:
+    """A unified diff, cut at DIFF_LINES; only for text."""
+    if max(len(before), len(after)) > DIFF_BYTES:
+        return {"diff": None, "diff_note": "too-large"}
+    try:
+        a, b = before.decode("utf-8"), after.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"diff": None, "diff_note": "not-text"}
+    lines = list(difflib.unified_diff(a.splitlines(), b.splitlines(), "before", "now", lineterm=""))
+    return {"diff": "\n".join(lines[:DIFF_LINES]), "diff_note": "cut" if len(lines) > DIFF_LINES else ""}
 
 
 class OpsMixin:
@@ -31,8 +48,13 @@ class OpsMixin:
     def reconcile_preview(self) -> dict:
         changes = self.store.external_changes()
         out = []
-        for c in changes:
+        for n, c in enumerate(changes):
             item = dict(c)
+            if n < DIFF_FILES:
+                path = self.store.root / c["file"]
+                before = b"" if c["change"] == "added" else self.store.last_content(c["file"])
+                after = b"" if c["change"] == "removed" else path.read_bytes()
+                item.update({"diff": None, "diff_note": "not-kept"} if before is None else _diff(before, after))
             if c["change"] != "removed" and c["file"].endswith((".yaml", ".json")):
                 try:
                     load_yaml(self.store.root / c["file"])
@@ -60,8 +82,14 @@ class OpsMixin:
             raise ObaiError("schema_validation", "some changed files are unreadable or have broken revision hashes; "
                                                  "fix or restore them first", prev)
 
+        # the record keeps the list, not the differences: an external edit can hold anything
+        files = [{k: v for k, v in c.items() if k not in ("diff", "diff_note")} for c in prev["external_changes"]]
+
         def fn(tx):
-            return {"reconciled": len(prev["external_changes"]), "files": prev["external_changes"],
+            for c in files:
+                tx.accepted[c["file"]] = None if c["change"] == "removed" else \
+                    sha256_bytes(self.store.read_bytes(c["file"]))
+            return {"reconciled": len(files), "files": files,
                     "event_problems": prev["event_problems"]}
         res = self.mutate("store.reconcile", request_id, expected_revision, fn)
         self.store.baseline()

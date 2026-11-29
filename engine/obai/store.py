@@ -16,11 +16,13 @@ import json
 import os
 import re
 import shutil
+import sqlite3
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .util import ObaiError, canonical_json, dump_yaml, load_yaml, pretty_json
+from .util import ObaiError, canonical_json, dump_yaml, load_yaml, pretty_json, sha256_bytes
 
 SCHEMA_VERSION = 3  # 2: project_id + owner-key signatures; 3: event hash chain, ORSD/CQ revisions
 JOURNAL_DIR = "meta/txn"
@@ -29,6 +31,8 @@ REQUESTS_DIR = "meta/requests"
 AUTH_DIRS = ("requirements", "design", "sources", "src", "reviews", "runs", "imports", "prompt-registry", "shapes",
              "docs/migrations", "meta/requests", "publication", "publications", "benchmark")
 TREE = ".obai/tree.json"  # last known (size, mtime_ns, sha256) per authoritative file; rebuildable baseline
+LAST = ".obai/last.sqlite"  # last known content of each authoritative file, to show what an external edit changed
+LAST_MAX = 512 * 1024  # larger files are compared by hash only
 
 
 class Transaction:
@@ -38,6 +42,7 @@ class Transaction:
         self.request_id = request_id
         self.base_revision = revision
         self.files: dict[str, bytes] = {}
+        self.accepted: dict[str, str | None] = {}  # reconcile only: files accepted as they are (None = removed)
         self.result: Any = None
 
     def write(self, rel: str, data: bytes | str) -> None:
@@ -191,7 +196,10 @@ class ProjectStore:
             cfg = tx.read_yaml("project.yaml")  # staged edits to project.yaml win
             cfg["revision"] = current + 1
             tx.write("project.yaml", dump_yaml(cfg))
-            record = {"command": command, "request_id": request_id, "revision": current + 1, "result": tx.result}
+            record = {"command": command, "request_id": request_id, "revision": current + 1, "result": tx.result,
+                      # what this revision left on disk: edits are still detected if .obai/ is deleted
+                      "files": {**tx.accepted, **{rel: sha256_bytes(data) for rel, data in sorted(tx.files.items())
+                                                  if self._is_auth(rel)}}}
             tx.write(f"{REQUESTS_DIR}/{request_id}.json", pretty_json(record))
             self._commit(tx)
             return tx.result
@@ -257,33 +265,114 @@ class ProjectStore:
         os.replace(tmp, p)
 
     def baseline(self) -> dict:
-        """Trust the current files (first open, or after .obai/ was deleted)."""
-        import hashlib
-        tree = {rel: v + [hashlib.sha256((self.root / rel).read_bytes()).hexdigest()]
-                for rel, v in self._scan().items()}
+        """Trust the current files (after a reconcile or a restore, and in fixtures)."""
+        tree, contents = {}, {}
+        for rel, v in self._scan().items():
+            data = (self.root / rel).read_bytes()
+            tree[rel] = v + [sha256_bytes(data)]
+            contents[rel] = data
         self._save_tree(tree)
+        self._keep(contents, replace_all=True)
         return tree
 
+    def _recorded_hashes(self) -> dict[str, str | None]:
+        """The last hash each request record gives for a file (None = its removal was accepted). Records written
+        before 0.1.44 have no hashes, so a file not written since then is missing here."""
+        records = []
+        for rel in self.list(REQUESTS_DIR, ".json"):
+            try:
+                rec = json.loads(self.read_bytes(rel))
+                records.append((int(rec["revision"]), rec.get("files") or {}))
+            except (ValueError, KeyError, TypeError):
+                continue  # unreadable record: nothing to compare with
+        out: dict[str, str | None] = {}
+        for _rev, files in sorted(records, key=lambda r: r[0]):
+            out.update(files)
+        return out
+
+    def _rebuild_tree(self) -> dict:
+        """No baseline (first open, a fresh clone, or .obai/ was deleted): trust the current files, except that a
+        file the request records describe must still match them (BACKLOG 38)."""
+        tree = self.baseline()
+        differ = []
+        for rel, want in self._recorded_hashes().items():
+            have = tree.get(rel)
+            if want is None:
+                if have is not None:  # its removal was accepted, and it is back
+                    del tree[rel]
+                    differ.append(rel)
+            elif have is None or have[2] != want:
+                tree[rel] = [-1, -1, want]  # never equal to a real size and time, so it is compared by hash
+                differ.append(rel)
+        if differ:
+            self._save_tree(tree)
+            self._forget(differ)  # the current content is not the last known one
+        return tree
+
+    # ---------- last known content (a convenience: the hashes above decide what changed)
+    @contextmanager
+    def _last_db(self) -> Iterator[sqlite3.Connection]:
+        p = self.root / LAST
+        p.parent.mkdir(exist_ok=True)
+        con = sqlite3.connect(p, timeout=10)
+        try:
+            with con:
+                con.execute("CREATE TABLE IF NOT EXISTS last (rel TEXT PRIMARY KEY, sha TEXT, body BLOB)")
+                yield con
+        finally:
+            con.close()
+
+    def _keep(self, contents: dict[str, bytes], replace_all: bool = False) -> None:
+        try:
+            with self._last_db() as con:
+                if replace_all:
+                    con.execute("DELETE FROM last")
+                for rel, data in contents.items():
+                    if len(data) <= LAST_MAX:
+                        con.execute("INSERT OR REPLACE INTO last VALUES (?, ?, ?)",
+                                    (rel, sha256_bytes(data), zlib.compress(data, 1)))
+                    else:
+                        con.execute("DELETE FROM last WHERE rel = ?", (rel,))
+        except sqlite3.Error:  # damaged: start again (only the display of differences is lost)
+            (self.root / LAST).unlink(missing_ok=True)
+
+    def _forget(self, rels: list[str]) -> None:
+        try:
+            with self._last_db() as con:
+                con.executemany("DELETE FROM last WHERE rel = ?", [(r,) for r in rels])
+        except sqlite3.Error:
+            (self.root / LAST).unlink(missing_ok=True)
+
+    def last_content(self, rel: str) -> bytes | None:
+        """The content OntologyBuilder last wrote or accepted, or None when it was not kept."""
+        tree = self._load_tree() or {}
+        if rel not in tree or not (self.root / LAST).exists():
+            return None
+        try:
+            with self._last_db() as con:
+                row = con.execute("SELECT body FROM last WHERE rel = ? AND sha = ?", (rel, tree[rel][2])).fetchone()
+            data = zlib.decompress(row[0]) if row else None
+        except (sqlite3.Error, zlib.error):
+            return None
+        return data if data is not None and sha256_bytes(data) == tree[rel][2] else None
+
     def _remember(self, written: dict[str, bytes]) -> None:
-        import hashlib
         tree = self._load_tree()
         if tree is None:
-            self.baseline()
-            return
+            return  # rebuilt, and checked against the request records, before the next write
+        written = {rel: data for rel, data in written.items() if self._is_auth(rel)}
         for rel, data in written.items():
-            if self._is_auth(rel):
-                st = (self.root / rel).stat()
-                tree[rel] = [st.st_size, st.st_mtime_ns, hashlib.sha256(data).hexdigest()]
+            st = (self.root / rel).stat()
+            tree[rel] = [st.st_size, st.st_mtime_ns, sha256_bytes(data)]
         self._save_tree(tree)
+        self._keep(written)
 
     def external_changes(self) -> list[dict]:
         """Files added, removed or modified outside OntologyBuilder since its last write (content compared
         by hash when size or time differ)."""
-        import hashlib
         tree = self._load_tree()
         if tree is None:
-            self.baseline()
-            return []
+            tree = self._rebuild_tree()
         now = self._scan()
         changes = []
         for rel in sorted(set(tree) | set(now)):
@@ -292,10 +381,12 @@ class ProjectStore:
             elif rel not in tree:
                 changes.append({"file": rel, "change": "added"})
             elif now[rel] != tree[rel][:2]:
-                if hashlib.sha256((self.root / rel).read_bytes()).hexdigest() != tree[rel][2]:
+                if sha256_bytes((self.root / rel).read_bytes()) != tree[rel][2]:
                     changes.append({"file": rel, "change": "modified"})
                 else:
                     tree[rel] = now[rel] + [tree[rel][2]]  # touched, same content
         if not changes:
             self._save_tree(tree)
+            if not (self.root / LAST).exists():  # a project last used before 0.1.44: keep its contents from now on
+                self._keep({rel: (self.root / rel).read_bytes() for rel in tree})
         return changes

@@ -467,7 +467,9 @@ class GovernanceMixin:
         if not (base / "cq.yaml").exists():
             return None
         cq = self.store.read_yaml(f"{CQ_DIR}/{cid}/r{rev}/cq.yaml")
-        query = (base / "query.rq").read_text(encoding="utf-8")
+        # a query file removed outside OntologyBuilder reads as empty: an accepted revision then counts as changed
+        qp = base / "query.rq"
+        query = qp.read_text(encoding="utf-8") if qp.exists() else ""
         fx_dir = base / "fixtures"
         fixtures = {p.name: p.read_text(encoding="utf-8") for p in sorted(fx_dir.iterdir())} if fx_dir.is_dir() else {}
         content = {"cq": cq, "query": query, "fixtures": fixtures}

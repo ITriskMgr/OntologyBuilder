@@ -1,4 +1,5 @@
 """Increment D: conflict recovery for external edits, backup and restore (OPS-01)."""
+import shutil
 import zipfile
 
 import pytest
@@ -91,3 +92,114 @@ def test_restore_refuses_tampered_and_unsafe_archives(tmp_path):
     with pytest.raises(ObaiError):
         ApplicationService.restore(str(tmp_path / "u.zip"), str(tmp_path / "y"))
     assert not (tmp_path / "evil").exists()
+
+
+# 0.1.44 (BACKLOG 37): the preview shows what changed
+def test_the_preview_shows_what_changed_and_the_record_does_not(tmp_path):
+    svc = build_demo(tmp_path / "p")
+    notes = svc.store.path("requirements/notes.yaml")
+    notes.write_text("note: one\nkeep: same\n")
+    added = svc.reconcile_preview()["external_changes"][0]
+    assert added["change"] == "added" and "+note: one" in added["diff"]
+    svc.reconcile(request_id="rc1")
+    notes.write_text("note: SECRET-TWO\nkeep: same\n")
+    item = svc.reconcile_preview()["external_changes"][0]
+    assert item["change"] == "modified" and item["diff_note"] == ""
+    assert "-note: one" in item["diff"] and "+note: SECRET-TWO" in item["diff"] and " keep: same" in item["diff"]
+    res = svc.reconcile(request_id="rc2")
+    assert "diff" not in res["files"][0]
+    assert "SECRET-TWO" not in svc.store.path("meta/requests/rc2.json").read_text()
+    notes.unlink()
+    gone = svc.reconcile_preview()["external_changes"][0]
+    assert gone["change"] == "removed" and "-note: SECRET-TWO" in gone["diff"]
+
+
+def test_long_large_and_binary_edits_are_shown_safely(tmp_path):
+    from obai import ops
+    svc = build_demo(tmp_path / "p")
+    f = svc.store.path("requirements/notes.txt")
+    f.write_text("".join(f"line {i}\n" for i in range(ops.DIFF_LINES + 50)))
+    item = svc.reconcile_preview()["external_changes"][0]
+    assert item["diff_note"] == "cut" and len(item["diff"].splitlines()) == ops.DIFF_LINES
+    f.write_bytes(b"\xff\xfe\x00")
+    assert svc.reconcile_preview()["external_changes"][0]["diff_note"] == "not-text"
+    f.write_bytes(b"x" * (ops.DIFF_BYTES + 1))
+    assert svc.reconcile_preview()["external_changes"][0]["diff_note"] == "too-large"
+
+
+@pytest.mark.parametrize("damage", ["deleted", "corrupt"])
+def test_without_the_kept_content_changes_are_still_detected(tmp_path, damage):
+    svc = build_demo(tmp_path / "p")
+    last = svc.store.path(".obai/last.sqlite")
+    last.unlink() if damage == "deleted" else last.write_bytes(b"not a database" * 100)
+    svc.store.path("project.yaml").write_text(svc.store.path("project.yaml").read_text() + "extra: 1\n")
+    item = svc.reconcile_preview()["external_changes"][0]
+    assert item["file"] == "project.yaml" and item["diff"] is None and item["diff_note"] == "not-kept"
+    svc.reconcile(request_id="rc")  # accepts, and keeps the content again
+    svc.store.path("project.yaml").write_text(svc.store.path("project.yaml").read_text() + "more: 2\n")
+    assert "+more: 2" in svc.reconcile_preview()["external_changes"][0]["diff"]
+
+
+def test_a_project_from_an_earlier_version_keeps_contents_from_its_first_check(tmp_path):
+    svc = build_demo(tmp_path / "p")
+    svc.store.path(".obai/last.sqlite").unlink()
+    assert svc.store.external_changes() == []
+    assert svc.store.last_content("project.yaml") == svc.store.read_bytes("project.yaml")
+
+
+# 0.1.44 (BACKLOG 38): edits are detected after .obai/ is deleted
+def _without_obai(svc):
+    shutil.rmtree(svc.store.root / ".obai")
+    return ApplicationService(svc.store.root)
+
+
+def test_edits_made_while_obai_was_missing_are_detected(tmp_path):
+    svc = _without_obai(build_demo(tmp_path / "p"))
+    assert svc.store.external_changes() == []  # nothing edited: no false alarm
+    reg = svc.store.path("sources/registry.tsv")
+    cq = sorted(svc.store.path("requirements/cq").rglob("query.rq"))[0]
+    shutil.rmtree(svc.store.root / ".obai")
+    reg.write_text(reg.read_text().replace("identifiers-only", "reusable", 1))  # rights widened
+    cq.unlink()
+    svc = ApplicationService(svc.store.root)
+    with pytest.raises(ObaiError) as e:
+        svc.propose_term({"kind": "class", "name": "Later", "labels": {"en": "later"}, "definitions": {"en": "x"}},
+                         request_id="w1")
+    assert e.value.code == "conflict"
+    want = {("sources/registry.tsv", "modified"), (str(cq.relative_to(svc.store.root)), "removed")}
+    assert {(c["file"], c["change"]) for c in e.value.details["external_changes"]} == want
+    assert {p["problem"] for p in svc.reconcile_preview()["event_problems"]} == {"accepted CQ revision changed"}
+    again = ApplicationService(svc.store.root)  # still reported on the next open, without a misleading diff
+    items = again.reconcile_preview()["external_changes"]
+    assert {(c["file"], c["change"]) for c in items} == want and {c["diff_note"] for c in items} == {"not-kept"}
+
+
+def test_accepted_edits_and_removals_stay_accepted_after_obai_is_deleted(tmp_path):
+    svc = build_demo(tmp_path / "p")
+    notes, other = svc.store.path("requirements/notes.yaml"), svc.store.path("requirements/other.yaml")
+    notes.write_text("a: 1\n")
+    other.write_text("b: 1\n")
+    svc.reconcile(request_id="rc1")
+    notes.write_text("a: 2\n")
+    other.unlink()
+    svc.reconcile(request_id="rc2")
+    svc = _without_obai(svc)
+    assert svc.store.external_changes() == []
+    shutil.rmtree(svc.store.root / ".obai")
+    other.write_text("b: 1\n")  # a removed file comes back
+    assert ApplicationService(svc.store.root).store.external_changes() == [
+        {"file": "requirements/other.yaml", "change": "added"}]
+
+
+def test_records_without_hashes_are_trusted(tmp_path):
+    """A project whose records all predate 0.1.44 opens as before; new writes are covered."""
+    import json
+    svc = build_demo(tmp_path / "p")
+    for p in svc.store.path("meta/requests").glob("*.json"):
+        rec = json.loads(p.read_text())
+        rec.pop("files")
+        p.write_text(json.dumps(rec))
+    svc = _without_obai(svc)
+    f = svc.store.path("sources/registry.tsv")
+    f.write_text(f.read_text() + "\n")
+    assert svc.store.external_changes() == []
