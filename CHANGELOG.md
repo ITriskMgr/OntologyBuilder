@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.53 — 2026-11-29 — Java 17.0.21.1, pinned
+- The Java runtime now comes from a pinned JDK: Azul Zulu 17.0.21.1 (2026-11-17), in `tools/java.lock` with Azul's published SHA-256. `scripts/jdk.sh` downloads it once (about 192 MB, approved by the owner), checks it every time, and builds the runtime from it (BACKLOG 35). The Java installed on the Mac is not used for packaging, and is never changed.
+- `scripts/package-app.sh` builds its runtime from the pinned JDK. `scripts/jdk.sh jre .tools/jre` gives development and the checks the same runtime; without it, an installed Java 17 is still used.
+- The packaged app has not been rebuilt: 0.1.33 still has Java 17.0.1.
+
 ## 0.1.52 — 2026-11-29 — Leak scans: ordinary long words no longer block
 - The release and publication scans no longer forbid ordinary long words ("cybersecurity", "organisation") because a restricted source uses them. Confirmed first with made-up text: both example sentences were blocked. By the owner's decision, a run of 12 or more characters is now forbidden only if it has a digit or a hyphen, or is all capitals (BACKLOG 60). Copied paragraphs and longer sentences are forbidden as before.
 - **This narrows a security check:** an ordinary-looking secret word of 12 or more letters is no longer caught by itself.

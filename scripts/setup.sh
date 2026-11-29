@@ -38,7 +38,7 @@ fi
 if [[ "$(shasum -a 256 "$ROBOT_JAR" | cut -d' ' -f1)" != "$ROBOT_SHA" ]]; then
   echo "robot.jar checksum mismatch (expected $ROBOT_SHA); remove $ROBOT_JAR and rerun" >&2; exit 1
 fi
-/usr/libexec/java_home -v 17 >/dev/null 2>&1 || { echo "Java 17 is required for the quality gate" >&2; exit 1; }
+[[ -x "$ROOT/.tools/jre/bin/java" ]] || /usr/libexec/java_home -v 17 >/dev/null 2>&1 || { echo "Java 17 is required for the quality gate (or run: scripts/jdk.sh jre .tools/jre)" >&2; exit 1; }
 # Embedding model (semantic candidate matching): pinned files and SHA-256 in tools/models.lock.
 MODEL_DIR="$ROOT/.tools/models/minilm-$(sed -n 's/^revision=//p' "$ROOT/tools/models.lock" | cut -c1-7)"
 mkdir -p "$MODEL_DIR"

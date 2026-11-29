@@ -31,15 +31,9 @@ macho_sign() {  # sign every Mach-O file under $1 (inside out: libraries before 
 }
 
 RT=build/runtime
-JHOME="$(/usr/libexec/java_home -v 17)"
-JVER="$("$JHOME/bin/java" -version 2>&1 | head -1)"
-if [[ ! -x "$RT/jre/bin/java" || "$(cat "$RT/jre.source" 2>/dev/null)" != "$JHOME|$JVER" ]]; then
-  echo "== jlink a Java runtime from $JHOME ($JVER)"
-  if [[ -d "$RT/jre" ]]; then rm -rf "${RT:?}/jre"; fi; mkdir -p "$RT"
-  "$JHOME/bin/jlink" --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.zipfs,jdk.charsets \
-    --strip-debug --no-man-pages --no-header-files --compress=2 --output "$RT/jre"
-  echo "$JHOME|$JVER" > "$RT/jre.source"
-fi
+echo "== Java runtime from the pinned JDK (tools/java.lock)"
+mkdir -p "$RT"
+scripts/jdk.sh jre "$ROOT/$RT/jre"
 ROBOT_VER="$(sed -n 's/^version=//p' tools/robot.lock)"
 mkdir -p "$RT/robot/$ROBOT_VER"; cp -p ".tools/robot/$ROBOT_VER/robot.jar" "$RT/robot/$ROBOT_VER/robot.jar"
 REV="$(sed -n 's/^revision=//p' tools/models.lock)"
