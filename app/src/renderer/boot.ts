@@ -309,6 +309,58 @@ async function smokePublishForm(): Promise<Record<string, any>> {
 };
 
 // ---- smoke: drives the same bridge and the same screens a user session would
+// Requirements and design forms, as the owner uses them (BACKLOG 25): JSON that does not parse is refused and saves
+// nothing; a CQ draft is saved and reopened; a design is forked, then compared with the revision it came from.
+async function smokeForms(): Promise<Record<string, any>> {
+  const f: Record<string, any> = {};
+  const click = (id: string): boolean => { const b = document.getElementById(id); b?.click(); return !!b; };
+  const area = (label: string): HTMLTextAreaElement | null => $("screen").querySelector(`textarea[aria-label="${t(label)}"]`);
+  const type = (n: Element | null, v: string): void => { if (n) { (n as HTMLInputElement).value = v; n.dispatchEvent(new Event("input", { bubbles: true })); } };
+  const pick = (label: string, v: string): void => { const s = $("screen").querySelector(`select[aria-label="${t(label)}"]`) as HTMLSelectElement | null; if (s) { s.value = v; s.dispatchEvent(new Event("change", { bubbles: true })); } };
+  const refused = async (label: string, saveId: string): Promise<boolean> => {
+    const box = area(label), text = box?.value ?? "";
+    type(box, text + " not json");
+    setError(null);
+    click(saveId);
+    const said = await waitFor(() => lastError?.error === "invalid_json" && (lastError?.message ?? "").startsWith(t(label)));
+    type(area(label), text);
+    setError(null);
+    return !!box && said;
+  };
+  // competency question
+  await showScreen("requirements");
+  click("btn-edit-CQ-001");
+  await waitFor(() => !!cqEdit && !!document.getElementById("btn-save-cq"));
+  const cqRefused = (await refused("cq.scenarios", "btn-save-cq")) && (await refused("cq.bindings", "btn-save-cq"));
+  const nothingSaved = cqEdit?.revision === 1 && cqList.find((c) => c.cq === "CQ-001")?.latest_revision === 1;
+  const marker = " (smoke)", before = String(cqEdit?.cq.question?.fr ?? "");
+  type(Array.from($("screen").querySelectorAll('textarea[lang="fr"], input[lang="fr"]')).find((n) => (n as HTMLInputElement).value === before) ?? null, before + marker);
+  click("btn-save-cq");
+  const reopened = await waitFor(() => cqEdit?.revision === 2 && cqEdit?.status === "draft" && !!document.getElementById("btn-accept-cq"), 6000);
+  const stored = await window.obai.api("GET", "/api/cqs/CQ-001/2");
+  f.cq = { invalid_json_refused: cqRefused, nothing_saved: nothingSaved, reopened_revision: cqEdit?.revision, fr_saved: !isErr(stored) && stored.cq.question.fr === before + marker };
+  f.cq.ok = cqRefused && nothingSaved && before.length > 0 && reopened && f.cq.fr_saved;
+  // design
+  await showScreen("design");
+  const count = designs.length, from = dsView?.revision;
+  const dsRefused = (await refused("design.sections", "btn-fork")) && (await refused("design.decisions", "btn-fork")) && (await refused("design.trace", "btn-fork"));
+  const none = designs.length === count;
+  const sections = JSON.parse(area("design.sections")?.value ?? "{}");
+  const key = Object.keys(sections)[0] ?? "";
+  type(area("design.sections"), pretty({ ...sections, [key]: "Changed by the smoke check" }));
+  click("btn-fork");
+  const forked = await waitFor(() => designs.length === count + 1 && !!document.getElementById("btn-diff") && dsView?.revision !== from, 6000);
+  const to = designs[designs.length - 1]?.revision;
+  pick("diff.a", String(from)); pick("diff.b", String(to));
+  click("btn-diff");
+  const shown = await waitFor(() => !!dsDiff && Array.from($("screen").querySelectorAll(".difflist .changed")).some((n) => (n.textContent ?? "").includes(key)), 6000);
+  f.design = { invalid_json_refused: dsRefused, nothing_saved: none, from, to, section: key, diff_shown: shown };
+  f.design.ok = dsRefused && none && key.length > 0 && forked && shown && dsDiff?.identical === false;
+  setError(null);
+  f.ok = f.cq.ok === true && f.design.ok === true;
+  return f;
+}
+
 async function smoke(skipDraft: boolean): Promise<void> {
   const out: Record<string, any> = {};
   try {
@@ -392,6 +444,8 @@ async function smoke(skipDraft: boolean): Promise<void> {
         fr_saved: String(stored).endsWith(marker),
         ok: !!fr && last?.status === "draft" && last?.revision === 2 && String(stored).endsWith(marker),
       };
+      out.draft_roundtrip.forms = await smokeForms();
+      out.draft_roundtrip.ok = out.draft_roundtrip.ok && out.draft_roundtrip.forms.ok === true;
     }
     // UI language switch re-renders in the other language without error
     LANG = "fr"; await showScreen("requirements"); LANG = "en";

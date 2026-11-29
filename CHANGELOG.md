@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.49 — 2026-11-29 — The smoke check uses the requirements and design forms
+- Test only: the app's smoke check now works through the requirements and design forms (BACKLOG 25). In five fields, JSON that does not parse is refused and nothing is saved. A competency-question draft is edited in French, saved and reopened. A design is forked, then compared with the revision it came from, and the changed section is shown.
+- Accepting a question stays in the approvals smoke, which uses the stand-in signer.
+
 ## 0.1.48 — 2026-11-29 — Term tables written by the build
 - `obai build` now also writes `ontology/tables/classes.tsv`, `properties.tsv` and `labels.tsv`: the approved terms, for reading and for git diffs (BACKLOG 4). They are output only. Proposals and signed approvals stay the only source, nothing reads the tables back, and the next build replaces any change made by hand. They are not part of release bundles, so bundles are unchanged.
 - The specification (D5) puts these tables under `src/`. They are in `ontology/` because `src/` holds authoritative files, where a build rewriting them would look like an outside edit.
