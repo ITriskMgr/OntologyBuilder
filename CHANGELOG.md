@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.42 — 2026-11-29 — A reasoner time limit per project
+- `obai reasoner-timeout set SECONDS` sets how long each reasoner or profile check may take on a project (10 to 7,200 s, kept in `project.yaml`); `show` gives the value in use. `OBAI_REASONER_TIMEOUT` still wins over it, and the default stays 120 s (BACKLOG 49). It is set from the command line only, not from the app.
+- A check that runs out of time is still inconclusive, never a pass. Its message now says how to allow more time.
+- Tests: `tests/test_quality.py` (1 new, 1 extended): order of the three settings, limits, the command, and the value passed to each ROBOT check. Not timed on a large ontology.
+
 ## 0.1.41 — 2026-11-29 — Password-protected PDFs are covered by a test
 - Test only: a PDF that needs a password, built by the test itself, is registered as `encrypted`, with no passages, the reason shown and the file unchanged (BACKLOG 28). The test also opens the PDF with its password, to show the file is valid. `tests/test_corpus.py` (1 new).
 

@@ -9,6 +9,7 @@ from conftest import build_demo
 
 from obai import quality
 from obai.testing import fixture_owner
+from obai.util import ObaiError
 
 OB = "https://example.org/ob/"
 PFX = "@prefix ob: <https://example.org/ob/> . @prefix owl: <http://www.w3.org/2002/07/owl#> . " \
@@ -139,3 +140,25 @@ def test_reasoner_timeout_is_inconclusive_not_pass(built, monkeypatch):
     monkeypatch.setenv("OBAI_REASONER_TIMEOUT", "0.01")
     rep = built.check()
     assert fired(rep)["QA-REASON-01"] == "inconclusive" and rep["ok"] is False
+    late = next(c for c in rep["gate"]["checks"] if c["id"] == "QA-REASON-01")["detail"]
+    assert "0.01 s" in late and "obai reasoner-timeout set" in late
+
+
+def test_the_reasoner_time_limit_is_a_project_setting(built, monkeypatch, capsys):
+    """BACKLOG 49: the environment wins over the project's setting, which wins over the default."""
+    from obai import cli
+    monkeypatch.delenv("OBAI_REASONER_TIMEOUT", raising=False)
+    assert quality.reasoner_timeout(built.config()) == 120
+    for bad in (9, 7201):
+        with pytest.raises(ObaiError):
+            built.set_reasoner_timeout(bad, request_id=f"bad-{bad}")
+    assert cli.main(["--project", str(built.store.root), "--json", "reasoner-timeout", "set", "240"]) == 0
+    assert '"project_setting": 240' in capsys.readouterr().out
+    assert quality.reasoner_timeout(built.config()) == 240
+    seen = []
+    real = quality._robot
+    monkeypatch.setattr(quality, "_robot", lambda args, cwd, limit: (seen.append(limit), real(args, cwd, limit))[1])
+    rep = built.check()
+    assert seen == [240, 240, 240] and rep["ok"] is True
+    monkeypatch.setenv("OBAI_REASONER_TIMEOUT", "300")
+    assert quality.reasoner_timeout(built.config()) == 300

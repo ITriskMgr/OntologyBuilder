@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -359,6 +360,18 @@ def cmd_version(args):
     if args.action == "show":
         return {"version": svc.config()["version"], "releases": svc.releases()}
     return svc.set_version(args.value, **_w(args, svc))
+
+
+def cmd_reasoner_timeout(args):
+    from .quality import reasoner_timeout
+    svc = _svc(args)
+    if args.action == "set":
+        if args.seconds is None:
+            raise ObaiError("invalid_request", "usage: obai reasoner-timeout set SECONDS")
+        svc.set_reasoner_timeout(args.seconds, **_w(args, svc))
+    cfg = svc.config()
+    return {"reasoner_timeout_s": reasoner_timeout(cfg), "project_setting": cfg.get("reasoner_timeout_s"),
+            "environment": os.environ.get("OBAI_REASONER_TIMEOUT")}
 
 
 def cmd_baseline(args):
@@ -785,6 +798,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["show", "set"])
     p.add_argument("value", nargs="?")
     p.set_defaults(fn=cmd_version)
+
+    p = sub.add_parser("reasoner-timeout", help="show, or set, the seconds each reasoner check may take on this "
+                                                "project (default 120; OBAI_REASONER_TIMEOUT wins over it)")
+    p.add_argument("action", choices=["show", "set"])
+    p.add_argument("seconds", nargs="?", type=int)
+    p.set_defaults(fn=cmd_reasoner_timeout)
 
     p = sub.add_parser("baseline", help="extension mode: register a read-only baseline folder, or inspect it")
     p.add_argument("action", choices=["add", "inspect"])

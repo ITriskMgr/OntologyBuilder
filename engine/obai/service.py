@@ -707,6 +707,19 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             return {"version": version, "previous": old}
         return self.mutate("version.set", request_id, expected_revision, fn)
 
+    def set_reasoner_timeout(self, seconds: int, *, request_id: str, expected_revision: int | None = None) -> dict:
+        """Seconds each reasoner or profile check may take on this project (a large ontology needs more)."""
+        if not 10 <= int(seconds) <= 7200:
+            raise ObaiError("schema_validation", "the reasoner time limit must be between 10 and 7200 seconds")
+
+        def fn(tx):
+            cfg = tx.read_yaml("project.yaml")
+            old = cfg.get("reasoner_timeout_s")
+            cfg["reasoner_timeout_s"] = int(seconds)
+            tx.write_yaml("project.yaml", cfg)
+            return {"reasoner_timeout_s": int(seconds), "previous": old}
+        return self.mutate("reasoner.timeout", request_id, expected_revision, fn)
+
     def releases(self) -> list[str]:
         d = self.store.path("releases")
         vers = [p.name for p in d.iterdir() if p.is_dir() and (p / "manifest.json").exists()] if d.is_dir() else []

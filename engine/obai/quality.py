@@ -42,8 +42,12 @@ SKOS = "http://www.w3.org/2004/02/skos/core#"
 XSD = "http://www.w3.org/2001/XMLSchema#"
 
 
-def _timeout() -> float:
-    return float(os.environ.get("OBAI_REASONER_TIMEOUT", "120"))
+DEFAULT_TIMEOUT = 120
+
+
+def reasoner_timeout(cfg: dict) -> float:
+    """Seconds allowed per reasoner or profile check: OBAI_REASONER_TIMEOUT, else the project's setting, else 120."""
+    return float(os.environ.get("OBAI_REASONER_TIMEOUT") or cfg.get("reasoner_timeout_s") or DEFAULT_TIMEOUT)
 
 CHECKS = {
     "QA-REQ-01": ("Requirements accepted by the owner", "error"),
@@ -103,13 +107,13 @@ def toolchain() -> dict:
     return {"java": java, "jar": str(jar), "version": lock["version"], "ok": not problems, "problems": problems}
 
 
-def _robot(args: list[str], cwd: Path) -> tuple[str, str]:
+def _robot(args: list[str], cwd: Path, timeout: float) -> tuple[str, str]:
     """Run ROBOT; returns (outcome, combined output). outcome: ok | failed | timeout."""
     tc = toolchain()
     env = {"PATH": "/usr/bin:/bin", "HOME": str(cwd), "JAVA_TOOL_OPTIONS": "-Djava.awt.headless=true"}
     try:
         r = subprocess.run([tc["java"], "-Xmx2g", "-jar", tc["jar"], *args], cwd=cwd, env=env, capture_output=True,
-                           text=True, timeout=_timeout())
+                           text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return "timeout", ""
     return ("ok" if r.returncode == 0 else "failed"), (r.stdout + r.stderr)
@@ -170,6 +174,8 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
     """Run every check. `inject` (tests only) is extra Turtle merged into the release graph."""
     cfg = svc.config()
     gov = cfg["base_iri"] + "gov/"
+    limit = reasoner_timeout(cfg)
+    late = f"timed out after {limit:g} s; to allow more time: obai reasoner-timeout set SECONDS"
     checks = []
 
     # requirements and CQs (from the CQ report)
@@ -201,10 +207,11 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
                                      else None))
         try:
             (work / "graph.ttl").write_text(graph.serialize(format="turtle"), encoding="utf-8")
-            outcome, out = _robot(["reason", "--reasoner", "hermit", "--input", "graph.ttl", "--output", "r.ttl"], work)
+            outcome, out = _robot(["reason", "--reasoner", "hermit", "--input", "graph.ttl", "--output", "r.ttl"], work,
+                                  limit)
             if outcome == "timeout":
-                checks += [result("QA-REASON-01", "inconclusive", f"HermiT timed out after {_timeout():g} s"),
-                           result("QA-REASON-02", "inconclusive", f"HermiT timed out after {_timeout():g} s")]
+                checks += [result("QA-REASON-01", "inconclusive", f"HermiT {late}"),
+                           result("QA-REASON-02", "inconclusive", f"HermiT {late}")]
             elif "ontology is inconsistent" in out:
                 checks += [result("QA-REASON-01", "fail", "the release graph is inconsistent"),
                            result("QA-REASON-02", "not_applicable", "not computed: the graph is inconsistent")]
@@ -213,16 +220,17 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
                 checks.append(result("QA-REASON-01", "pass" if outcome == "ok" or unsat else "fail",
                                      "" if outcome == "ok" or unsat else "HermiT failed"))
                 checks.append(result("QA-REASON-02", "fail" if unsat else "pass", "", unsat))
-            outcome, out = _robot(["reason", "--reasoner", "ELK", "--input", "graph.ttl", "--output", "e.ttl"], work)
+            outcome, out = _robot(["reason", "--reasoner", "ELK", "--input", "graph.ttl", "--output", "e.ttl"], work,
+                                  limit)
             logical = "unsatisfiable" in out or "inconsistent" in out  # reported by QA-REASON-01/02
             elk = "pass" if outcome == "ok" or logical else ("inconclusive" if outcome == "timeout" else "fail")
             checks.append(result("QA-ELK-01", elk,
                                  "ELK covers the EL-supported portion only; HermiT results decide DL claims"))
             outcome, out = _robot(["validate-profile", "--profile", "DL", "--input", "graph.ttl", "--output",
-                                   "profile.txt"], work)
+                                   "profile.txt"], work, limit)
             report = (work / "profile.txt").read_text(encoding="utf-8") if (work / "profile.txt").exists() else ""
             if outcome == "timeout":
-                checks.append(result("QA-PROFILE-01", "inconclusive", f"timed out after {_timeout():g} s"))
+                checks.append(result("QA-PROFILE-01", "inconclusive", late))
             elif "NOT in profile" in report:
                 items = sorted({re.sub(r" in (annotation|axiom) \[.*$", "", ln).strip()
                                 for ln in report.splitlines()[1:] if ln.strip()})
