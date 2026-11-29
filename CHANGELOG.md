@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.50 — 2026-11-29 — Pitfall scan
+- New check `QA-PITFALL-01` (BACKLOG 6, specification §"Pitfall scan"): properties with no domain or range (inherited ones count), classes not connected to any other term, hierarchies that loop, and two terms of the same kind with the same label. It covers only this project's terms that are not deprecated, and runs offline; the OOPS! web service is never called.
+- It is a warning and never blocks a release. When it finds something, its status shows as "fail" with the severity "warning". Its result is added to quality reports and to the manifests of new releases. Missing labels and definitions stay errors (QA-SHACL-02). Missing disjointness is not checked, because terms cannot declare it yet.
+- In the demo it reports one property left open on purpose ("mentions resource").
+- Tests: `tests/test_quality.py` (11 new cases).
+
 ## 0.1.49 — 2026-11-29 — The smoke check uses the requirements and design forms
 - Test only: the app's smoke check now works through the requirements and design forms (BACKLOG 25). In five fields, JSON that does not parse is refused and nothing is saved. A competency-question draft is edited in French, saved and reopened. A design is forked, then compared with the revision it came from, and the changed section is shown.
 - Accepting a question stays in the approvals smoke, which uses the stand-in signer.

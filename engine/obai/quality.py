@@ -11,6 +11,7 @@
     QA-SHACL-03   hand-written shapes (shapes/*.ttl) on every positive CQ fixture          error
     QA-IMPORT-01  import lock: each locked file matches its checksum and the design      error
     QA-BASELINE-01 a baseline's own queries keep their answers beside the extension     error
+    QA-PITFALL-01 modelling pitfalls in this project's terms (offline; see pitfalls())   warning
 
 Status: pass | fail | not_run | inconclusive | not_applicable. A required (error) check that
 is not_run or inconclusive blocks a release just like a failure. A reasoner timeout is
@@ -61,6 +62,7 @@ CHECKS = {
     "QA-SHACL-03": ("Hand-written shapes on CQ fixtures", "error"),
     "QA-IMPORT-01": ("Import lock checksums", "error"),
     "QA-BASELINE-01": ("Baseline queries unchanged beside the extension", "error"),
+    "QA-PITFALL-01": ("Modelling pitfalls", "warning"),
 }
 
 
@@ -167,6 +169,51 @@ def _shacl(data: rdflib.Graph, shapes_ttl: str) -> list[str]:
     return out
 
 
+# ----------------------------------------------------------------------------- pitfalls
+def pitfalls(g: rdflib.Graph, terms: list[str]) -> list[str]:
+    """The OOPS!-style pitfalls that can be checked mechanically, on this project's own terms that are not deprecated
+    (imported terms count as connections only). The OOPS! web service is never called. Missing labels and
+    definitions are errors already (QA-SHACL-02). Missing disjointness is not checked: terms cannot declare it yet."""
+    R, RS, O = rdflib.RDF, rdflib.RDFS, rdflib.OWL
+    own = {rdflib.URIRef(t) for t in terms}
+    own = {t for t in own if (t, O.deprecated, rdflib.Literal(True)) not in g}
+    classes = {t for t in own if (t, R.type, O.Class) in g}
+    props = {t for t in own if (t, R.type, O.ObjectProperty) in g}
+    out = []
+
+    def above(t, pred) -> set:
+        seen, todo = set(), list(g.objects(t, pred))
+        while todo:
+            node = todo.pop()
+            if node not in seen:
+                seen.add(node)
+                todo += g.objects(node, pred)
+        return seen
+    for p in props:
+        family = {p} | above(p, RS.subPropertyOf)  # a domain or range can be inherited
+        missing = [n for n, pred in (("domain", RS.domain), ("range", RS.range))
+                   if not any((q, pred, None) in g for q in family)]
+        if missing:
+            out.append(f"{p}: no {' or '.join(missing)}")
+    links = (RS.subClassOf, O.equivalentClass, O.disjointWith, RS.domain, RS.range, O.someValuesFrom,
+             O.allValuesFrom, R.first)
+    for c in classes:
+        near = [o for pred in links for o in g.objects(c, pred) if o not in (c, O.Thing)]
+        near += [s for pred in links for s in g.subjects(pred, c) if s != c]
+        if not near:
+            out.append(f"{c}: not connected to any other term")
+    for pred, kind in ((RS.subClassOf, classes), (RS.subPropertyOf, props)):
+        out += [f"{t}: its hierarchy loops back to itself" for t in kind if t in above(t, pred)]
+    for kind in (classes, props):
+        by_label: dict[tuple, set] = {}
+        for t in kind:
+            for lb in g.objects(t, RS.label):
+                by_label.setdefault((lb.language or "", " ".join(str(lb).split()).casefold()), set()).add(str(t))
+        out += [f"{', '.join(sorted(ts))}: same label ({lang}) \"{text}\""
+                for (lang, text), ts in by_label.items() if len(ts) > 1]
+    return sorted(out)
+
+
 # ----------------------------------------------------------------------------- the gate
 def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inject: str = "",
              fixtures: list[str] | None = None, import_problems: list[str] | None = None,
@@ -268,6 +315,10 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
     else:
         bad = [f"{b['query']}: {b['status']} ({b['detail']})" for b in baseline_results if b["status"] != "passed"]
         checks.append(result("QA-BASELINE-01", "fail" if bad else "pass", "", bad))
+
+    found = pitfalls(graph, terms)
+    checks.append(result("QA-PITFALL-01", "fail" if found else "pass",
+                         "advice only: never blocks a release" if found else "", found))
 
     blocking = [c["id"] for c in checks if c["severity"] == "error" and c["status"] in ("fail", "not_run", "inconclusive")]
     return {"ok": not blocking, "blocking": blocking, "checks": checks, "robot": tc["version"] if tc["ok"] else None}

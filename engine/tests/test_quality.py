@@ -28,13 +28,15 @@ def fired(rep):
     return {c["id"]: c["status"] for c in rep["gate"]["checks"] if c["status"] != "pass"}
 
 
-BASE = {"QA-SHACL-03": "not_applicable",  # the demo has no hand-written shapes
+OPEN_PROPERTY = f"{OB}OB_0000004: no domain or range"  # "mentions resource" is open on purpose
+BASE = {"QA-PITFALL-01": "fail",  # advice only: OPEN_PROPERTY
+        "QA-SHACL-03": "not_applicable",  # the demo has no hand-written shapes
         "QA-BASELINE-01": "not_applicable"}  # and no baseline (extension mode is tested in test_extension.py)
 
 
 def test_clean_demo_passes_every_check(built):
     rep = built.check()
-    assert rep["ok"] and fired(rep) == BASE
+    assert rep["ok"] and fired(rep) == BASE and _pitfalls(rep) == [OPEN_PROPERTY]
 
 
 def test_unsatisfiable_class(built):
@@ -92,7 +94,7 @@ def test_hand_written_shape_on_fixtures(built):
         "<https://example.org/shape/AgentNeedsLabel-p> sh:path <http://www.w3.org/2000/01/rdf-schema#label> ;"
         " sh:minCount 1 .\n")
     rep = built.check()
-    assert fired(rep) == {"QA-SHACL-03": "fail", "QA-BASELINE-01": "not_applicable"}
+    assert fired(rep) == {**BASE, "QA-SHACL-03": "fail"}
 
 
 def test_wrong_accepted_oracle_fails_cq_check(built):
@@ -162,3 +164,40 @@ def test_the_reasoner_time_limit_is_a_project_setting(built, monkeypatch, capsys
     assert seen == [240, 240, 240] and rep["ok"] is True
     monkeypatch.setenv("OBAI_REASONER_TIMEOUT", "300")
     assert quality.reasoner_timeout(built.config()) == 300
+
+
+# 0.1.50 (BACKLOG 6): the pitfall scan
+def _pitfalls(rep):
+    c = next(c for c in rep["gate"]["checks"] if c["id"] == "QA-PITFALL-01")
+    assert c["severity"] == "warning"
+    return c["items"]
+
+
+@pytest.mark.parametrize("ttl,expected", [
+    ("ob:P a owl:ObjectProperty ; rdfs:domain ob:A . ob:A a owl:Class .", [f"{OB}P: no range"]),
+    ("ob:P a owl:ObjectProperty .", [f"{OB}P: no domain or range"]),
+    ("ob:P a owl:ObjectProperty ; rdfs:subPropertyOf <https://example.org/imported> . "
+     "<https://example.org/imported> rdfs:domain owl:Thing ; rdfs:range owl:Thing .", []),
+    ("ob:A a owl:Class .", [f"{OB}A: not connected to any other term"]),
+    ("ob:A a owl:Class ; rdfs:subClassOf owl:Thing .", [f"{OB}A: not connected to any other term"]),
+    ("ob:A a owl:Class ; rdfs:subClassOf <https://example.org/imported> .", []),
+    ("ob:B a owl:Class . <https://example.org/x> rdfs:subClassOf [ a owl:Restriction ; owl:someValuesFrom ob:B ] .", []),
+    ("ob:A a owl:Class ; rdfs:subClassOf ob:B . ob:B a owl:Class ; rdfs:subClassOf ob:A .",
+     [f"{OB}A: its hierarchy loops back to itself", f"{OB}B: its hierarchy loops back to itself"]),
+    ('ob:A a owl:Class ; rdfs:subClassOf ob:B ; rdfs:label "Risk"@en , "Risque"@fr . '
+     'ob:B a owl:Class ; rdfs:label "risk "@en , "Danger"@fr .', [f'{OB}A, {OB}B: same label (en) "risk"']),
+    ("ob:A a owl:Class ; owl:deprecated true . ob:P a owl:ObjectProperty ; owl:deprecated true .", []),
+])
+def test_each_pitfall(ttl, expected):
+    import rdflib
+    g = rdflib.Graph().parse(data=PFX + ttl, format="turtle")
+    assert quality.pitfalls(g, [OB + n for n in ("A", "B", "P")]) == expected
+
+
+def test_pitfalls_are_advice_and_never_block(built):
+    p = built.store.path("ontology/core.ttl")
+    p.write_text(p.read_text().replace('"agent revision"@en', '"skill release"@en'))  # the second class's label
+    rep = built.check()
+    assert rep["ok"] is True and rep["gate"]["blocking"] == []
+    assert fired(rep) == BASE
+    assert _pitfalls(rep) == [f'{OB}OB_0000001, {OB}OB_0000002: same label (en) "skill release"', OPEN_PROPERTY]
