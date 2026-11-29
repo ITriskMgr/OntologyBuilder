@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.51 — 2026-11-29 — Known advisories in the bundled Java libraries
+- `scripts/scan_jars.py` lists the Java libraries inside the pinned ROBOT and WIDOCO jars. With `--osv`, it looks them up in OSV, sending only public library names and versions (BACKLOG 48).
+- Results in `docs/security/java-libraries-2026-11-29.md`: 36 matches in ROBOT 1.9.11 (1 critical, 14 high) and 1 in WIDOCO 1.4.26 (high). A match means the library version is affected, not that OntologyBuilder can reach the flaw, which is not analysed. Both jars were the latest releases, so they are unchanged (BACKLOG 61).
+- Test: `tests/test_known_limits.py` now shows that a deleted event is detected as an outside edit, with or without `.obai/` (BACKLOG 17).
+- Backlog: items 5, 9, 20 and half of 29 closed with their evidence; 7 closed as by design.
+
 ## 0.1.50 — 2026-11-29 — Pitfall scan
 - New check `QA-PITFALL-01` (BACKLOG 6, specification §"Pitfall scan"): properties with no domain or range (inherited ones count), classes not connected to any other term, hierarchies that loop, and two terms of the same kind with the same label. It covers only this project's terms that are not deprecated, and runs offline; the OOPS! web service is never called.
 - It is a warning and never blocks a release. When it finds something, its status shows as "fail" with the severity "warning". Its result is added to quality reports and to the manifests of new releases. Missing labels and definitions stay errors (QA-SHACL-02). Missing disjointness is not checked, because terms cannot declare it yet.

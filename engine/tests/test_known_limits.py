@@ -33,3 +33,9 @@ def test_limit_17_truncation_before_the_first_release_is_not_detected(tmp_path):
     svc2 = ApplicationService(svc.store.root)
     assert svc2.event_problems() == []
     assert {s["status"] for s in svc2.proposal_states()} == {"proposed"}
+    # since 0.1.44 the deletion shows as an outside edit, even without .obai/, and stops the next write until accepted
+    import shutil
+    gone = [{"file": f"reviews/events/{last.name}", "change": "removed"}]
+    assert svc2.store.external_changes() == gone
+    shutil.rmtree(svc.store.root / ".obai")
+    assert ApplicationService(svc.store.root).store.external_changes() == gone
