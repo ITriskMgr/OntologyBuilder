@@ -940,7 +940,9 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                     if b["kind"] != "paragraph":
                         continue
                     forbidden.add(b["text"])
-                    forbidden.update(t for t in re.findall(r"[A-Za-z0-9-]{12,}", b["text"]))
+                    # long codes and identifiers: an ordinary long word ("cybersecurity") is not one (BACKLOG 60)
+                    forbidden.update(t for t in re.findall(r"[A-Za-z0-9-]{12,}", b["text"])
+                                     if t.isupper() or re.search(r"[0-9-]", t))
                     forbidden.update(s.strip() for s in re.split(r"[.;:]\s", b["text"]) if len(s.strip()) >= 24)
         hits = []
         for name, data in files.items():

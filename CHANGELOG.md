@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.52 — 2026-11-29 — Leak scans: ordinary long words no longer block
+- The release and publication scans no longer forbid ordinary long words ("cybersecurity", "organisation") because a restricted source uses them. Confirmed first with made-up text: both example sentences were blocked. By the owner's decision, a run of 12 or more characters is now forbidden only if it has a digit or a hyphen, or is all capitals (BACKLOG 60). Copied paragraphs and longer sentences are forbidden as before.
+- **This narrows a security check:** an ordinary-looking secret word of 12 or more letters is no longer caught by itself.
+- Tests: `tests/test_run_hardening.py` (6 new cases).
+
 ## 0.1.51 — 2026-11-29 — Known advisories in the bundled Java libraries
 - `scripts/scan_jars.py` lists the Java libraries inside the pinned ROBOT and WIDOCO jars. With `--osv`, it looks them up in OSV, sending only public library names and versions (BACKLOG 48).
 - Results in `docs/security/java-libraries-2026-11-29.md`: 36 matches in ROBOT 1.9.11 (1 critical, 14 high) and 1 in WIDOCO 1.4.26 (high). A match means the library version is affected, not that OntologyBuilder can reach the flaw, which is not analysed. Both jars were the latest releases, so they are unchanged (BACKLOG 61).

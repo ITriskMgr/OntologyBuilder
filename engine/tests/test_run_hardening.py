@@ -258,3 +258,30 @@ def test_quotes_and_line_breaks_escaped_in_turtle_or_json_are_decoded():
     assert 'he said "no"\nthen left' in scan_text(rb'"he said \"no\"\nthen left"@en')
     assert scan_text(b"plain text") == "plain text"
     assert "\\uD800" in scan_text(rb"\uD800")  # not a character: left as it is
+
+
+# 0.1.52 (BACKLOG 60): synthetic text only
+SECRET_60 = ("Our cybersecurity organisation works differently. Ask for PROJECTNIGHTJAR or file a1b2c3d4e5f6 "
+             "or ticket AB-2026-000417.")
+
+
+@pytest.mark.parametrize("public,blocked", [
+    ("A cybersecurity control.", False),                      # ordinary long words
+    ("An organisation that applies controls.", False),
+    ("See PROJECTNIGHTJAR.", True),                           # all capitals
+    ("Checksum a1b2c3d4e5f6.", True),                         # has a digit
+    ("Ticket AB-2026-000417 was closed.", True),              # has a hyphen
+    ("Our cybersecurity organisation works differently", True),  # a copied sentence
+])
+def test_the_leak_scan_blocks_codes_and_copied_sentences_not_ordinary_words(tmp_path, public, blocked):
+    src = tmp_path / "restricted.md"
+    src.write_text(f"# Note\n\n{SECRET_60}\n", encoding="utf-8")
+    svc = demo(tmp_path)
+    svc.register_source(str(src), title="R", rights="private", confidential=False, authority="internal",
+                        request_id="r")
+    if not blocked:
+        svc._leak_scan({"ontology/core.ttl": public.encode()})
+        return
+    with pytest.raises(ObaiError) as e:
+        svc._leak_scan({"ontology/core.ttl": public.encode()})
+    assert e.value.code == "leak_detected"
