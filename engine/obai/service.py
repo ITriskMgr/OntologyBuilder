@@ -39,7 +39,7 @@ from .imports import ImportsMixin
 from .provider import load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
 from .util import (Clock, FixedClock, ObaiError, check_id, digest, dump_yaml, load_yaml, pretty_json, sha256_bytes,
-                   sha256_file)
+                   scan_text, sha256_file)
 
 OWL = "http://www.w3.org/2002/07/owl#"
 RDFS = "http://www.w3.org/2000/01/rdf-schema#"
@@ -916,8 +916,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                     forbidden.add(b["text"])
                     forbidden.update(t for t in re.findall(r"[A-Za-z0-9-]{12,}", b["text"]))
                     forbidden.update(s.strip() for s in re.split(r"[.;:]\s", b["text"]) if len(s.strip()) >= 24)
-        hits = [{"file": name, "match": f[:40]} for name, data in files.items()
-                for f in forbidden if f and f in data.decode("utf-8", "replace")]
+        hits = []
+        for name, data in files.items():
+            text = scan_text(data)
+            hits += [{"file": name, "match": f[:40]} for f in forbidden if f and f in text]
         if hits:
             raise ObaiError("leak_detected", "restricted content or local paths found in the release staging", hits)
 

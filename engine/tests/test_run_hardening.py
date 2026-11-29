@@ -220,3 +220,41 @@ def test_withheld_text_is_reported_and_cannot_be_approved(tmp_path, stub, monkey
                                      "definitions": {"en": "Own wording.", "fr": "Définition originale."}},
                         request_id="fix")
     assert prop["id"] in approve("a2")["approved"]
+
+
+# 0.1.46 (BACKLOG 44 and a fail-open found with it)
+def test_a_publication_refuses_when_a_restricted_source_cannot_be_scanned(tmp_path):
+    svc = demo(tmp_path, approve=True)
+    svc.prepare_release()
+    src = tmp_path / "gone.md"
+    src.write_text("# Note\n\nRestricted paragraph that is not retained by the project at all.\n")
+    svc.register_source(str(src), title="Gone", rights="unknown", confidential=False, authority="secondary",
+                        request_id="gone")
+    svc.prepare_publication("0.1.0", request_id="p1")  # readable: scanned, nothing found
+    src.unlink()
+    with pytest.raises(ObaiError) as e:
+        svc.prepare_publication("0.1.0", request_id="p2")
+    assert e.value.code == "leak_detected" and "cannot scan" in e.value.message
+
+
+@pytest.mark.parametrize("stored", [
+    "Réponse « secrète » & privée", "R&eacute;ponse &laquo; secr&egrave;te &raquo; &amp; priv&eacute;e",
+    "R&#233;ponse &#xAB; secr&#xE8;te &#187; &amp; priv&#233;e",
+    "R\\u00e9ponse \\u00AB secr\\u00E8te \\u00bb & priv\\U000000e9e"])
+def test_escaped_text_is_scanned_as_a_reader_sees_it(tmp_path, stored):
+    src = tmp_path / "restricted.md"
+    src.write_text("# Note\n\nRéponse « secrète » & privée\n", encoding="utf-8")
+    svc = demo(tmp_path)
+    svc.register_source(str(src), title="R", rights="private", confidential=False, authority="internal",
+                        request_id="r")
+    svc._leak_scan({"docs/ok.html": b"<p>Une phrase publique &eacute;crite pour la documentation</p>"})
+    with pytest.raises(ObaiError) as e:
+        svc._leak_scan({"docs/page.html": f"<p>{stored}</p>".encode()})
+    assert e.value.code == "leak_detected" and e.value.details[0]["file"] == "docs/page.html"
+
+
+def test_quotes_and_line_breaks_escaped_in_turtle_or_json_are_decoded():
+    from obai.util import scan_text
+    assert 'he said "no"\nthen left' in scan_text(rb'"he said \"no\"\nthen left"@en')
+    assert scan_text(b"plain text") == "plain text"
+    assert "\\uD800" in scan_text(rb"\uD800")  # not a character: left as it is

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -63,6 +65,25 @@ def pretty_json(obj: Any) -> bytes:
     return (json.dumps(obj, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
+_ESCAPE = re.compile(r'\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(["\\/nrt]))')
+
+
+def _unescape(m: re.Match) -> str:
+    code = m.group(1) or m.group(2)
+    if code:
+        n = int(code, 16)
+        return chr(n) if n < 0x110000 and not 0xD800 <= n < 0xE000 else m.group(0)
+    return {"n": "\n", "r": "\r", "t": "\t"}.get(m.group(3), m.group(3))
+
+
+def scan_text(data: bytes) -> str:
+    """Everything a reader of the file could see, for the leak scans: the text as stored, and also with HTML/XML
+    entities decoded and with JSON/Turtle escapes decoded, so an escaped character does not hide a match."""
+    text = data.decode("utf-8", "replace")
+    views = dict.fromkeys((text, html.unescape(text), _ESCAPE.sub(_unescape, text)))
+    return "\0".join(views)
+
+
 class Clock:
     """Wall clock. Fixture projects use FixedClock so the demo is reproducible."""
 
@@ -78,9 +99,7 @@ class FixedClock(Clock):
         return self.value
 
 
-import re as _re
-
-_ID = _re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
 
 def check_id(value, what: str) -> str:

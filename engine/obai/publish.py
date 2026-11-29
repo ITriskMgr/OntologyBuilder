@@ -28,7 +28,7 @@ from pathlib import Path
 
 from . import gitlite
 from .docs import digest_files
-from .util import ObaiError, check_id, dump_yaml, pretty_json, sha256_bytes
+from .util import ObaiError, check_id, dump_yaml, pretty_json, scan_text, sha256_bytes
 
 PUB_DIR = "publications"           # authoritative records (states, receipts)
 WORK = "release-staging/publication"  # generated trees (rebuildable)
@@ -162,7 +162,7 @@ class PublishMixin:
         hits = []
         word_re = re.compile(r"\b(" + "|".join(sorted(map(re.escape, words))) + r")\b") if words else None
         for name, data in files.items():
-            text = data.decode("utf-8", "replace")
+            text = scan_text(data)
             for f in forbidden:
                 if f and (f in text or f in name):
                     hits.append({"file": name, "match": f[:40]})
@@ -171,7 +171,9 @@ class PublishMixin:
         try:  # restricted passage text (the release leak scan)
             self._leak_scan(files)
         except ObaiError as e:
-            hits += [{"file": h["file"], "match": h["match"]} for h in (e.details or [])]
+            if not e.details:  # the scan could not run (a restricted source cannot be read): refuse, as releases do
+                raise
+            hits += [{"file": h["file"], "match": h["match"]} for h in e.details]
         return hits
 
     def prepare_publication(self, version: str, *, request_id: str, expected_revision: int | None = None) -> dict:

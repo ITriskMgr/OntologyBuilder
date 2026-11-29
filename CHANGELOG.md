@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.46 — 2026-11-29 — Leak scans: refuse when a source cannot be read, and read escaped text
+- Fixed: preparing a publication now refuses when a restricted source cannot be read, as a release already did. Before, the publication scan dropped that error and continued without scanning for restricted text (BACKLOG 58).
+- The release and publication scans now also read each file with its HTML/XML entities decoded, and with its JSON/Turtle escapes decoded, so an escaped character no longer hides restricted text (BACKLOG 44). The checks on the text as stored are unchanged. Text escaped twice, paraphrases and very short strings are still not caught.
+- Tests: `tests/test_run_hardening.py` (6 new cases).
+
 ## 0.1.45 — 2026-11-29 — Documentation pages: no draft banner, and a correct French label
 - The generated pages no longer carry WIDOCO's "Ontology Specification Draft" banner. They now say "Ontology specification, version X" in English and « Spécification de l'ontologie, version X » in French. "Derniè re version" is now "Dernière version" (BACKLOG 41). Both are corrected after WIDOCO runs; the ontology itself is unchanged, and so are releases already made.
 - Tests: `tests/test_publish.py` (1 extended).
