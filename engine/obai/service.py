@@ -858,7 +858,17 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         key = self.owner_key()
         signed = [{"event": e["id"], "statement": self._event_statement(e).decode("utf-8"), "signature": e["signature"]}
                   for e in events if e["reviewer"]["authority"] == AUTHORITY_SIGNED]
+        keys, history = self.owner_keys(), {}
+        if len(keys) > 1:  # only after a handover: what a consumer needs to check each signature against its key
+            handovers = {e["id"]: e for e in self.valid_events() if e["type"] == "owner.handover"}
+            history = {"owner_keys": [{k: x[k] for k in ("public_key", "fingerprint", "origin", "event")} for x in keys],
+                       "handovers": [{"event": x["event"],
+                                      "statement": self._event_statement(handovers[x["event"]]).decode("utf-8"),
+                                      "signature": handovers[x["event"]]["signature"],
+                                      "new_key_signature": handovers[x["event"]]["new_key_signature"]}
+                                     for x in keys[1:]]}
         files["approvals/approvals.json"] = pretty_json({
+            **history,
             "owner_key": {k: key[k] for k in ("public_key", "fingerprint", "origin")} if key else None,
             "signed_approvals": signed,
             "unsigned_approvals": [{"event": e["id"], "authority": e["reviewer"]["authority"]}

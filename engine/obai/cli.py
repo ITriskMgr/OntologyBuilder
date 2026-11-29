@@ -624,6 +624,71 @@ def cmd_review(args):
                    group=args.group, members=view["members"], design_digest=view["design"]["digest"])
 
 
+HANDOVER = "obai-owner-handover@1"
+
+
+def _handover(args, local: dict):
+    """A planned move of the owner key to a new Mac, in two steps. The project folder must be the same on both."""
+    svc = _svc(args)
+    current = svc.owner_key()
+    if not args.file:
+        raise ObaiError("invalid_request", f"usage: obai --project DIR owner {args.action} FILE")
+    if current is None:
+        raise ObaiError("missing_dependency", "no owner key is enrolled, so there is none to hand over")
+    mine, path, name = ownerkey.fingerprint(local["public_key"]), Path(args.file), svc.config()["name"]
+    if svc.store.external_changes():
+        raise ObaiError("conflict", "project files changed outside OntologyBuilder; review them first (obai reconcile)")
+    if args.action == "handover-request":  # on the new Mac, with a copy of the project
+        if any(k["public_key"] == local["public_key"] for k in svc.owner_keys()):
+            raise ObaiError("conflict", "this Mac's key is, or was, the project's owner key; run this on the new Mac")
+        if path.exists():
+            raise ObaiError("conflict", f"{path} already exists; choose a new file name")
+        if svc.store.root in path.resolve().parents:
+            raise ObaiError("policy_denied", "write the request outside the project folder")
+        confirm_on_terminal(f"Ask to become the owner key of {name}\n  current key {current['fingerprint']}\n"
+                            f"  this Mac's  {mine}", mine.replace(":", ""), svc.config()["owner"]["name"])
+        st = svc.statement_for("handover", public_key=local["public_key"])
+        sig = ownerkey.sign_with_local_key(st["statement"].encode("utf-8"), f"ask to become the owner key of {name}")
+        with open(path, "x", encoding="utf-8") as fh:
+            json.dump({"format": HANDOVER, "project": svc.project_id(), "old_key": current["fingerprint"],
+                       "public_key": local["public_key"], "origin": local.get("origin", "undeclared"),
+                       "prev": st["prev"], "new_key_signature": sig}, fh, indent=2)
+        return {"request": str(path), "new_key": mine, "current_key": current["fingerprint"],
+                "next": "nothing has changed yet: on the old Mac, run `obai --project DIR owner handover-approve FILE` "
+                        "and check that it shows this new_key"}
+    # handover-approve: on the old Mac
+    if local["public_key"] != current["public_key"]:
+        raise ObaiError("policy_denied", "this Mac does not hold the project's current owner key; only that key can "
+                                         "hand over")
+    try:
+        if path.stat().st_size > 20_000:
+            raise ValueError
+        req = json.loads(path.read_text(encoding="utf-8"))
+        new, prev, sig = str(req["public_key"]), str(req["prev"]), str(req["new_key_signature"])
+        origin = "".join(c for c in str(req.get("origin", "undeclared")) if c.isprintable())[:40]
+        if req["format"] != HANDOVER:
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ObaiError("schema_validation", f"{path} is not a handover request") from None
+    head = svc.chain_head()["head"]
+    if req.get("project") != svc.project_id() or req.get("old_key") != current["fingerprint"] or prev != head:
+        raise ObaiError("conflict", "the request is for another project, owner key or history: copy this project to the "
+                                    "new Mac again and make a new request there")
+    ownerkey.load_public_key(new)
+    st = svc.statement_for("handover", public_key=new)
+    if not ownerkey.verify(new, st["statement"].encode("utf-8"), sig):  # before the owner is asked to sign
+        raise ObaiError("policy_denied", "the request's signature is not valid")
+    fp = ownerkey.fingerprint(new)
+    confirm_on_terminal(f"Hand over the owner key of {name}\n  from {current['fingerprint']} (this Mac)\n  to   {fp}\n"
+                        "Compare the second fingerprint with new_key on the new Mac. Afterwards this Mac's key can no "
+                        "longer decide anything in this project, and there is no way back without the new key.",
+                        fp.replace(":", ""), svc.config()["owner"]["name"])
+    old_sig = ownerkey.sign_with_local_key(st["statement"].encode("utf-8"), f"hand over the owner key of {name} to {fp}")
+    res = svc.hand_over_owner_key(new, sig, signature=old_sig, prev=prev, origin=f"{origin} (reported by the request)",
+                                  **_w(args, svc))
+    return {**res, "next": "copy this project to the new Mac now; keep working only there"}
+
+
 def cmd_owner(args):
     if args.action == "create-key":
         return ownerkey.create_local_key()
@@ -640,9 +705,11 @@ def cmd_owner(args):
             out["matches_this_mac"] = bool(enrolled and local and enrolled["public_key"] == local["public_key"])
             out["event_problems"] = svc.event_problems()
         return out
-    # enroll
     if local is None:
         raise ObaiError("not_found", "no owner key on this Mac; run `obai owner create-key` first")
+    if args.action in ("handover-request", "handover-approve"):
+        return _handover(args, local)
+    # enroll
     svc = _svc(args)
     fp = ownerkey.fingerprint(local["public_key"])
     return _decide(args, svc, "enroll", f"Enroll this Mac's owner key for project {svc.config()['name']}\n  fingerprint {fp}",
@@ -921,8 +988,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_review)
 
     p = sub.add_parser("owner", help="the owner's Secure Enclave key: create-key (no prompt), enroll, show, "
-                                     "self-test (scratch key, one Touch ID/password prompt)")
-    p.add_argument("action", choices=["create-key", "enroll", "show", "self-test"])
+                                     "self-test (scratch key, one Touch ID/password prompt); moving to a new Mac: "
+                                     "handover-request FILE there, then handover-approve FILE on the old one")
+    p.add_argument("action", choices=["create-key", "enroll", "show", "self-test", "handover-request",
+                                      "handover-approve"])
+    p.add_argument("file", nargs="?", help="the handover request")
     p.set_defaults(fn=cmd_owner)
 
     sub.add_parser("trace", help="trace matrix: requirement → use case → decision → CQ/check → status").set_defaults(

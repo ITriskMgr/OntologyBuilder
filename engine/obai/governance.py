@@ -23,7 +23,7 @@ GENESIS = "genesis"
 ORSD_DIR = "requirements/orsd"
 CQ_DIR = "requirements/cq"
 ENROLL_AUTHORITY = "owner-key-enrollment"
-SCHEMA_4_EVENTS = {"safeguards.accept"}
+EVENT_SCHEMA = {"safeguards.accept": 4, "owner.handover": 5}  # the first schema that knows the event type
 
 
 def _num(rel: str) -> int:
@@ -104,6 +104,8 @@ class GovernanceMixin:
             return {"publication": e["publication"], "destination": e["destination"], "tag": e["tag"]}
         if etype == "safeguards.accept":
             return {"safeguards": e["safeguards"]}
+        if etype == "owner.handover":
+            return {"old_key": e["old_key"], "public_key": e["public_key"]}
         raise ObaiError("unsupported_construct", f"unknown event type {etype}")
 
     def _event_statement(self, e: dict) -> bytes:
@@ -149,6 +151,12 @@ class GovernanceMixin:
         elif kind == "safeguards":
             msg = self._statement("safeguards.accept", prev,
                                   safeguards=self.safeguards_body(p["digest"])["safeguards"])
+        elif kind == "handover":
+            ownerkey.load_public_key(p["public_key"])
+            key = self.owner_key()
+            if key is None:
+                raise ObaiError("missing_dependency", "no owner key is enrolled, so there is none to hand over")
+            msg = self._statement("owner.handover", prev, old_key=key["fingerprint"], public_key=p["public_key"])
         elif kind == "run":
             self.require_safeguards(("rights",), "a cloud run")  # before the owner is asked to sign the run
             msg = self._statement("run.authorize", prev, run_plan=self._run_plan_body(p))
@@ -165,7 +173,7 @@ class GovernanceMixin:
                                   **self.publication_body(p["version"], p["destination"], p.get("tag", False)))
         else:
             raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, "
-                                               "deprecate, apply, publish or safeguards")
+                                               "deprecate, apply, publish, safeguards or handover")
         return {"statement": msg.decode("utf-8"), "sha256": sha256_bytes(msg), "prev": prev, **extra}
 
     # convenience wrappers (CLI, tests): statement bytes against the current chain head
@@ -187,14 +195,47 @@ class GovernanceMixin:
                                   design_digest=design_digest)["statement"].encode("utf-8")
 
     # ================================================================== verification
-    def owner_key(self) -> dict | None:
+    def owner_keys(self) -> list[dict]:
+        """Every key that has been the owner's, oldest first: the first valid enrollment, then each valid handover.
+        `index` is the position of the event that brought the key in; it decides the events after it."""
         first_break, _ = self._chain_break()
+        keys: list[dict] = []
         for i, e in enumerate(self.events()):
             if first_break is not None and i >= first_break:
                 break
-            if e["type"] == "owner.enroll" and self._enroll_ok(e):
-                return {"public_key": e["public_key"], "fingerprint": e["fingerprint"], "origin": e["origin"],
-                        "event": e["id"], "index": i}
+            if (e["type"] == "owner.enroll" and not keys and self._enroll_ok(e)) or \
+                    (e["type"] == "owner.handover" and keys and self._handover_problem(e, keys) is None):
+                keys.append({"public_key": e["public_key"], "fingerprint": e["fingerprint"], "origin": e["origin"],
+                             "event": e["id"], "index": i})
+        return keys
+
+    def owner_key(self) -> dict | None:
+        """The current owner key."""
+        keys = self.owner_keys()
+        return keys[-1] if keys else None
+
+    @staticmethod
+    def _key_at(keys: list[dict], index: int) -> dict | None:
+        """The owner key when event `index` was recorded (a handover is decided by the key before it)."""
+        return next((k for k in reversed(keys) if k["index"] < index), None)
+
+    def _handover_problem(self, e: dict, keys: list[dict]) -> str | None:
+        """Both keys must have signed the same statement; only the key in force can hand over, to a key never used."""
+        old = keys[-1]
+        try:
+            fp = ownerkey.fingerprint(e["public_key"])
+            message = self._event_statement(e)
+        except (KeyError, ValueError, TypeError):
+            return "handover record is incomplete"
+        if e.get("reviewer", {}).get("authority") != AUTHORITY_SIGNED or e["reviewer"].get("key") != old["fingerprint"] \
+                or e["old_key"] != old["fingerprint"]:
+            return "handover was not decided by the owner key in force"
+        if e.get("fingerprint") != fp or any(k["public_key"] == e["public_key"] for k in keys):
+            return "handover to a key that does not match its fingerprint or was used before"
+        if not ownerkey.verify(old["public_key"], message, e.get("signature", "")):
+            return "handover is not signed by the owner key in force"
+        if not ownerkey.verify(e["public_key"], message, e.get("new_key_signature", "")):
+            return "handover is not signed by the new key"
         return None
 
     def _enroll_ok(self, e: dict) -> bool:
@@ -229,15 +270,19 @@ class GovernanceMixin:
                     return f"approved proposal {m['proposal']}@{m['revision']} changed"
         return None
 
-    def _event_problem(self, e: dict, key: dict | None, index: int) -> str | None:
+    def _event_problem(self, e: dict, keys: list[dict], index: int) -> str | None:
         auth = e.get("reviewer", {}).get("authority")
         if e["type"] == "owner.enroll":
             return None if self._enroll_ok(e) else "enrollment signature invalid"
+        key = self._key_at(keys, index)
+        if e["type"] == "owner.handover":
+            return self._handover_problem(e, [k for k in keys if k["index"] < index]) if key else \
+                "handover without an enrolled owner key before it"
         if auth == AUTHORITY_SIGNED:
-            if key is None or index < key["index"]:
+            if key is None:
                 return "signed decision without an enrolled owner key before it"
             if e.get("reviewer", {}).get("key") != key["fingerprint"]:
-                return "signed by a different key than the enrolled owner key"
+                return "signed by a different key than the owner key at that point"
             if not ownerkey.verify(key["public_key"], self._event_statement(e), e.get("signature", "")):
                 return "signature does not match the recorded decision (tampered or wrong key)"
         elif auth == AUTHORITY_FIXTURE:
@@ -249,23 +294,23 @@ class GovernanceMixin:
 
     def event_problems(self) -> list[dict]:
         first_break, problems = self._chain_break()
-        key = self.owner_key()
+        keys = self.owner_keys()
         for i, e in enumerate(self.events()):
             if first_break is not None and i >= first_break:
                 break
-            p = self._event_problem(e, key, i)
+            p = self._event_problem(e, keys, i)
             if p:
                 problems.append({"event": e["id"], "problem": p})
         return problems
 
     def valid_events(self) -> list[dict]:
         first_break, _ = self._chain_break()
-        key = self.owner_key()
+        keys = self.owner_keys()
         out = []
         for i, e in enumerate(self.events()):
             if first_break is not None and i >= first_break:
                 break
-            if self._event_problem(e, key, i) is None:
+            if self._event_problem(e, keys, i) is None:
                 out.append(e)
         return out
 
@@ -330,11 +375,11 @@ class GovernanceMixin:
                      "reviewer": reviewer, **proof, "time": self.clock.now(), "rationale": rationale}
             tx.write_yaml(f"{EVENTS_DIR}/{eid}.yaml", event)
             tx.write("src/approvals.tsv", self.approvals_projection(self.events() + [event]))  # projection only
-            if etype in SCHEMA_4_EVENTS:  # an engine that does not know these events must not open the project
-                cfg = tx.read_yaml("project.yaml")
-                if int(cfg.get("schema_version", 0)) < 4:
-                    cfg["schema_version"] = 4
-                    tx.write_yaml("project.yaml", cfg)
+            need = EVENT_SCHEMA.get(etype, 0)  # an engine that does not know this event must not open the project
+            cfg = tx.read_yaml("project.yaml")
+            if int(cfg.get("schema_version", 0)) < need:
+                cfg["schema_version"] = need
+                tx.write_yaml("project.yaml", cfg)
             res = {"event": eid}
             if after:
                 res.update(after(tx, event))
@@ -347,7 +392,8 @@ class GovernanceMixin:
         The signature proves possession (and, for a Secure Enclave key, presence)."""
         ownerkey.load_public_key(public_key)
         if self.owner_key() is not None:
-            raise ObaiError("conflict", "an owner key is already enrolled; key rotation is not supported yet")
+            raise ObaiError("conflict", "an owner key is already enrolled; only that key can hand over to a new one "
+                                        "(obai owner handover-request on the new Mac)")
 
         def pop(message: bytes):
             if not ownerkey.verify(public_key, message, signature):
@@ -358,6 +404,30 @@ class GovernanceMixin:
         res = self._record("owner.enroll", body, authority=None, signature=signature, prev=prev, rationale="enrollment",
                            request_id=request_id, expected_revision=expected_revision, reviewer_override=pop)
         return {**res, "fingerprint": body["fingerprint"]}
+
+    def hand_over_owner_key(self, public_key: str, new_key_signature: str, *, signature: str, prev: str,
+                            origin: str = "undeclared", request_id: str, expected_revision: int | None = None) -> dict:
+        """The key in force hands over to a new key (a planned move to a new Mac). Both sign the same statement, bound
+        to the current history. There is no path without the old key: a lost key cannot be replaced (BACKLOG 12)."""
+        ownerkey.load_public_key(public_key)
+        keys = self.owner_keys()
+        if not keys:
+            raise ObaiError("missing_dependency", "no owner key is enrolled, so there is none to hand over")
+        if not signature or not new_key_signature:
+            raise ObaiError("policy_denied", "a handover needs the signatures of both the current and the new owner key")
+        if any(k["public_key"] == public_key for k in keys):
+            raise ObaiError("conflict", "that key is, or was, this project's owner key; hand over to a new key")
+        body = {"old_key": keys[-1]["fingerprint"], "public_key": public_key,
+                "fingerprint": ownerkey.fingerprint(public_key), "origin": origin,
+                "new_key_signature": new_key_signature}
+        message = self._statement("owner.handover", prev, **self._statement_fields("owner.handover", body))
+        if not ownerkey.verify(public_key, message, new_key_signature):
+            raise ObaiError("policy_denied", "the new key's signature does not match this project, its current owner key "
+                                             "and its current history; make a new request on the new Mac")
+        res = self._record("owner.handover", body, authority=None, signature=signature, prev=prev,
+                           rationale="owner key handed over", request_id=request_id,
+                           expected_revision=expected_revision)
+        return {**res, "old_fingerprint": body["old_key"], "fingerprint": body["fingerprint"]}
 
     # ================================================================== paid-run authorization
     @staticmethod

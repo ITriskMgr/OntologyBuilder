@@ -24,9 +24,10 @@ from typing import Any, Callable, Iterator
 
 from .util import ObaiError, canonical_json, dump_yaml, load_yaml, pretty_json, sha256_bytes
 
-# 2: project_id + owner-key signatures; 3: event hash chain, ORSD/CQ revisions; 4: safeguards.accept events
-SCHEMA_VERSION = 4
-NEW_PROJECT_SCHEMA = 3  # the first event that needs it raises a project to 4 (governance.SCHEMA_4_EVENTS)
+# 2: project_id + owner-key signatures; 3: event hash chain, ORSD/CQ revisions; 4: safeguards.accept events;
+# 5: owner.handover events
+SCHEMA_VERSION = 5
+NEW_PROJECT_SCHEMA = 3  # the first event that needs it raises a project (governance.EVENT_SCHEMA)
 JOURNAL_DIR = "meta/txn"
 REQUESTS_DIR = "meta/requests"
 # Authoritative files: edits to these outside OntologyBuilder stop the next write until reconciled.

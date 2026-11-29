@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.57 — 2026-11-29 — Moving the owner key to a new Mac
+- An owner key can now hand over to a new key, for a planned move to a new Mac (BACKLOG 12). Both keys sign the same `owner.handover` statement, bound to the project, the current key, the new key and the current history. From then on only the new key decides, and everything the old key signed before stays valid. The event raises the project to schema 5.
+- **How:** copy the project to the new Mac. There, run `obai owner create-key`, then `obai --project DIR owner handover-request FILE`. On the old Mac, run `obai --project DIR owner handover-approve FILE`, check that it shows the new Mac's fingerprint, and sign. Then copy the project back to the new Mac and work only there. A change to the history in between needs a new request. This is command line only.
+- **A lost key cannot be replaced:** any path without the old key would let someone bypass the owner's signature. The scripted fixture owner cannot hand over, a key is never used twice, and enrolment stays closed. An older copy of the project that does not have the handover still accepts the old key.
+- After a handover, releases also carry the key history in `approvals/approvals.json`. `obai release verify` checks each handover's two signatures, and each approval against the key in force at that point. Versions before 0.1.57 cannot verify these releases. Without a handover, releases and earlier signatures are unchanged.
+- Tests: `tests/test_handover.py` (10 cases), with software keys in place of the Secure Enclave, including two copies of a project at real terminal prompts and nine tampered releases. Not tried on two real Macs.
+
 ## 0.1.56 — 2026-11-29 — One owner signature for source rights, quality rules and migration notes
 - One owner signature (`safeguards.accept`, Touch ID or password) covers the project's source rights, its quality rules (`shapes/*.ttl`) and its migration notes, as they are at that moment (BACKLOG 18, 19, 31). Before, any process of the same user could edit these files and accept its own edit.
 - **What it covers.** For every acquired source revision: the SHA-256 of its content, its title, rights, confidential flag and permissions. For every rule and note: its SHA-256. New content or a new source never inherits rights signed for something else.
