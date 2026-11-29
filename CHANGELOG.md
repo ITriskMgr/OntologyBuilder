@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.62 — 2026-11-29 — The cloud live run asks for the source-rights signature
+- `scripts/live-run.sh cloud` now runs `obai safeguards sign` after your key is enrolled and before the paid run is planned (BACKLOG 72). Since 0.1.56 a cloud run needs your signature on the source rights, but the script never asked for it, so on a new project the run would have been refused before anything was sent to the model. The step asks nothing when the rights, quality rules and migration notes are already signed as they are.
+- A new project now needs three signatures: your key, the source rights, and this run. The US$1 cap and the authorization of the exact plan are unchanged.
+- Tests: the order of the steps in the script, with a control, and the same project steps with a software test key and a stub server. The script itself was not run, and no model was called.
+- `docs/handoff/increment-C-checkpoint.md` lists the new step, and BACKLOG 30 separates its paid checks from its free ones.
+- The engine's code is unchanged, and no new app is built. The notarized app is still 0.1.60.
+
 ## 0.1.61 — 2026-11-29 — Gatekeeper tested on a notarized build; Apple's own check before upload
 - **0.1.60 is notarized.** Apple accepted its app and its disk image on 2026-11-29, and both are stapled. This version changes only scripts and documents; no new app is built.
 - `scripts/vm-install-test.sh --gatekeeper` now opens the VM in a window and waits for the owner to choose "App Store & Known Developers", Apple's default, and to click Open if macOS asks. After `spctl --global-enable`, the VM allows only App Store apps and refuses every Developer ID app, notarized or not. No `spctl` option that was tried could change this on macOS 26. If the setting is not changed in time, the result is NOT RUN, never a pass (BACKLOG 64).

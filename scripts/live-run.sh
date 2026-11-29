@@ -2,7 +2,8 @@
 # Live extraction runs for the increment C exit test, on the synthetic demo corpus only.
 # Run them yourself, in a terminal:
 #   scripts/live-run.sh local [MODEL]   oMLX on this Mac (no charge); MODEL from `obai providers probe omlx`
-#   scripts/live-run.sh cloud           Claude Haiku 5.5, hard cap US$1, needs your signed authorization
+#   scripts/live-run.sh cloud           Claude Haiku 5.5, hard cap US$1. On a new project you sign three times:
+#                                       your key, the source rights, then the authorization of this run
 # Before: `.venv/bin/obai secrets set omlx` (local) / `.venv/bin/obai secrets set anthropic` (cloud).
 # Each run is a real (non-fixture) project under workspace/live-run/ so decisions are yours, not scripted.
 set -euo pipefail
@@ -36,6 +37,8 @@ else
     "$OBAI" owner show >/dev/null 2>&1 || true
     "$OBAI" --project "$OUT" owner enroll
   fi
+  echo "== sign the source rights as they are (typed digest, then Touch ID or password); asks nothing if already signed"
+  "$OBAI" --project "$OUT" safeguards sign
   echo "== plan, authorize (typed digest, then Touch ID or password) and run, cap US\$1"
   "$OBAI" --project "$OUT" extract --provider claude --model claude-haiku-5-5 --budget-usd 1
 fi

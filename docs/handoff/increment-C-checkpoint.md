@@ -97,7 +97,7 @@ scripts/live-run.sh cloud            # your live cloud run (Haiku 5.5, cap US$1)
 
 ## 6. Owner steps
 1. `.venv/bin/obai secrets set omlx`, then `scripts/live-run.sh local MODEL`. Pick MODEL from the probe's list, and prefer a model without thinking: a model that spends its answer on reasoning makes the run stop after the first passage.
-2. `.venv/bin/obai secrets set anthropic`, then `scripts/live-run.sh cloud`. It enrols your key in that project, shows the plan and cap, then asks for the typed digest and Touch ID.
+2. `.venv/bin/obai secrets set anthropic`, then `scripts/live-run.sh cloud`. It enrols your key in that project and, since 0.1.62, asks you to sign the source rights. It then shows the plan and cap, and asks for the typed digest and Touch ID.
 3. Look at the new screens (Sources, Runs, Settings → Providers) in `npm start`.
 
 ## 7. Next round (proposal): increment D

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 from conftest import build_demo
-from softkey import SoftKey, sign_flow, sign_safeguards
+from softkey import SoftKey, enroll, sign_flow, sign_safeguards
 
 from obai import providers as P
 from obai.service import ApplicationService
@@ -258,3 +258,46 @@ def test_the_command_shows_everything_and_asks_nothing_when_there_is_nothing_to_
     accept_safeguards(svc, fixture_owner(svc))
     assert cli.main(["--project", str(svc.store.root), "--json", "safeguards", "sign"]) == 0
     assert "nothing to sign" in json.loads(capsys.readouterr().out)["safeguards"]
+
+
+# 0.1.62 (BACKLOG 72): scripts/live-run.sh cloud, read as text; the script itself is never run here
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _cloud_steps(script: str) -> list[str]:
+    cloud = script.split('if [[ "$MODE" == local ]]; then', 1)[1].split("\nelse\n", 1)[1].split("\nfi\n", 1)[0]
+    lines = [ln.strip() for ln in cloud.splitlines()]
+    return [s for ln in lines for s in ("owner enroll", "safeguards sign", "extract --provider claude")
+            if ln.startswith('"$OBAI" --project "$OUT" ' + s)]
+
+
+def test_the_live_cloud_script_signs_the_rights_before_the_paid_run():
+    script = (REPO / "scripts/live-run.sh").read_text()
+    wanted = ["owner enroll", "safeguards sign", "extract --provider claude"]
+    assert _cloud_steps(script) == wanted
+    line = '  "$OBAI" --project "$OUT" safeguards sign\n'
+    assert script.count(line) == 1 and _cloud_steps(script.replace(line, "")) != wanted  # control
+
+
+def test_a_new_project_can_authorize_a_cloud_run_only_after_the_rights_are_signed(tmp_path, stub):
+    """The same project steps as the script, with a software test key and the stub server (SIMULATED)."""
+    ApplicationService.init_project(tmp_path / "live", "Live", "https://example.org/live/")
+    svc = ApplicationService(tmp_path / "live")
+    demo = REPO / "examples/dependency-demo/sources"
+    svc.register_source(str(demo / "agent-a-manifest.md"), title="Agent A manifest", rights="reusable",
+                        confidential=False, authority="primary", request_id="s1")
+    svc.register_source(str(demo / "background-note.md"), title="Background note", rights="identifiers-only",
+                        confidential=True, authority="primary", request_id="s2")
+    svc.register_root(str(REPO / "examples/corpus-demo"), rights="reusable", confidential=False, authority="primary",
+                      request_id="s3")
+    key = SoftKey()
+    enroll(svc, key)
+    prov, plan, params = _cloud(svc)
+    _refused(lambda: svc.statement_for("run", **params), "a cloud run", "source rights have never been signed")
+    sign_safeguards(svc, key)
+    st = svc.statement_for("run", **params)
+    auth = svc.authorize_run(plan, signature=key.sign(st["statement"].encode()), prev=st["prev"], request_id="auth")
+    assert Stub.bodies == []  # nothing is sent before the run starts
+    res = svc.start_run(prov, budget_usd=1.0, authorization=auth["event"], merge=False, request_id="run")
+    assert res["status"] == "completed" and len(Stub.bodies) == plan["passages"]["planned"]
+    assert svc.event_problems() == []
