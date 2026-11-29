@@ -352,7 +352,7 @@ class Provider:
     def complete_with_usage(self, prompt_version: str, prompt_text: str, passage: dict) -> tuple[dict, dict]:
         from .provider import validate_response
         system, user = build_messages(prompt_text, passage)
-        last_err = None
+        last_err, cut_off = None, False
         total = {"input_tokens": 0, "output_tokens": 0, "calls": 0, "latency_ms": 0, "model_reported": None}
         for attempt in range(2):  # one bounded retry on a schema error
             u = user if attempt == 0 else (user + f"\n\nYour previous answer was rejected: {last_err}. "
@@ -370,7 +370,10 @@ class Provider:
                 validate_response(resp)
                 return resp, total
             except ObaiError as e:
-                last_err = e.message
+                last_err, cut_off = e.message, bool(usage.get("cut_off"))
+        if cut_off:  # recorded reason only: the retry text above is unchanged, so runs stay comparable
+            raise ObaiError("schema_validation", f"{self.id} gave no usable answer in two attempts: the last one was "
+                                                 "cut off at the output token limit", total)
         raise ObaiError("schema_validation", f"{self.id} output failed the schema twice: {last_err}", total)
 
     def _call(self, system: str, user: str) -> tuple[str, dict, str | None]:
@@ -436,7 +439,8 @@ class Provider:
                             {"fatal": 400 <= r.status_code < 500 and r.status_code != 429,
                              "transient": r.status_code >= 500 or r.status_code == 429})
         d = r.json()
-        msg = (d.get("choices") or [{}])[0].get("message", {})
+        choice = (d.get("choices") or [{}])[0]
+        msg = choice.get("message", {})
         u = d.get("usage") or {}
         if not (msg.get("content") or "").strip() and (msg.get("reasoning_content") or msg.get("reasoning")):
             raise ObaiError("unavailable_provider", f"{self.id} returned only reasoning and no answer: pick a model "
@@ -445,7 +449,8 @@ class Provider:
                             {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0),
                              "fatal": True})
         return (msg.get("content") or ""), {"input_tokens": u.get("prompt_tokens", 0),
-                                            "output_tokens": u.get("completion_tokens", 0)}, d.get("model")
+                                            "output_tokens": u.get("completion_tokens", 0),
+                                            "cut_off": choice.get("finish_reason") == "length"}, d.get("model")
 
     def _call_gemini(self, system: str, user: str):
         import httpx
@@ -464,8 +469,10 @@ class Provider:
                             {"fatal": 400 <= r.status_code < 500 and r.status_code != 429,
                              "transient": r.status_code >= 500 or r.status_code == 429})
         d = r.json()
-        parts = ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+        cand = (d.get("candidates") or [{}])[0]
+        parts = (cand.get("content") or {}).get("parts") or []
         u = d.get("usageMetadata") or {}
         return "".join(p.get("text", "") for p in parts), {"input_tokens": u.get("promptTokenCount", 0),
-                                                            "output_tokens": u.get("candidatesTokenCount", 0)}, \
+                                                            "output_tokens": u.get("candidatesTokenCount", 0),
+                                                            "cut_off": cand.get("finishReason") == "MAX_TOKENS"}, \
             d.get("modelVersion")

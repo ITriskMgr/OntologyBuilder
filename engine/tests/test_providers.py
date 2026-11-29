@@ -39,6 +39,7 @@ class Stub(http.server.BaseHTTPRequestHandler):
     bodies: list = []
     bad_json_first: set = set()
     mode: str = ""  # "" | "reasoning_only" | "status:NNN" | "trickle" | "trickle_once" | "slow"
+    cut: list = []  # per POST, oldest first: True = half an answer with the provider's output-limit reason
 
     def _send(self, obj, status=200):
         b = json.dumps(obj).encode()
@@ -67,6 +68,9 @@ class Stub(http.server.BaseHTTPRequestHandler):
             reply = "not json at all"
         else:
             reply = json.dumps(_candidates(passage))
+        cut = Stub.cut.pop(0) if Stub.cut else False
+        if cut:
+            reply = '{"candidates": [{"name": "Half"}'
         if Stub.mode.startswith("status:"):
             return self._send({"error": {"type": "invalid_request_error", "message": "stub refusal"}},
                               int(Stub.mode.split(":")[1]))
@@ -94,14 +98,17 @@ class Stub(http.server.BaseHTTPRequestHandler):
                 "content": "", "reasoning_content": "Let me think about this passage at length..."}}],
                 "usage": {"prompt_tokens": 500, "completion_tokens": 2000}})
         if self.path.endswith("/chat/completions"):
-            self._send({"model": body["model"], "choices": [{"message": {"content": reply}}],
+            self._send({"model": body["model"], "choices": [{"message": {"content": reply},
+                                                             "finish_reason": "length" if cut else "stop"}],
                         "usage": {"prompt_tokens": 500, "completion_tokens": 200}})
         elif self.path.endswith("/messages"):
             self._send({"id": "msg_stub", "type": "message", "role": "assistant", "model": body["model"],
                         "content": [{"type": "text", "text": reply}], "stop_reason": "end_turn",
                         "stop_sequence": None, "usage": {"input_tokens": 500, "output_tokens": 200}})
         elif ":generateContent" in self.path:
-            self._send({"candidates": [{"content": {"parts": [{"text": reply}]}}], "modelVersion": "stub-model",
+            self._send({"candidates": [{"content": {"parts": [{"text": reply}]},
+                                        "finishReason": "MAX_TOKENS" if cut else "STOP"}],
+                        "modelVersion": "stub-model",
                         "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 200}})
         else:
             self._send({}, 404)
@@ -115,6 +122,7 @@ def stub(tmp_path, monkeypatch):
     Stub.bodies = []
     Stub.bad_json_first = set()
     Stub.mode = ""
+    Stub.cut = []
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -236,6 +244,45 @@ def test_schema_retry_then_failure_is_recorded(tmp_path, stub):
             Stub.bad_json_first.add(re.sub(r"\W", "", p["block"]["text"])[:40])
     res = svc.start_run(prov, request_id="retry")
     assert res["status"] == "merged" and res["failures"] == [] and res["usage"]["calls"] == res["passages"]["planned"] + 1
+
+
+PASSAGE = {"text": "The manifest declares skill S.", "language": "en", "anchor": {"source": "SRC-001", "locator": {}}}
+
+
+@pytest.mark.parametrize("pid", ["omlx", "openai", "google"])
+def test_a_cut_off_answer_is_named_and_the_retry_text_is_unchanged(tmp_path, stub, pid):
+    """BACKLOG 56 (SIMULATED servers): the recorded reason is the output limit. What the model is sent on the retry
+    must stay as it was, or later benchmark runs would differ from earlier ones."""
+    prov = P.Provider(pid, secrets=SECRETS)
+    Stub.cut = [True, True]
+    with pytest.raises(ObaiError) as e:
+        prov.complete_with_usage("v", "prompt", PASSAGE)
+    assert e.value.code == "schema_validation" and "cut off at the output token limit" in e.value.message
+    assert "invalid JSON" not in e.value.message
+    assert e.value.details["calls"] == 2 and e.value.details["output_tokens"] == 400 and "cut_off" not in e.value.details
+    assert len(Stub.bodies) == 2
+    assert "Your previous answer was rejected: the model returned invalid JSON: Expecting ',' delimiter" in Stub.bodies[1]
+
+
+def test_only_a_cut_off_last_answer_is_reported_as_cut_off(tmp_path, stub):
+    prov = P.Provider("omlx", secrets=SECRETS)
+    Stub.cut = [True]  # cut off, then a good answer: no failure
+    resp, usage = prov.complete_with_usage("v", "prompt", PASSAGE)
+    assert resp["candidates"] and usage["calls"] == 2
+    Stub.cut = [True, False]  # cut off, then a complete answer that is not JSON: that is the reason
+    bad = prov._call_openai
+    prov._call_openai = lambda s, u: bad(s, u) if Stub.cut[0] else ("not json", {"cut_off": False}, "stub-model")
+    with pytest.raises(ObaiError) as e:
+        prov.complete_with_usage("v", "prompt", PASSAGE)
+    assert "failed the schema twice: the model returned no JSON object" in e.value.message
+
+
+def test_a_run_records_the_output_limit_as_the_reason(tmp_path, stub):
+    svc = demo(tmp_path)
+    Stub.cut = [True, True]  # both attempts on the first passage
+    res = svc.start_run(P.Provider("omlx", secrets=SECRETS), merge=False, request_id="cut")
+    assert res["status"] == "completed" and res["passages"]["failed"] == 1
+    assert "cut off at the output token limit" in res["failures"][0]["message"]
 
 
 @pytest.mark.parametrize("pid", ["openai", "google"])

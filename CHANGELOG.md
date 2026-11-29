@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.38 — 2026-11-29 — A cut-off answer is named as such
+- When a passage's last answer stops at the output token limit, the recorded reason now says so ("gave no usable answer in two attempts: the last one was cut off at the output token limit") instead of "invalid JSON". It reads `finish_reason: length` from OpenAI-style servers (oMLX, Ollama, LM Studio, OpenAI) and `finishReason: MAX_TOKENS` from Gemini. Claude already reported it. Found on the owner's CRGO oMLX run (BACKLOG 56).
+- Only the recorded reason changes. The limit (4,096 tokens), the two attempts and the text sent to the model, including the retry text, are the same, and a cut-off answer followed by a good one still succeeds, so benchmark runs stay comparable. Runs already finished keep their old message.
+- The retry text still calls a cut-off answer invalid JSON. Changing it changes what the model receives, which can count as tuning and clear the benchmark's independence flag: BACKLOG 57, for the owner to decide.
+- Tests: `tests/test_providers.py` (3 new, 5 cases): both attempts cut off on oMLX, OpenAI and Gemini stubs, with the retry text checked; a cut-off answer followed by a good one, then by one that is not JSON; the reason recorded by a run.
+
 ## 0.1.37 — 2026-11-28 — A stuck local call can no longer hang a run
 - A call to a local server (oMLX, Ollama, LM Studio) now has a limit on its total time: 600 s, or `OBAI_LOCAL_CALL_TIMEOUT` seconds for a slow model. The old 300 s timeout restarted with every byte received, and oMLX sends a space every 10 s while a call is open. When oMLX unloaded the model during a call, the call never ended. Found on the owner's CRGO oMLX run, which stopped making progress at 3,421 of 7,517 passages.
 - A call past the limit is closed and counts as unanswered: the run goes on to the next passage, stops as `interrupted` after 5 in a row, and a resume retries those passages. The message points at the model, not the network. The limit is checked as bytes arrive; a server that sends nothing still meets the 300 s read timeout, so one call can take up to 900 s by default.
