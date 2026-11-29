@@ -67,6 +67,12 @@ if [[ $SIGN == 1 ]]; then
   echo "== sign the bundled Java runtime and the owner-key helper"
   macho_sign "$RT/jre"
   codesign -s "$ID" --force --timestamp --options runtime build/obai-owner-key >/dev/null
+  # PyInstaller signs the library inside Python.framework as a single file. In a framework that signature is not
+  # valid (it needs sealed resources), and Apple checks it on its own: sign the framework as a whole (BACKLOG 66).
+  for fw in build/engine/obai-engine/_internal/Python.framework/Versions/[0-9]*; do
+    codesign -s "$ID" --force --timestamp --options runtime --entitlements "$ENTS" "$fw" >/dev/null
+    codesign --verify --strict "$fw/Python"
+  done
   codesign --verify --strict build/engine/obai-engine/obai-engine
 fi
 echo "== package the shell"

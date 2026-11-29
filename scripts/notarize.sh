@@ -39,17 +39,26 @@ submit() {  # upload, wait, and require Apple's answer to be Accepted (not only 
   [[ "$status" == "Accepted" ]] || stop "Apple did not accept $1. Its reasons: xcrun notarytool log ${id:-ID} --keychain-profile $PROFILE"
 }
 
+staple() {  # right after "Accepted", fetching the ticket can time out for a moment (BACKLOG 65)
+  local n
+  for n in 1 2 3 4 5; do
+    if xcrun stapler staple "$1"; then return 0; fi
+    if [[ $n -lt 5 ]]; then echo "   the ticket is not available yet (attempt $n of 5); trying again in ${STAPLE_WAIT:-30} s"; sleep "${STAPLE_WAIT:-30}"; fi
+  done
+  stop "Apple accepted the upload, but $1 could not be stapled. Wait a few minutes, then run this script again"
+}
+
 echo "This uploads $ZIP and then $DMG to Apple's notary service."
 read -r -p "Proceed? [y/N] " a; [[ "$a" == y ]] || { echo "nothing sent"; exit 1; }
 echo "== notarize and staple the app"
 submit "$ZIP"
-xcrun stapler staple "$APP"
+staple "$APP"
 echo "== rebuild both archives from the stapled app, then notarize and staple the disk image"
 ditto -c -k --keepParent "$APP" "$ZIP"
 hdiutil create -quiet -volname "OntologyBuilder $VERSION" -srcfolder "$APP" -ov -format UDZO "$DMG"
 codesign -s "$ID" --timestamp "$DMG"
 submit "$DMG"
-xcrun stapler staple "$DMG"
+staple "$DMG"
 echo "== verify"
 xcrun stapler validate "$APP"
 xcrun stapler validate "$DMG"

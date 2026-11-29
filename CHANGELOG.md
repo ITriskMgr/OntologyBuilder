@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.60 — 2026-11-29 — The Python framework is signed as a whole; every signature is checked before upload
+- Apple rejected the 0.1.59 zip when it was submitted for notarization. The likely cause, to be confirmed with Apple's log: the signature of the library inside the bundled `Python.framework` is not valid on its own. PyInstaller signs it as a single file, but in a framework the resources must be sealed too. `scripts/package-app.sh` now signs the framework as a whole (BACKLOG 66).
+- `scripts/preflight-notarize.sh`, which `scripts/notarize.sh` runs before uploading, now verifies each program's signature on its own and refuses `get-task-allow`. As a control, it fails on the rejected 0.1.59 app and names the library. Verifying the whole app did not find this.
+- `scripts/notarize.sh` tries to staple up to five times, because Apple's ticket can be late after "Accepted" (BACKLOG 65).
+- The engine's code is unchanged.
+
 ## 0.1.59 — 2026-11-29 — Notarization checks, and a real Gatekeeper test
 - `scripts/notarize.sh` now checks everything it can before the first upload: the version, the signatures, the identity and the pre-flight. `--check` does only that and sends nothing. Before, it found no signing identity, so it would have stopped after the first upload, when signing the disk image (BACKLOG 63). It now also requires Apple's answer to be "Accepted" for both uploads, validates both staples, and gives the command that shows Apple's reasons. No upload has been made.
 - `scripts/vm-install-test.sh --gatekeeper` is for a notarized build (BACKLOG 64). In the throwaway VM, it turns Gatekeeper on, marks the app as downloaded, and requires macOS to accept it as notarized. The VM image has Gatekeeper off, so the old step always passed. As a control, the un-notarized 0.1.57 app is rejected. The first launch is never waited for longer than 120 s: if macOS wants someone to click Open, the step fails and says so. Without the option, the result says that Gatekeeper was not tested.
