@@ -2,8 +2,10 @@
 # Fresh-Mac install test (increment D exit): a clean macOS 26 VM (tart, Cirrus Labs vanilla image) installs the
 # release zip and completes the normal journey. Approvals use the fixture owner (no Secure Enclave in a VM).
 # Each run works on a throwaway clone of VM "obai-fresh-26", which itself is never booted or modified.
-#   scripts/vm-install-test.sh
-# Output: workspace/vm-test/report.jsonl (+ doctor.json, journey.log, check.json, smoke.json from the guest)
+#   scripts/vm-install-test.sh                install and journey; the image has Gatekeeper off, so it is not tested
+#   scripts/vm-install-test.sh --gatekeeper   for a notarized build: Gatekeeper on, the app marked as downloaded, and
+#                                             macOS must accept it as notarized (an un-notarized build must fail)
+# OBAI_VM_ZIP tests another zip than this version's. Output: workspace/vm-test/report.jsonl (+ doctor.json, journey.log, check.json, smoke.json from the guest)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -11,7 +13,9 @@ TART="${TART:-$HOME/.local/tart-2.42.0/tart.app/Contents/MacOS/tart}"
 BASE_VM="${OBAI_VM:-obai-fresh-26}"
 RUN_VM="obai-test-run"
 VERSION="$(cat VERSION)"
-ZIP="build/release/OntologyBuilder-$VERSION-arm64.zip"
+ZIP="${OBAI_VM_ZIP:-build/release/OntologyBuilder-$VERSION-arm64.zip}"
+MODE="${1:-}"
+[[ -z "$MODE" || "$MODE" == "--gatekeeper" ]] || { echo "usage: scripts/vm-install-test.sh [--gatekeeper]" >&2; exit 2; }
 [[ -f "$ZIP" ]] || { echo "build the release first: scripts/package-app.sh" >&2; exit 1; }
 OUT="$ROOT/workspace/vm-test"; mkdir -p "$OUT"
 SHARE="$ROOT/build/vm-share"; mkdir -p "$SHARE"
@@ -41,15 +45,19 @@ expect {
 }
 expect eof
 EXP
-ssh "${SSHO[@]}" -i "$KEY" "admin@$IP" 'bash "/Volumes/My Shared Files/share/guest-journey.sh"' | tee "$OUT/report.jsonl"
+ssh "${SSHO[@]}" -i "$KEY" "admin@$IP" 'bash "/Volumes/My Shared Files/share/guest-journey.sh" '"$MODE" | tee "$OUT/report.jsonl" || true
 for f in doctor.json journey.log check.json smoke.json publish-verify.json index-en.html.png index-fr.html.png; do
   scp "${SSHO[@]}" -i "$KEY" -q "admin@$IP:obai-fresh/$f" "$OUT/$f" 2>/dev/null || true
 done
-python3 - "$OUT/report.jsonl" <<'PY'
+python3 - "$OUT/report.jsonl" "$MODE" <<'PY'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
 bad = [r["step"] for r in rows if not r["ok"]]
-done = any(r["step"] == "done" for r in rows)
-print("FRESH-MAC TEST", "PASSED" if done and not bad else f"FAILED: {bad or 'incomplete'}")
-sys.exit(0 if done and not bad else 1)
+steps = {r["step"] for r in rows if r["ok"]}
+gk = sys.argv[2] == "--gatekeeper"
+missing = ({"done"} | ({"gatekeeper-on", "quarantined", "gatekeeper"} if gk else set())) - steps
+ok = not bad and not missing
+print("FRESH-MAC TEST", "(Gatekeeper on)" if gk else "(Gatekeeper not tested)",
+      "PASSED" if ok else f"FAILED: {bad or 'incomplete: ' + ', '.join(sorted(missing))}")
+sys.exit(0 if ok else 1)
 PY

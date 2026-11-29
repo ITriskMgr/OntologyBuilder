@@ -1,27 +1,60 @@
 #!/usr/bin/env bash
 # Notarize and staple the signed release (owner step: this uploads the app to Apple).
-#   scripts/notarize.sh PROFILE
-# PROFILE is your notarytool keychain profile, created once with:
+#   scripts/notarize.sh --check    everything that can be checked first; nothing is sent
+#   scripts/notarize.sh PROFILE    the same checks, then upload, staple and verify
+# PROFILE is your notarytool keychain profile. Create it once; it asks for an app-specific password, which stays in
+# your Keychain:
 #   xcrun notarytool store-credentials PROFILE --apple-id YOU --team-id S277PB6538
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-PROFILE="${1:?usage: scripts/notarize.sh PROFILE}"
+PROFILE="${1:?usage: scripts/notarize.sh --check | PROFILE}"
 VERSION="$(cat VERSION)"
 APP=build/release/OntologyBuilder.app
 ZIP="build/release/OntologyBuilder-$VERSION-arm64.zip"
 DMG="build/release/OntologyBuilder-$VERSION-arm64.dmg"
-codesign --verify --deep --strict "$APP"
-echo "This uploads $ZIP and $DMG to Apple's notary service."
+stop() { echo "STOPPED: $*" >&2; exit 1; }
+
+echo "== checks before anything is sent"
+for f in "$APP" "$ZIP" "$DMG"; do [[ -e "$f" ]] || stop "$f is missing: build this version first (scripts/package-app.sh)"; done
+BUILT="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+[[ "$BUILT" == "$VERSION" ]] || stop "the app is $BUILT but VERSION is $VERSION: rebuild before uploading"
+codesign --verify --deep --strict "$APP" || stop "the app's signature is not valid"
+codesign --verify --strict "$DMG" || stop "the disk image's signature is not valid"
+# the Authority lines need --verbose=2; they are needed below to sign the rebuilt disk image
+ID="$(codesign -dv --verbose=2 "$APP" 2>&1 | sed -n 's/^Authority=\(Developer ID Application:.*\)/\1/p' | head -1)"
+[[ -n "$ID" ]] || stop "no Developer ID Application signature found on the app"
+security find-identity -v -p codesigning | grep -qF "\"$ID\"" || stop "the identity '$ID' is not in your Keychain"
+scripts/preflight-notarize.sh "$APP" || stop "the pre-flight found problems (listed above)"
+echo "   version $VERSION, signed by $ID"
+if [[ "$PROFILE" == "--check" ]]; then echo "READY TO NOTARIZE (nothing was sent)"; exit 0; fi
+
+submit() {  # upload, wait, and require Apple's answer to be Accepted (not only a successful exit)
+  local out id status
+  out="$(xcrun notarytool submit "$1" --keychain-profile "$PROFILE" --wait --output-format json)" \
+    || { echo "$out"; stop "the upload or the wait failed for $1"; }
+  id="$(plutil -extract id raw -o - - <<<"$out" 2>/dev/null || true)"
+  status="$(plutil -extract status raw -o - - <<<"$out" 2>/dev/null || true)"
+  echo "   $1: ${status:-unknown} (submission ${id:-unknown})"
+  [[ "$status" == "Accepted" ]] || stop "Apple did not accept $1. Its reasons: xcrun notarytool log ${id:-ID} --keychain-profile $PROFILE"
+}
+
+echo "This uploads $ZIP and then $DMG to Apple's notary service."
 read -r -p "Proceed? [y/N] " a; [[ "$a" == y ]] || { echo "nothing sent"; exit 1; }
-xcrun notarytool submit "$ZIP" --keychain-profile "$PROFILE" --wait
+echo "== notarize and staple the app"
+submit "$ZIP"
 xcrun stapler staple "$APP"
-# rebuild both archives from the stapled app, then notarize and staple the dmg itself
+echo "== rebuild both archives from the stapled app, then notarize and staple the disk image"
 ditto -c -k --keepParent "$APP" "$ZIP"
 hdiutil create -quiet -volname "OntologyBuilder $VERSION" -srcfolder "$APP" -ov -format UDZO "$DMG"
-codesign -s "$(codesign -dv "$APP" 2>&1 | sed -n 's/^Authority=\(Developer ID Application:.*\)/\1/p' | head -1)" --timestamp "$DMG"
-xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
+codesign -s "$ID" --timestamp "$DMG"
+submit "$DMG"
 xcrun stapler staple "$DMG"
+echo "== verify"
+xcrun stapler validate "$APP"
+xcrun stapler validate "$DMG"
 spctl --assess --type execute -vv "$APP"
 spctl --assess --type open --context context:primary-signature -vv "$DMG"
-echo "notarized and stapled: $APP, $ZIP, $DMG"
+shasum -a 256 "$ZIP" "$DMG"
+echo "NOTARIZED AND STAPLED: $APP, $ZIP, $DMG"
+echo "Next: scripts/vm-install-test.sh --gatekeeper"

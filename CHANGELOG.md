@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.59 — 2026-11-29 — Notarization checks, and a real Gatekeeper test
+- `scripts/notarize.sh` now checks everything it can before the first upload: the version, the signatures, the identity and the pre-flight. `--check` does only that and sends nothing. Before, it found no signing identity, so it would have stopped after the first upload, when signing the disk image (BACKLOG 63). It now also requires Apple's answer to be "Accepted" for both uploads, validates both staples, and gives the command that shows Apple's reasons. No upload has been made.
+- `scripts/vm-install-test.sh --gatekeeper` is for a notarized build (BACKLOG 64). In the throwaway VM, it turns Gatekeeper on, marks the app as downloaded, and requires macOS to accept it as notarized. The VM image has Gatekeeper off, so the old step always passed. As a control, the un-notarized 0.1.57 app is rejected. The first launch is never waited for longer than 120 s: if macOS wants someone to click Open, the step fails and says so. Without the option, the result says that Gatekeeper was not tested.
+- Security report: a verdict for each of the 37 advisories in ROBOT's and WIDOCO's libraries, with the evidence and its limits (BACKLOG 61). None was found to be reachable, which is not a proof.
+
 ## 0.1.58 — 2026-11-29 — ROBOT and WIDOCO run only with the network denied
 - ROBOT and WIDOCO now run through one function, `engine/obai/javarun.py`, always in a macOS sandbox with all network access denied (BACKLOG 61, 62). Before, ROBOT had no sandbox. WIDOCO had one, but ran again without it when it could not be nested, or when its error text contained "sandbox_apply". This matters because WIDOCO tries to open addresses that an ontology names: in a control without the sandbox, it reached a local test server.
 - A sandbox cannot be nested in a different one. The tool then runs only if the caller's sandbox already denies the network, which is checked without sending anything. Only `sandbox-exec`'s own exact message leads to this check. Otherwise nothing runs, and the gate and the documentation report `not_run` with the reason, which blocks a release.

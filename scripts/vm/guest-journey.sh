@@ -1,7 +1,11 @@
 #!/bin/bash
 # Runs INSIDE the fresh macOS VM (no Java, no developer tools, no Homebrew). Installs the release from the shared
 # folder and completes the normal journey with the packaged app only. Prints one JSON line per step.
+#   guest-journey.sh              install and journey (this VM image has Gatekeeper turned off)
+#   guest-journey.sh --gatekeeper turn Gatekeeper on in this throwaway VM, treat the zip as downloaded from the
+#                                 internet, and require macOS to accept the app as notarized before going on
 set -u
+GK=0; [[ "${1:-}" == "--gatekeeper" ]] && GK=1
 SHARE="/Volumes/My Shared Files/share"
 APP_DIR="$HOME/Applications"
 APP="$APP_DIR/OntologyBuilder.app"
@@ -18,6 +22,11 @@ if xcode-select -p >/dev/null 2>&1; then say no-developer-tools false "$(xcode-s
 if [[ -x /opt/homebrew/bin/brew ]]; then say no-homebrew false "brew present"; else say no-homebrew true "no Homebrew"; fi
 
 ZIP="$(ls "$SHARE"/OntologyBuilder-*-arm64.zip | head -1)"
+if [[ $GK == 1 ]]; then
+  echo admin | sudo -S -p '' spctl --global-enable >/dev/null 2>&1  # the image's documented default login
+  st="$(spctl --status 2>&1)"
+  if [[ "$st" == "assessments enabled" ]]; then say gatekeeper-on true "$st"; else say gatekeeper-on false "$st"; exit 1; fi
+fi
 t0=$(date +%s)
 if [[ -d "$APP" ]]; then rm -rf "${APP:?}"; fi
 ditto -x -k "$ZIP" "$APP_DIR"; rc=$?
@@ -25,7 +34,26 @@ say install "$(tf $rc)" "$(basename "$ZIP") unpacked in $(( $(date +%s) - t0 )) 
 [[ $rc == 0 ]] || exit 1
 codesign --verify --deep --strict "$APP" 2>/dev/null; rc=$?
 say signature "$(tf $rc)" "$(codesign -dv "$APP" 2>&1 | grep -E '^Authority=Developer|^TeamIdentifier' | tr '\n' ' ')"
-say gatekeeper true "$(spctl --assess --type execute -vv "$APP" 2>&1 | tr '\n' ' ')"
+if [[ $GK == 1 ]]; then
+  # what a browser and the Finder would leave on every file of a downloaded and unpacked app
+  # (read-only licence texts refuse the mark and do not matter: every program that runs is checked below)
+  xattr -r -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$APP" 2>/dev/null
+  marked=0
+  for f in "$APP" "$APP/Contents/MacOS/OntologyBuilder" "$ENG" "$APP/Contents/Resources/runtime/jre/bin/java"; do
+    case "$(xattr -p com.apple.quarantine "$f" 2>&1)" in 0081*) marked=$((marked + 1));; esac
+  done
+  if [[ $marked == 4 ]]; then say quarantined true "the app, its shell, the engine and Java are marked as downloaded"; else say quarantined false "$marked of 4 marked"; exit 1; fi
+  gk="$(spctl --assess --type execute -vv "$APP" 2>&1 | tr '\n' ' ')"
+  # accepted, as notarized, and not because the checks are off
+  if [[ "$gk" == *": accepted "* && "$gk" == *"source=Notarized Developer ID"* && "$gk" != *"override="* ]]; then
+    say gatekeeper true "$gk"
+  else
+    say gatekeeper false "$gk"
+    exit 1
+  fi
+else
+  say gatekeeper-not-tested true "this VM has Gatekeeper off ($(spctl --status 2>&1)); use --gatekeeper on a notarized build"
+fi
 
 HELPER="$APP/Contents/Resources/obai-owner-key"
 out="$("$HELPER" 2>&1)"; if printf '%s' "$out" | grep -q usage; then say owner-key-helper-loads true "minos $(otool -l "$HELPER" 2>/dev/null | awk '/minos/{print $2; exit}') (no Secure Enclave in a VM: loads only)"; else say owner-key-helper-loads false "$out"; fi
@@ -62,7 +90,13 @@ say backup-restore "$(tf $rc)" "restored project rebuilds identical Turtle"
 t0=$(date +%s)
 SMOKE_OUT="$W/smoke.json"
 [[ -f "$SMOKE_OUT" ]] && rm -f "${SMOKE_OUT:?}"
-/usr/bin/open -W -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
+if [[ $GK == 1 ]]; then  # macOS may wait for someone to click Open on a downloaded app: never wait for ever
+  /usr/bin/open -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
+  for _ in $(seq 1 60); do [[ -s "$SMOKE_OUT" ]] && break; sleep 2; done
+  [[ -s "$SMOKE_OUT" ]] || echo "no result in 120 s: macOS may be waiting for someone to click Open" >> "$W/open.err"
+else
+  /usr/bin/open -W -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
+fi
 if [[ -f "$SMOKE_OUT" ]] && grep -q '"ok": true' "$SMOKE_OUT"; then
   say app-launch true "first launch and screen smoke in the GUI session in $(( $(date +%s) - t0 )) s"
 else
