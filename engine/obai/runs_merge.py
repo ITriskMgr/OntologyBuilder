@@ -6,6 +6,9 @@ not merged. An unknown domain/range name is dropped and reported as a finding.
 """
 from __future__ import annotations
 
+import re
+import unicodedata
+
 from . import sources as S
 from .util import sha256_bytes
 
@@ -15,13 +18,25 @@ def _next_pid(proposals: dict) -> str:
     return f"P-{(max(nums) + 1 if nums else 1):04d}"
 
 
-def _copies(text: str, passage_text: str, run: int = 8) -> bool:
-    """True when text repeats a run of `run` consecutive words of the passage (verbatim copying)."""
-    words = " ".join(text.split()).lower().split(" ")
-    hay = " " + " ".join(passage_text.split()).lower() + " "
-    if len(words) < run:  # a short text copies when it appears whole in the passage
-        return len(" ".join(words)) >= 12 and " " + " ".join(words) + " " in hay
-    return any(" " + " ".join(words[i:i + run]) + " " in hay for i in range(0, max(0, len(words) - run + 1)))
+WITHHELD = "[withheld: "
+
+
+def _words(text: str) -> list[str]:
+    """Words only: case, accents, punctuation and spacing never hide a copy."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return re.findall(r"\w+", plain.casefold())
+
+
+def _copies(text: str, passage_text: str, run: int = 8, short: bool = True) -> bool:
+    """True when text repeats `run` consecutive words of the passage. A shorter text counts as a copy when it
+    appears whole in the passage (`short`; not for labels, which normally are the passage's own term).
+    This finds copying, not paraphrase: the owner's review stays the check for close paraphrases."""
+    words = _words(text)
+    hay = " " + " ".join(_words(passage_text)) + " "
+    if len(words) < run:
+        whole = " ".join(words)
+        return short and len(whole) >= 12 and f" {whole} " in hay
+    return any(f" {' '.join(words[i:i + run])} " in hay for i in range(len(words) - run + 1))
 
 
 def merge_candidates(svc, tx, responses: list, rid: str) -> dict:
@@ -37,18 +52,19 @@ def merge_candidates(svc, tx, responses: list, rid: str) -> dict:
         def keep(text: str) -> str:
             if quotable:
                 return text
-            return f"[withheld: from non-quotable {row['source_id']}; sha256 {sha256_bytes(text.encode())[:16]}; " \
+            return f"{WITHHELD}from non-quotable {row['source_id']}; sha256 {sha256_bytes(text.encode())[:16]}; " \
                    f"see private/run-cache/{rid}]"
         for u in resp.get("unresolved", []):
             unresolved.append({"anchor": anchor, "text": keep(u["text"]), "reason": keep(u["reason"])})
         for c in resp.get("candidates", []):
             c = {**c, "rationale": keep(c.get("rationale", ""))}
-            if not quotable:  # a definition must paraphrase a non-quotable source, never copy it
-                for lang, text in list(c.get("definitions", {}).items()):
-                    if _copies(text, passage["block"].get("text", "")):
-                        c["definitions"] = {**c["definitions"], lang: keep(text)}
-                        findings.append({"candidate": c["name"], "field": f"definitions.{lang}",
-                                         "action": "withheld: it copies a non-quotable passage verbatim"})
+            if not quotable:  # definitions and labels must not copy a non-quotable source
+                for field in ("definitions", "labels"):
+                    for lang, text in list(c.get(field, {}).items()):
+                        if _copies(text, passage["block"].get("text", ""), short=field == "definitions"):
+                            c[field] = {**c[field], lang: keep(text)}
+                            findings.append({"candidate": c["name"], "field": f"{field}.{lang}",
+                                             "action": "withheld: it copies a non-quotable passage"})
             ev = {"anchor": anchor, "relation": c["relation"], "kind": "documented",
                   "quote_policy": "quote-internal" if row.get("perm_quote") == "yes" else "private-pointer"}
             payload = {k: c[k] for k in ("kind", "name", "labels", "definitions")}

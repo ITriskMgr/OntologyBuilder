@@ -163,3 +163,60 @@ def test_leak_scan_with_a_lead_and_with_an_unavailable_restricted_source(tmp_pat
     with pytest.raises(ObaiError) as e:
         svc.prepare_release()
     assert e.value.code == "leak_detected" and "cannot scan" in e.value.message
+
+
+# 0.1.43 (BACKLOG 32)
+PASSAGE_32 = "L’agent déclare une dépendance : chaque révision publiée doit citer sa source, sans exception."
+
+
+@pytest.mark.parametrize("text,copied", [
+    (PASSAGE_32, True),
+    ("L'AGENT DECLARE UNE DEPENDANCE; chaque revision publiee doit citer sa source", True),  # accents, punctuation
+    ("chaque révision\npubliée -- doit citer, sa source sans exception !", True),
+    ("doit citer sa source", True),                                             # short, but whole in the passage
+    ("source", False),
+    ("Une révision qui nomme le document dont elle provient.", False),          # own wording
+])
+def test_copying_is_found_whatever_the_accents_and_punctuation(text, copied):
+    from obai.runs_merge import _copies
+    assert _copies(text, PASSAGE_32) is copied
+
+
+def test_a_label_may_be_the_passages_own_term_but_not_a_sentence():
+    from obai.runs_merge import _copies
+    assert _copies("une dépendance", PASSAGE_32) and not _copies("une dépendance", PASSAGE_32, short=False)
+    assert _copies("agent déclare une dépendance chaque révision publiée doit", PASSAGE_32, short=False)
+
+
+def test_withheld_text_is_reported_and_cannot_be_approved(tmp_path, stub, monkeypatch):
+    from obai.runs_merge import WITHHELD, _words
+    from obai.testing import fixture_owner
+    orig = T._candidates
+
+    def echo(text):
+        out = orig(text)
+        if CANARY in text and len(_words(text)) >= 8:
+            out["candidates"] = [{"name": "CopiedTerm", "kind": "class", "labels": {"en": text.upper(), "fr": "terme"},
+                                  "definitions": {"en": text.replace(" ", "\n"), "fr": "Définition originale."},
+                                  "relation": "context", "confidence": "low", "rationale": "r"}]
+        return out
+    monkeypatch.setattr(T, "_candidates", echo)
+    svc = demo(tmp_path, approve=True)
+    res = svc.start_run(P.Provider("omlx", secrets=SECRETS), request_id="copy")
+    fields = {f["field"] for f in res["merged"]["findings"] if f.get("candidate") == "CopiedTerm"}
+    assert fields == {"labels.en", "definitions.en"}
+    prop = next(p for p in svc._load_proposals() if p["revisions"][-1]["payload"]["name"] == "CopiedTerm")
+    payload = prop["revisions"][-1]["payload"]
+    assert payload["labels"]["en"].startswith(WITHHELD) and payload["definitions"]["fr"] == "Définition originale."
+
+    def approve(rid):
+        v = svc.group_view("terms/core")
+        return svc.approve_group("terms/core", v["members"], v["design"]["digest"], fixture_owner(svc), rationale="t",
+                                 request_id=rid)
+    with pytest.raises(ObaiError) as e:
+        approve("a1")
+    assert e.value.code == "conflict" and prop["id"] in e.value.message and "labels.en" in e.value.message
+    svc.revise_proposal(prop["id"], {"labels": {"en": "copied term", "fr": "terme"},
+                                     "definitions": {"en": "Own wording.", "fr": "Définition originale."}},
+                        request_id="fix")
+    assert prop["id"] in approve("a2")["approved"]

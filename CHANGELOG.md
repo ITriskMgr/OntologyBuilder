@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.43 — 2026-11-29 — Copied text from restricted sources: a stronger check
+- When candidates from a non-quotable source are merged, the check for copied text now ignores accents, punctuation, case and spacing, and also checks labels. A label is withheld only for 8 or more words in a row, because a short label is normally the passage's own term (BACKLOG 32).
+- A term that still has withheld text in a label or definition can no longer be approved: the message names the fields to reword. Before, the `[withheld: …]` marker could be approved and released. Terms approved earlier are not rechecked.
+- The check finds copying, not close paraphrases: those are still for the owner's review. It runs only when candidates are merged, so benchmark runs, which never merge, are unchanged.
+- Tests: `tests/test_run_hardening.py` (8 new cases), including refusal to approve withheld text, then approval after rewording.
+
 ## 0.1.42 — 2026-11-29 — A reasoner time limit per project
 - `obai reasoner-timeout set SECONDS` sets how long each reasoner or profile check may take on a project (10 to 7,200 s, kept in `project.yaml`); `show` gives the value in use. `OBAI_REASONER_TIMEOUT` still wins over it, and the default stays 120 s (BACKLOG 49). It is set from the command line only, not from the app.
 - A check that runs out of time is still inconclusive, never a pass. Its message now says how to allow more time.

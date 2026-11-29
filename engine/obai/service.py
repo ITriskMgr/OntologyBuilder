@@ -27,6 +27,7 @@ from .governance import GovernanceMixin
 from .corpus import CorpusMixin
 from .editing import EditingMixin
 from .runs import RunsMixin
+from .runs_merge import WITHHELD
 from .review import ReviewMixin
 from .workbooks import WorkbooksMixin
 from .ops import OpsMixin
@@ -433,6 +434,11 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         external = self.declared_external_iris()
         for m in shown:
             payload = props[m["proposal"]]["revisions"][m["revision"] - 1]["payload"]
+            gaps = [f"{f}.{lang}" for f in ("labels", "definitions") for lang, t in (payload.get(f) or {}).items()
+                    if str(t).startswith(WITHHELD)]
+            if gaps:
+                raise ObaiError("conflict", f"{m['proposal']} still has withheld text ({', '.join(gaps)}): write your "
+                                            "own wording before approving it")
             for ref in ("domain", "range", "parent"):
                 t = payload.get(ref)
                 if not t:
