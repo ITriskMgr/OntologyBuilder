@@ -138,12 +138,12 @@ class DocsMixin:
             for p in sorted(out.rglob("*")):
                 if p.is_file() and not p.relative_to(out).parts[0] == "webvowl":
                     files["docs/" + p.relative_to(out).as_posix()] = p.read_bytes()
-        files = self._normalise_docs(files, formats, ttl, date, str(t))
+        files = self._normalise_docs(files, formats, ttl, date, str(t), version)
         return {"files": files, "status": "pass", "detail": f"WIDOCO {ver}, EN and FR, {note}", "version": ver}
 
     @staticmethod
     def _normalise_docs(files: dict[str, bytes], formats: dict[str, bytes], ttl: bytes, date: str,
-                        tmp: str) -> dict[str, bytes]:
+                        tmp: str, version: str) -> dict[str, bytes]:
         out = {}
         # the engine's canonical serialisations, under WIDOCO's link names
         canon = {"docs/ontology.ttl": ttl, "docs/ontology.owl": formats["core.owl"],
@@ -159,6 +159,11 @@ class DocsMixin:
                 s = re.sub(r'<img src="https://img\.shields\.io/badge/[^"]*" alt="([^"]*)" ?/?>', r"\1", s)
                 s = re.sub(r'<span><a href="http://oops\.linkeddata\.es[^<]*</a>\s*</span>', "", s)
                 s = re.sub(r'"image":"http://vowl\.visualdataweb\.org[^"]*",\s*', "", s)
+                # WIDOCO calls every page a draft in English, and its French template splits "Dernière"
+                banner = f"Spécification de l'ontologie, version {version}" if path.endswith("index-fr.html") \
+                    else f"Ontology specification, version {version}"
+                s = s.replace("<span>Ontology Specification Draft</span>", f"<span>{banner}</span>")
+                s = re.sub(r"Derni(è|&egrave;) re\b", r"Derni\1re", s)
                 s = s.replace(tmp, "")
                 data = s.encode("utf-8")
             out[path] = data

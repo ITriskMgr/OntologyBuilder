@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.45 — 2026-11-29 — Documentation pages: no draft banner, and a correct French label
+- The generated pages no longer carry WIDOCO's "Ontology Specification Draft" banner. They now say "Ontology specification, version X" in English and « Spécification de l'ontologie, version X » in French. "Derniè re version" is now "Dernière version" (BACKLOG 41). Both are corrected after WIDOCO runs; the ontology itself is unchanged, and so are releases already made.
+- Tests: `tests/test_publish.py` (1 extended).
+
 ## 0.1.44 — 2026-11-29 — Edits made outside the app: what changed, and detection without .obai/
 - The preview of files changed outside OntologyBuilder (the app's window and `obai reconcile`) now shows what changed in each, up to 200 lines per file and 50 files (BACKLOG 37). To do this, the last content written or accepted is kept, compressed, in `.obai/last.sqlite`. That file is git-ignored and left out of backups, and it only serves this display: hashes still decide what changed. The differences are not written to the project's records. To discard an edit, restore the file yourself (for example with git).
 - If `.obai/` is missing, changed or removed files are now detected when the project is next checked (BACKLOG 38). Each record in `meta/requests/` now holds the SHA-256 of the files it wrote or accepted. Still not detected while `.obai/` is missing: new files, files last written before 0.1.44, and a process that also edits the records. Signed decisions are checked as before. Releases and builds are unchanged.

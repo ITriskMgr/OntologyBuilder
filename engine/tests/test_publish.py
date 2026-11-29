@@ -54,6 +54,11 @@ def test_bilingual_docs_are_offline_and_dated_by_the_release(released):
     assert '"datePublished":"' + released.release_date() + '"' in en
     files = {f"docs/{p.relative_to(d).as_posix()}": p.read_bytes() for p in d.rglob("*") if p.is_file()}
     assert released.docs_problems(files) == []
+    # BACKLOG 41: no draft banner, and a correct French label
+    assert "Ontology specification, version 0.1.0" in en and "Spécification de l'ontologie, version 0.1.0" in fr
+    for page in (en, fr):
+        assert "Specification Draft" not in page and "Derni&egrave; re" not in page and "Derniè re" not in page
+    assert "Derni&egrave;re" in fr or "Dernière" in fr
     assert (d / "ontology.ttl").read_bytes() == released.store.read_bytes("releases/0.1.0/ontology/core.ttl")
 
 
