@@ -2,8 +2,9 @@
 # Runs INSIDE the fresh macOS VM (no Java, no developer tools, no Homebrew). Installs the release from the shared
 # folder and completes the normal journey with the packaged app only. Prints one JSON line per step.
 #   guest-journey.sh              install and journey (this VM image has Gatekeeper turned off)
-#   guest-journey.sh --gatekeeper turn Gatekeeper on in this throwaway VM, treat the zip as downloaded from the
-#                                 internet, and require macOS to accept the app as notarized before going on
+#   guest-journey.sh --gatekeeper needs Gatekeeper on and set to "App Store & Known Developers" (Apple's default; the
+#                                 owner sets it in the VM window). Treats the zip as downloaded from the internet,
+#                                 and requires macOS to accept the app as notarized before going on
 set -u
 GK=0; [[ "${1:-}" == "--gatekeeper" ]] && GK=1
 SHARE="/Volumes/My Shared Files/share"
@@ -23,9 +24,17 @@ if [[ -x /opt/homebrew/bin/brew ]]; then say no-homebrew false "brew present"; e
 
 ZIP="$(ls "$SHARE"/OntologyBuilder-*-arm64.zip | head -1)"
 if [[ $GK == 1 ]]; then
-  echo admin | sudo -S -p '' spctl --global-enable >/dev/null 2>&1  # the image's documented default login
-  st="$(spctl --status 2>&1)"
-  if [[ "$st" == "assessments enabled" ]]; then say gatekeeper-on true "$st"; else say gatekeeper-on false "$st"; exit 1; fi
+  st="$(spctl --status --verbose 2>&1 | tr '\n' ' ')"
+  case "$st" in
+    "assessments enabled developer id enabled"*) say gatekeeper-on true "$st" ;;
+    *) say gatekeeper-on false "$st"; exit 1 ;;
+  esac
+  CONTROL="$(ls "$SHARE"/control/*.zip 2>/dev/null | head -1)"
+  if [[ -n "$CONTROL" ]]; then  # a build that is not notarized must be refused under these same settings
+    mkdir -p "$W/control" && ditto -x -k "$CONTROL" "$W/control"
+    c="$(spctl --assess --type execute -vv "$W/control/OntologyBuilder.app" 2>&1 | tr '\n' ' ')"
+    if [[ "$c" == *": rejected "* && "$c" == *"source=Unnotarized Developer ID"* ]]; then say control-refused true "$c"; else say control-refused false "$c"; exit 1; fi
+  fi
 fi
 t0=$(date +%s)
 if [[ -d "$APP" ]]; then rm -rf "${APP:?}"; fi
@@ -55,6 +64,24 @@ else
   say gatekeeper-not-tested true "this VM has Gatekeeper off ($(spctl --status 2>&1)); use --gatekeeper on a notarized build"
 fi
 
+launch() {
+  t0=$(date +%s)
+  SMOKE_OUT="$W/smoke.json"
+  [[ -f "$SMOKE_OUT" ]] && rm -f "${SMOKE_OUT:?}"
+  if [[ $GK == 1 ]]; then  # someone clicks Open in the VM window; never wait for ever
+    /usr/bin/open -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
+    for _ in $(seq 1 150); do [[ -s "$SMOKE_OUT" ]] && break; sleep 2; done
+    [[ -s "$SMOKE_OUT" ]] || echo "no result in 5 min: macOS may be waiting for someone to click Open" >> "$W/open.err"
+  else
+    /usr/bin/open -W -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
+  fi
+  if [[ -f "$SMOKE_OUT" ]] && grep -q '"ok": true' "$SMOKE_OUT"; then
+    say app-launch true "first launch and screen smoke in the GUI session in $(( $(date +%s) - t0 )) s"
+  else
+    say app-launch false "open rc=$rc $(cat "$W/open.err" 2>/dev/null) $(head -c 600 "$SMOKE_OUT" 2>/dev/null)"
+  fi
+}
+[[ $GK == 1 ]] && launch
 HELPER="$APP/Contents/Resources/obai-owner-key"
 out="$("$HELPER" 2>&1)"; if printf '%s' "$out" | grep -q usage; then say owner-key-helper-loads true "minos $(otool -l "$HELPER" 2>/dev/null | awk '/minos/{print $2; exit}') (no Secure Enclave in a VM: loads only)"; else say owner-key-helper-loads false "$out"; fi
 t0=$(date +%s)
@@ -87,21 +114,7 @@ fi
   && cmp -s "$W/demo-project/ontology/core.ttl" "$W/restored/ontology/core.ttl"; rc=$?
 say backup-restore "$(tf $rc)" "restored project rebuilds identical Turtle"
 
-t0=$(date +%s)
-SMOKE_OUT="$W/smoke.json"
-[[ -f "$SMOKE_OUT" ]] && rm -f "${SMOKE_OUT:?}"
-if [[ $GK == 1 ]]; then  # macOS may wait for someone to click Open on a downloaded app: never wait for ever
-  /usr/bin/open -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
-  for _ in $(seq 1 60); do [[ -s "$SMOKE_OUT" ]] && break; sleep 2; done
-  [[ -s "$SMOKE_OUT" ]] || echo "no result in 120 s: macOS may be waiting for someone to click Open" >> "$W/open.err"
-else
-  /usr/bin/open -W -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
-fi
-if [[ -f "$SMOKE_OUT" ]] && grep -q '"ok": true' "$SMOKE_OUT"; then
-  say app-launch true "first launch and screen smoke in the GUI session in $(( $(date +%s) - t0 )) s"
-else
-  say app-launch false "open rc=$rc $(cat "$W/open.err" 2>/dev/null) $(head -c 600 "$SMOKE_OUT" 2>/dev/null)"
-fi
+[[ $GK == 1 ]] || launch
 sleep 2
 if pgrep -f "OntologyBuilder.app/Contents/Resources/obai-engine" >/dev/null; then
   say no-orphan-engine false "an engine process is still running"

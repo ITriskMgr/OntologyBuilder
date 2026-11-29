@@ -26,6 +26,10 @@ ID="$(codesign -dv --verbose=2 "$APP" 2>&1 | sed -n 's/^Authority=\(Developer ID
 [[ -n "$ID" ]] || stop "no Developer ID Application signature found on the app"
 security find-identity -v -p codesigning | grep -qF "\"$ID\"" || stop "the identity '$ID' is not in your Keychain"
 scripts/preflight-notarize.sh "$APP" || stop "the pre-flight found problems (listed above)"
+# Apple's own check (macOS 14 and later); it also finds the fault behind the 0.1.59 rejection
+command -v syspolicy_check >/dev/null || stop "syspolicy_check is missing (it comes with macOS 14 and later)"
+OUT="$(syspolicy_check notary-submission "$APP" 2>&1)" || { echo "$OUT"; stop "Apple's syspolicy_check found problems (above)"; }
+echo "   Apple's syspolicy_check: ready for the notary service"
 echo "   version $VERSION, signed by $ID"
 if [[ "$PROFILE" == "--check" ]]; then echo "READY TO NOTARIZE (nothing was sent)"; exit 0; fi
 
@@ -62,6 +66,7 @@ staple "$DMG"
 echo "== verify"
 xcrun stapler validate "$APP"
 xcrun stapler validate "$DMG"
+syspolicy_check distribution "$APP"
 spctl --assess --type execute -vv "$APP"
 spctl --assess --type open --context context:primary-signature -vv "$DMG"
 shasum -a 256 "$ZIP" "$DMG"

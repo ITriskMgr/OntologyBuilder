@@ -47,5 +47,5 @@ scripts/package-spike.sh         # unsigned .app with the frozen engine + packag
 scripts/package-app.sh           # signed release build (Developer ID, bundled Java/ROBOT/MiniLM), zip + dmg
 scripts/notarize.sh --check      # checks before notarization; sends nothing (agents may run this)
 scripts/notarize.sh PROFILE      # owner only: uploads to Apple and staples
-scripts/vm-install-test.sh       # fresh macOS 26 VM (tart) install + journey test; add --gatekeeper for a notarized build
+scripts/vm-install-test.sh       # fresh macOS 26 VM (tart) install + journey test; add --gatekeeper for a notarized build (opens the VM in a window; the owner sets Gatekeeper there)
 ```

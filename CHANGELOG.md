@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.61 — 2026-11-29 — Gatekeeper tested on a notarized build; Apple's own check before upload
+- **0.1.60 is notarized.** Apple accepted its app and its disk image on 2026-11-29, and both are stapled. This version changes only scripts and documents; no new app is built.
+- `scripts/vm-install-test.sh --gatekeeper` now opens the VM in a window and waits for the owner to choose "App Store & Known Developers", Apple's default, and to click Open if macOS asks. After `spctl --global-enable`, the VM allows only App Store apps and refuses every Developer ID app, notarized or not. No `spctl` option that was tried could change this on macOS 26. If the setting is not changed in time, the result is NOT RUN, never a pass (BACKLOG 64).
+- `OBAI_VM_CONTROL_ZIP` adds a control: an un-notarized build that must be refused under the same setting. The first launch now comes before any other program in the app is run, and must succeed.
+- Result on 2026-11-29: the un-notarized 0.1.59 is refused; 0.1.60, marked as downloaded, is accepted ("Notarized Developer ID"), opens, and passes the whole journey (20 steps).
+- `scripts/notarize.sh` also runs Apple's `syspolicy_check`: `notary-submission` before the upload (it refuses 0.1.59 and accepts 0.1.60), and `distribution` after stapling.
+
 ## 0.1.60 — 2026-11-29 — The Python framework is signed as a whole; every signature is checked before upload
 - Apple rejected the 0.1.59 zip when it was submitted for notarization. The likely cause, to be confirmed with Apple's log: the signature of the library inside the bundled `Python.framework` is not valid on its own. PyInstaller signs it as a single file, but in a framework the resources must be sealed too. `scripts/package-app.sh` now signs the framework as a whole (BACKLOG 66).
 - `scripts/preflight-notarize.sh`, which `scripts/notarize.sh` runs before uploading, now verifies each program's signature on its own and refuses `get-task-allow`. As a control, it fails on the rejected 0.1.59 app and names the library. Verifying the whole app did not find this.
