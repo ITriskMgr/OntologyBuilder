@@ -28,6 +28,54 @@ CONTENT_TYPES = {"text/html": "html", "application/xhtml+xml": "html", "text/pla
 EXT = {"html": ".html", "txt": ".txt", "md": ".md", "csv": ".csv", "pdf": ".pdf", "docx": ".docx", "xlsx": ".xlsx"}
 
 
+def _public_ip(addr: str) -> bool:
+    """A public internet address. An IPv4 address written as IPv6 (::ffff:127.0.0.1) is judged as IPv4."""
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+def _resolve_public(host: str, port: int) -> list[str]:
+    """Every address the name resolves to; refused unless all of them are public."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        raise ObaiError("unavailable_provider", f"cannot resolve {host}: {e}") from None
+    addrs = list(dict.fromkeys(i[4][0] for i in infos))
+    if not addrs or not all(_public_ip(a) for a in addrs):
+        raise ObaiError("policy_denied", f"{host} resolves to a non-public address; refused")
+    return addrs
+
+
+def _url_client():
+    """An HTTP client that connects only to the addresses it has just checked: each connection resolves the name
+    once, refuses a non-public answer and connects to that address itself, so a second DNS answer is never used
+    (BACKLOG 50). TLS still checks the certificate against the host name. Environment proxies are not used: a
+    proxy would resolve the name again, out of reach of this check."""
+    import httpcore
+    import httpx
+
+    class CheckedBackend(httpcore.SyncBackend):
+        def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+            last = None
+            for addr in _resolve_public(host, port):
+                try:
+                    return super().connect_tcp(addr, port, timeout, local_address, socket_options)
+                except (httpcore.ConnectError, httpcore.ConnectTimeout) as e:
+                    last = e
+            raise last
+
+        def connect_unix_socket(self, *args, **kwargs):
+            raise ObaiError("policy_denied", "URL sources are fetched over TCP only")
+
+    class CheckedTransport(httpx.HTTPTransport):
+        def __init__(self):
+            super().__init__()
+            self._pool = httpcore.ConnectionPool(ssl_context=httpx.create_ssl_context(),
+                                                 network_backend=CheckedBackend())
+    return httpx.Client(transport=CheckedTransport(), trust_env=False)
+
+
 def _next_sid(rows: list[dict]) -> str:
     nums = [int(r["source_id"].split("-")[1]) for r in rows if r["source_id"].startswith("SRC-")]
     return f"SRC-{(max(nums) + 1 if nums else 1):03d}"
@@ -164,29 +212,31 @@ class CorpusMixin:
             raise ObaiError("policy_denied", f"only http(s) URLs may be fetched: {url}")
         if self.config().get("allow_local_urls"):
             return
-        try:
-            infos = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80))
-        except socket.gaierror as e:
-            raise ObaiError("unavailable_provider", f"cannot resolve {u.hostname}: {e}") from None
-        for info in infos:
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                raise ObaiError("policy_denied", f"{u.hostname} resolves to a non-public address; refused")
+        _resolve_public(u.hostname, u.port or (443 if u.scheme == "https" else 80))
 
     def _check_peer(self, resp) -> None:
-        """The address actually connected to (DNS can answer differently between the check and the connect)."""
+        """Second line of defence: the address actually connected to (the client already connects to checked ones)."""
         if self.config().get("allow_local_urls"):
             return
         stream = resp.extensions.get("network_stream")
         addr = stream.get_extra_info("server_addr") if stream is not None else None
         if not addr:
             raise ObaiError("policy_denied", "could not confirm the address connected to; refused")
-        ip = ipaddress.ip_address(addr[0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-            raise ObaiError("policy_denied", f"connected to a non-public address ({ip}); refused")
+        if not _public_ip(addr[0]):
+            raise ObaiError("policy_denied", f"connected to a non-public address ({addr[0]}); refused")
 
     def _fetch(self, url: str) -> tuple[bytes, str, str]:
         """GET with redirect revalidation, robots.txt, size cap and content-type allowlist."""
+        import httpx
+        # allow_local_urls (tests and local servers) skips the address checks
+        with httpx.Client(trust_env=False) if self.config().get("allow_local_urls") else _url_client() as client:
+            try:
+                return self._fetch_with(client, url)
+            except httpx.HTTPError as e:  # refused, timed out, bad certificate: the source is inaccessible
+                raise ObaiError("unavailable_provider", f"cannot fetch {url}: {type(e).__name__}: "
+                                                        f"{str(e)[:200]}") from None
+
+    def _fetch_with(self, client, url: str) -> tuple[bytes, str, str]:
         import httpx
         current = url
         for _hop in range(6):
@@ -194,8 +244,8 @@ class CorpusMixin:
             u = urllib.parse.urlsplit(current)
             robots = urllib.robotparser.RobotFileParser()
             try:
-                with httpx.stream("GET", f"{u.scheme}://{u.netloc}/robots.txt", headers={"User-Agent": USER_AGENT},
-                                  timeout=10, follow_redirects=False) as r:
+                with client.stream("GET", f"{u.scheme}://{u.netloc}/robots.txt", headers={"User-Agent": USER_AGENT},
+                                   timeout=10, follow_redirects=False) as r:
                     self._check_peer(r)
                     body = r.read()[:512 * 1024].decode("utf-8", "replace") if r.status_code == 200 else ""
                 robots.parse(body.splitlines())
@@ -203,8 +253,8 @@ class CorpusMixin:
                 robots.parse([])
             if not robots.can_fetch(USER_AGENT, current):
                 raise ObaiError("policy_denied", f"robots.txt disallows {current}")
-            with httpx.stream("GET", current, headers={"User-Agent": USER_AGENT}, timeout=20,
-                              follow_redirects=False) as resp:
+            with client.stream("GET", current, headers={"User-Agent": USER_AGENT}, timeout=20,
+                               follow_redirects=False) as resp:
                 self._check_peer(resp)
                 if resp.status_code in (301, 302, 303, 307, 308):
                     current = urllib.parse.urljoin(current, resp.headers.get("location", ""))

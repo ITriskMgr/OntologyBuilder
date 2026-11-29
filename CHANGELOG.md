@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.40 — 2026-11-29 — URL sources connect only to a checked address
+- URL sources: each connection resolves the host name once, refuses a non-public answer and connects to that address itself. A name that changes its answer after the check (DNS rebinding) can no longer make a request reach a private address; before, one GET could, and only its response was refused (BACKLOG 50). TLS still checks the certificate against the host name. The check on the connected address stays as a second line of defence.
+- The check now also refuses shared addresses (100.64.0.0/10), IPv4 addresses written as IPv6 (`::ffff:127.0.0.1`), and names with even one non-public address. If a checked address does not answer, the next one is tried.
+- URL fetching no longer uses proxies set in the environment: a proxy would resolve the name again, out of reach of the check.
+- A URL whose server refuses the connection, times out or has a bad certificate is recorded as `inaccessible`; before, the error stopped the command.
+- Tests: `tests/test_corpus.py` (14 new cases, replacing 1): a rebinding name sends no request, connections use the checked addresses and never the name, no proxy, refused addresses, and an unreachable URL.
+
 ## 0.1.39 — 2026-11-29 — An error body under HTTP 200 counts as unanswered
 - An OpenAI-style server (oMLX, Ollama, LM Studio, OpenAI) that answers HTTP 200 with an `error` body and no answer is now recorded as unanswered, like a 5xx, with the server's own message. Before, it was recorded as a schema error, and repeated errors did not stop the run. After 5 such passages in a row the run stops as `interrupted`, and a resume retries them (BACKLOG 55).
 - Only how the failure is recorded changes, and so when a run stops. The two attempts and the text sent, including the retry text, are the same, and an error followed by a good answer still succeeds.

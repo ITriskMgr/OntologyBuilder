@@ -111,8 +111,10 @@ def test_not_retained_source_keeps_no_text_but_still_resolves(tmp_path, corpus):
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     routes = {}
+    hits: list = []
 
     def do_GET(self):
+        _Handler.hits.append(self.path)
         route = self.routes.get(self.path)
         if route is None:
             self.send_response(404)
@@ -180,9 +182,95 @@ def test_url_without_retention_keeps_no_snapshot(tmp_path, server):
         svc._blocks(r["source"], 1)  # not retained and not re-fetchable offline
 
 
-def test_dns_rebinding_is_caught_at_the_connection(tmp_path, server, monkeypatch):
-    """The name check passes (as a rebinding DNS answer would), but the connection lands on 127.0.0.1."""
+def _dns(monkeypatch, *answers):
+    """Replace DNS for test names only: one list of addresses per lookup, the last one repeating."""
+    import socket
+    real, left = socket.getaddrinfo, [list(a) for a in answers]
+
+    def fake(host, port, *args, **kw):
+        if not str(host).endswith(".example"):
+            return real(host, port, *args, **kw)
+        addrs = left.pop(0) if len(left) > 1 else left[0]
+        return [(socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in addrs]
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+
+
+def test_a_rebinding_name_never_sends_a_request_to_a_private_address(tmp_path, server, monkeypatch):
+    """BACKLOG 50: the name check sees a public address, then the name answers 127.0.0.1 (the test server)."""
     svc = project(tmp_path)  # allow_local_urls not set
-    monkeypatch.setattr(type(svc), "_check_host", lambda self, url: None)
-    r = svc.register_url(server + "/page.html", title="x", rights="reusable", request_id="x")
-    assert r["status"] == "inaccessible" and "non-public address (127.0.0.1)" in r["detail"]
+    _Handler.hits.clear()
+    _dns(monkeypatch, ["93.184.215.14"], ["127.0.0.1"])
+    r = svc.register_url(f"http://rebind.example:{server.rsplit(':', 1)[1]}/page.html", title="x", rights="reusable",
+                         request_id="x")
+    assert r["status"] == "inaccessible" and "non-public" in r["detail"]
+    assert _Handler.hits == []
+
+
+def test_the_connection_uses_the_checked_address_and_tries_the_next_one(monkeypatch):
+    import httpcore
+
+    from obai import corpus
+    dialled = []
+
+    def connect(self, host, port, *args, **kw):
+        dialled.append((host, port))
+        raise httpcore.ConnectError("refused")
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect)
+    _dns(monkeypatch, ["93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c"])
+    import httpx
+    with corpus._url_client() as client, pytest.raises(httpx.ConnectError):
+        client.get("https://pinned.example/page")
+    assert dialled == [("93.184.215.14", 443), ("2606:2800:21f:cb07:6820:80da:af6b:8b2c", 443)]  # never the name
+
+
+def test_environment_proxies_are_not_used(monkeypatch):
+    import httpcore
+
+    from obai import corpus
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    dialled = []
+
+    def connect(self, host, port, *args, **kw):
+        dialled.append(host)
+        raise httpcore.ConnectError("refused")
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect)
+    _dns(monkeypatch, ["93.184.215.14"])
+    import httpx
+    with corpus._url_client() as client, pytest.raises(httpx.ConnectError):
+        client.get("http://pinned.example/page")
+    assert dialled == ["93.184.215.14"]
+
+
+@pytest.mark.parametrize("addrs", [["127.0.0.1"], ["10.1.2.3"], ["169.254.169.254"], ["100.64.0.1"], ["224.0.0.1"],
+                                   ["::1"], ["fe80::1%en0"], ["::ffff:127.0.0.1"], ["0.0.0.0"],
+                                   ["93.184.215.14", "127.0.0.1"]])
+def test_non_public_or_mixed_answers_are_refused(monkeypatch, addrs):
+    from obai import corpus
+    _dns(monkeypatch, addrs)
+    with pytest.raises(ObaiError) as e:
+        corpus._resolve_public("name.example", 443)
+    assert e.value.code == "policy_denied"
+
+
+def test_the_connected_address_is_checked_too(tmp_path):
+    """Second line of defence, kept from the 2026-11-27 review."""
+    class Stream:
+        def get_extra_info(self, _name):
+            return ("127.0.0.1", 80)
+
+    class Resp:
+        extensions = {"network_stream": Stream()}
+    svc = project(tmp_path)
+    with pytest.raises(ObaiError) as e:
+        svc._check_peer(Resp())
+    assert "non-public address (127.0.0.1)" in e.value.message
+
+
+def test_an_unreachable_url_is_recorded_as_inaccessible(tmp_path):
+    import socket
+    with socket.socket() as s:  # a port nothing listens on
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    svc = project(tmp_path, allow_local_urls=True)
+    r = svc.register_url(f"http://127.0.0.1:{port}/x.html", title="x", rights="reusable", request_id="x")
+    assert r["status"] == "inaccessible" and "ConnectError" in r["detail"]
