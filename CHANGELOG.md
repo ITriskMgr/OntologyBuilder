@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.55 — 2026-11-29 — The use of a paid-run authorization is recorded in the project
+- Before a paid run sends anything, its authorization is recorded in a tracked file, `runs/claims/EV-nnnn.yaml` (BACKLOG 34). Deleting `private/run-cache/`, or copying the project without it, no longer makes an authorization usable again.
+- If a run's private state is missing, its authorization is refused, because its spending is unknown. A claimed run ID is never reused. Runs started before this version are still recognised by their private state.
+- The claim is a normal write: a paid run is refused, before anything is sent, if files changed outside OntologyBuilder are waiting for review, if a claim is damaged, or if the expected revision is out of date.
+- Limit: a same-user process that accepts its own edit (`obai reconcile --accept`), or edits the spending in the private state, can still get around this. Set a spending limit on the provider account too.
+- Tests: `tests/test_run_hardening.py` (7 new cases).
+
 ## 0.1.54 — 2026-11-29 — A release stops when the inferred comparison cannot finish
 - Fixed (since 0.1.47): a release went ahead when the inferred comparison with its parent was not run, timed out or failed. A breaking change could be missed, and the bundle could depend on how fast the Mac was. The release is now blocked, as by the quality gate, and the message says how to allow more time. The app's quick comparison still does not run the reasoner.
 - Test: `tests/test_releases.py` (1 new).

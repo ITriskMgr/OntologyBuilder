@@ -285,3 +285,91 @@ def test_the_leak_scan_blocks_codes_and_copied_sentences_not_ordinary_words(tmp_
     with pytest.raises(ObaiError) as e:
         svc._leak_scan({"ontology/core.ttl": public.encode()})
     assert e.value.code == "leak_detected"
+
+
+# 0.1.55 (BACKLOG 34): the use of an authorization is recorded in the project, before anything is sent
+def _authorized(svc, prov, request_id):
+    """A new authorization each time (the shared helper's request ID would return the first one again)."""
+    from obai.testing import fixture_owner
+    return svc.authorize_run(svc.plan_run(prov, budget_usd=1.0), fixture_owner(svc), request_id=request_id)["event"]
+
+
+def _paid(svc, rid="one", **kw):
+    prov = P.Provider("claude", secrets=SECRETS)
+    ev = _authorized(svc, prov, f"auth-{rid}")
+    return ev, svc.start_run(prov, budget_usd=1.0, authorization=ev, request_id=rid, merge=False, **kw)
+
+
+def test_deleting_the_private_state_does_not_free_the_authorization(tmp_path, stub):
+    import shutil
+    svc = demo(tmp_path)
+    ev, first = _paid(svc)
+    claim = svc.store.read_yaml(f"runs/claims/{ev}.yaml")
+    assert claim["authorization"] == ev and claim["run"] == first["run"]
+    shutil.rmtree(svc.store.path("private/run-cache"))
+    sent, prov = len(Stub.bodies), P.Provider("claude", secrets=SECRETS)
+    with pytest.raises(ObaiError) as e:  # as another run
+        svc.start_run(prov, budget_usd=1.0, authorization=ev, request_id="two")
+    assert e.value.code == "policy_denied" and first["run"] in e.value.message
+    with pytest.raises(ObaiError) as e:  # as the same run, with its spending forgotten
+        svc.start_run(prov, budget_usd=1.0, authorization=ev, run_id=first["run"], request_id="three")
+    assert e.value.code == "policy_denied" and "spending is unknown" in e.value.message
+    assert len(Stub.bodies) == sent
+    ev2, second = _paid(svc, "four")
+    assert ev2 != ev and second["run"] != first["run"]  # a claimed run ID is never used again
+
+
+def test_a_copy_without_private_files_keeps_the_claim(tmp_path, stub):
+    import shutil
+
+    from obai.service import ApplicationService
+    svc = demo(tmp_path)
+    ev, first = _paid(svc)
+    copy = tmp_path / "copy"
+    shutil.copytree(svc.store.root, copy, ignore=shutil.ignore_patterns("run-cache", ".obai"))
+    sent = len(Stub.bodies)
+    with pytest.raises(ObaiError) as e:
+        ApplicationService(copy).start_run(P.Provider("claude", secrets=SECRETS), budget_usd=1.0, authorization=ev,
+                                           request_id="x")
+    assert e.value.code == "policy_denied" and first["run"] in e.value.message and len(Stub.bodies) == sent
+
+
+@pytest.mark.parametrize("damage", ["deleted", "edited", "unreadable"])
+def test_a_tampered_claim_stops_the_next_paid_run_before_anything_is_sent(tmp_path, stub, damage):
+    """Limit: a process that also accepts its own edit (obai reconcile) can still hide a claim."""
+    svc = demo(tmp_path)
+    ev, _first = _paid(svc)
+    prov = P.Provider("claude", secrets=SECRETS)
+    ev2 = _authorized(svc, prov, "auth-next")
+    f = svc.store.path(f"runs/claims/{ev}.yaml")
+    if damage == "deleted":
+        f.unlink()
+    else:
+        f.write_text(f.read_text().replace("RUN-", "RUN-9") if damage == "edited" else "- not a claim\n")
+    sent = len(Stub.bodies)
+    with pytest.raises(ObaiError) as e:
+        svc.start_run(prov, budget_usd=1.0, authorization=ev2, request_id="next")
+    assert e.value.code in ("conflict", "policy_denied") and len(Stub.bodies) == sent
+    assert not svc.store.exists(f"runs/claims/{ev2}.yaml")  # the new authorization was not used up
+
+
+def test_a_paid_run_still_merges_with_an_expected_revision_and_a_stale_one_sends_nothing(tmp_path, stub):
+    svc = demo(tmp_path)
+    prov = P.Provider("claude", secrets=SECRETS)
+    ev, _ = authorize(svc, prov, 1.0)
+    sent = len(Stub.bodies)
+    with pytest.raises(ObaiError) as e:
+        svc.start_run(prov, budget_usd=1.0, authorization=ev, request_id="old",
+                      expected_revision=svc.store.revision() - 1)
+    assert e.value.code == "stale_revision" and len(Stub.bodies) == sent and svc._authorization_used_by(ev) is None
+    res = svc.start_run(prov, budget_usd=1.0, authorization=ev, request_id="new",
+                        expected_revision=svc.store.revision())
+    assert res["status"] == "merged"
+
+
+def test_an_authorization_used_before_0_1_55_stays_used(tmp_path, stub):
+    svc = demo(tmp_path)
+    ev, first = _paid(svc)
+    svc.store.path(f"runs/claims/{ev}.yaml").unlink()
+    svc.reconcile(request_id="as-before")  # only the private state names it, as in an older project
+    assert svc._authorization_used_by(ev) == first["run"]

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 import yaml
@@ -28,6 +29,7 @@ from .provider import load_prompt
 from .util import ObaiError, digest, pretty_json, sha256_bytes
 
 REPO = Path(__file__).resolve().parents[2]
+CLAIMS = "runs/claims"  # tracked: one file per paid-run authorization, written before anything is sent
 MAX_TRANSIENT_IN_A_ROW = 5  # this many unanswered calls in a row (offline, asleep) stops the run; resume it later
 
 
@@ -123,6 +125,7 @@ class RunsMixin:
             if d.is_dir():
                 nums += [int(p.stem.split("-")[1]) for p in d.iterdir() if p.stem.startswith("RUN-")
                          and p.stem.split("-")[1].isdigit()]
+        nums += [int(c["run"].split("-")[1]) for c in self._claims().values()]  # never reuse a claimed run's ID
         return f"RUN-{(max(nums) + 1 if nums else 1):04d}"
 
     def start_run(self, provider, *, prompt_version: str = "term-extraction@1", budget_usd: float | None = None,
@@ -147,10 +150,16 @@ class RunsMixin:
             if used_by and used_by != run_id:
                 raise ObaiError("policy_denied", f"authorization {authorization} was already used by {used_by}; each "
                                                  "authorization covers one run (resume that run, or authorize a new one)")
+            if used_by and not (self.store.path(self._run_dir(used_by)) / "state.json").exists():
+                raise ObaiError("policy_denied", f"{used_by} used authorization {authorization}, but its private state is "
+                                                 "missing, so its spending is unknown; authorize a new run")
         prompt_text, _ = self.prompt(prompt_version)
         rid = run_id or self._new_run_id()
+        if plan["price"] is not None and expected_revision is not None and \
+                int(expected_revision) != self.store.revision():
+            raise ObaiError("stale_revision", f"expected project revision {expected_revision}, found "
+                                              f"{self.store.revision()}; nothing was sent")
         cache = self.store.path(self._run_dir(rid))
-        cache.mkdir(parents=True, exist_ok=True)
         state_p = cache / "state.json"
         state = json.loads(state_p.read_text()) if state_p.exists() else {
             "run": rid, "plan_digest": plan["plan_digest"], "status": "running", "spent_usd": 0.0, "failures": [],
@@ -161,12 +170,16 @@ class RunsMixin:
             state["authorizations"] = sorted({*state.get("authorizations", []), *([state["authorization"]]
                                               if state.get("authorization") else [])})
             state["authorization"] = authorization
-        state_p.write_text(json.dumps(state, sort_keys=True))  # claims the authorization for this run
         if state["plan_digest"] != plan["plan_digest"]:
             raise ObaiError("conflict", f"{rid} was planned differently (sources, provider or prompt changed); "
                                         "start a new run")
         if state["status"] == "merged":
             return {"run": rid, "status": "merged", "note": "already merged; nothing to do"}
+        cache.mkdir(parents=True, exist_ok=True)
+        if plan["price"] is not None and self._claim(authorization, rid, plan["plan_digest"]) \
+                and expected_revision is not None:
+            expected_revision = int(expected_revision) + 1  # the claim is our own write
+        state_p.write_text(json.dumps(state, sort_keys=True))
         state["status"] = "running"
         state.pop("stop_detail", None)
         if state["failures"]:  # a resume retries the failed passages: the log restarts with this attempt
@@ -256,7 +269,38 @@ class RunsMixin:
             record_used(provider.id)
         return {**summary, **res, "status": "merged"}
 
+    def _claims(self) -> dict[str, dict]:
+        out = {}
+        for rel in self.store.list(CLAIMS, ".yaml"):
+            c = self.store.read_yaml(rel)
+            if not isinstance(c, dict) or not re.fullmatch(r"RUN-\d+", str(c.get("run"))) \
+                    or Path(rel).stem != c.get("authorization"):
+                raise ObaiError("policy_denied", f"{rel} is damaged: the use of a paid-run authorization cannot be "
+                                                 "checked; restore the file")
+            out[c["authorization"]] = c
+        return out
+
+    def _claim(self, event_id: str, rid: str, plan_digest: str) -> bool:
+        """Record in the project, before anything is sent, that this run uses the authorization (BACKLOG 34).
+        Like every write, it is refused while files edited outside OntologyBuilder are waiting for review."""
+        if event_id in self._claims():
+            if self.store.external_changes():
+                raise ObaiError("conflict", "project files changed outside OntologyBuilder; review them (obai reconcile) "
+                                            "before a paid run")
+            return False
+
+        def fn(tx):
+            tx.write_yaml(f"{CLAIMS}/{event_id}.yaml", {"authorization": event_id, "run": rid,
+                                                        "plan_digest": plan_digest})
+            return {"authorization": event_id, "run": rid}
+        self.mutate("run.claim", f"claim-{event_id}-{rid}-{self.store.revision()}", None, fn)
+        return True
+
     def _authorization_used_by(self, event_id: str) -> str | None:
+        claim = self._claims().get(event_id)
+        if claim:
+            return claim["run"]
+        # runs started before 0.1.55 have no claim: only their private state names the authorization
         cache = self.store.path("private/run-cache")
         for d in sorted(cache.iterdir()) if cache.is_dir() else []:
             st = d / "state.json"
