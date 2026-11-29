@@ -39,13 +39,14 @@ def build_demo(root: Path, *, approve: bool = True, fixture: bool = True, src_di
     svc.set_publication_metadata(read("inputs/publication.yaml"), request_id="t-publication")
     svc.run_extraction(RecordedProvider(DEMO / "recordings/term-extraction@1.json"), request_id="t-extract")
     if approve:
-        from obai.testing import accept_requirements
+        from obai.testing import accept_requirements, accept_safeguards
         owner = fixture_owner(svc)
         accept_requirements(svc, owner)
         d = svc.design_revisions()[-1]
         svc.approve_design(d["design"], d["revision"], d["digest"], owner, rationale="t", request_id="t-ad")
         v = svc.group_view("terms/core")
         svc.approve_group("terms/core", v["members"], v["design"]["digest"], owner, rationale="t", request_id="t-ag")
+        accept_safeguards(svc, owner)
     return svc
 
 

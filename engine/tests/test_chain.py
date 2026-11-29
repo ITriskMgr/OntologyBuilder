@@ -4,7 +4,7 @@ import shutil
 import pytest
 import yaml
 from conftest import build_demo
-from softkey import SoftKey, approve_group, sign_flow
+from softkey import SoftKey, approve_group, sign_flow, sign_safeguards
 
 from obai.ownerkey import fingerprint
 from obai.service import ApplicationService
@@ -52,6 +52,7 @@ def test_inserted_earlier_enrolment_breaks_the_chain(tmp_path):
 
 def test_truncation_after_a_release_blocks_the_next_release(tmp_path):
     svc, key = _signed(tmp_path)
+    sign_safeguards(svc, key)
     svc.prepare_release()
     svc.revise_proposal("P-0003", {"labels": {"fr": "déclare comme dépendance"}}, request_id="r")
     approve_group(svc, key, "g2")
@@ -99,7 +100,8 @@ def test_stale_prev_is_a_conflict_not_a_silent_success(tmp_path):
 
 
 def test_draft_oracle_edit_does_not_change_checks_or_release(tmp_path):
-    svc, _ = _signed(tmp_path)
+    svc, key = _signed(tmp_path)
+    sign_safeguards(svc, key)
     svc.build()
     before = svc.check()
     c = svc.accepted_cqs()[0]

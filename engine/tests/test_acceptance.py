@@ -170,7 +170,8 @@ def test_agent_cannot_approve_through_the_cli(tmp_path, obai_cmd, clean_env):
     before, events_before = svc.store.revision(), len(svc.events())
     env = dict(clean_env, OBAI_OWNER="1", OBAI_OWNER_MODE="1", OBAI_REVIEWER="Project owner", USER="Project owner")
     for args in (["design", "approve", "ODS-001"], ["design", "approve", "ODS-001", "--rationale", "owner"],
-                 ["review", "approve", "terms/core"], ["review", "approve", "terms/core", "--rationale", "owner"]):
+                 ["review", "approve", "terms/core"], ["review", "approve", "terms/core", "--rationale", "owner"],
+                 ["safeguards", "sign"], ["safeguards", "sign", "--rationale", "owner"]):
         r = _no_tty_run(obai_cmd, args, env, svc.store.root)
         assert r.returncode == 2, (args, r.stdout, r.stderr)
         assert json.loads(r.stderr)["error"] == "policy_denied", (args, r.stderr)
@@ -271,6 +272,14 @@ def test_interactive_terminal_owner_signs_with_the_owner_key(tmp_path, obai_cmd,
     v = ApplicationService(svc.store.root).group_view("terms/core")
     ok2 = _pty_approve(base + ["review", "approve", "terms/core"], v["approval_digest"][:8], env)
     assert ok2["code"] == 0, ok2["out"]
+    sg = ApplicationService(svc.store.root).safeguards_status()
+    with pytest.raises(ObaiError) as e:
+        ApplicationService(svc.store.root).prepare_release()
+    assert e.value.code == "policy_denied" and "obai safeguards sign" in e.value.message
+    ok3 = _pty_approve(base + ["safeguards", "sign"], sg["digest"][:8], env)
+    assert ok3["code"] == 0, ok3["out"]
+    for shown in ("SRC-002@1", "Background note", "confidential=yes", "send-to=local", "publish=no"):
+        assert shown in ok3["out"], shown  # the whole rights table is shown, not only a digest
     svc2 = ApplicationService(svc.store.root)
     approvals = [e for e in svc2.events() if e["type"] != "owner.enroll"]
     assert {e["reviewer"]["authority"] for e in approvals} == {"owner-key-signed"}

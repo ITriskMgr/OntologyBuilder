@@ -66,6 +66,12 @@ if [[ $MODE == scripted ]]; then
 else
   ob review approve terms/core
 fi
+step "7b. Owner signs the source rights, quality rules and migration notes (needed before a release)"
+if [[ $MODE == scripted ]]; then
+  "${FIX[@]}" --project "$OUT" accept-safeguards
+else
+  ob safeguards sign
+fi
 step "8. An unapproved change: propose a new French label for declaresDependency"
 ob --request-id demo-revise proposal revise P-0003 --label "fr=déclare comme dépendance"
 step "9. Build, check and prepare the local release bundle"

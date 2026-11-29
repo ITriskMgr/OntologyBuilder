@@ -79,6 +79,8 @@ def _decide(args, svc, kind: str, summary: str, confirm: str, reason: str, **par
     if kind == "publish":
         return svc.authorize_publication(params["version"], params["destination"], params.get("tag", False),
                                          signature=sig, prev=st["prev"], **w)
+    if kind == "safeguards":
+        return svc.accept_safeguards(params["digest"], signature=sig, prev=st["prev"], rationale=why, **w)
     return svc.approve_group(params["group"], params["members"], params["design_digest"], signature=sig,
                              prev=st["prev"], rationale=why, **w)
 
@@ -360,6 +362,44 @@ def cmd_version(args):
     if args.action == "show":
         return {"version": svc.config()["version"], "releases": svc.releases()}
     return svc.set_version(args.value, **_w(args, svc))
+
+
+def _print_safeguards(st: dict) -> str:
+    """Everything the signature covers, with what changed marked; text from files is made printable."""
+    def clean(v) -> str:
+        return "".join(c if c.isprintable() else "?" for c in str(v))[:80]
+    mark = {c["item"]: c for p in st["parts"].values() for c in p["changes"]}
+    lines = [f"Since your signature in {st['event']}:" if st["event"] else "Never signed on this project."]
+    lines.append(f"Source rights ({st['parts']['rights']['items']}):")
+    for sid, r in st["state"]["rights"].items():
+        m = mark.get(sid)
+        flag = f"  <- {m['change']}" + (f" ({', '.join(m['fields'])})" if m["fields"] else "") if m and st["event"] else ""
+        lines.append(f"  {clean(sid)}  {clean(r['title'])}  [{r['sha256'][:8]}]  rights={clean(r['rights'])} "
+                     f"confidential={clean(r['confidential'])} keep={clean(r['perm_retain'])} "
+                     f"quote={clean(r['perm_quote'])} send-to={clean(r['perm_transmit'])} "
+                     f"publish={clean(r['perm_redistribute'])}{flag}")
+    for part, title in (("shapes", "Quality rules"), ("notes", "Migration notes")):
+        lines.append(f"{title} ({st['parts'][part]['items']}):")
+        lines += [f"  {clean(p)}  [{h[:8]}]" + (f"  <- {mark[p]['change']}" if p in mark and st["event"] else "")
+                  for p, h in st["state"][part].items()]
+    lines += [f"  removed since the signature: {clean(c['item'])}" for c in mark.values() if c["change"] == "removed"]
+    return "\n".join(lines)
+
+
+def cmd_safeguards(args):
+    svc = _svc(args)
+    st = svc.safeguards_status()
+    if args.action == "show":
+        return st
+    if st["ok"]:
+        return {"safeguards": "nothing to sign: as signed, or empty", "event": st["event"]}
+    if svc.store.external_changes():  # the signature would be refused: say so before asking for it
+        raise ObaiError("conflict", "project files changed outside OntologyBuilder; review them first: obai reconcile, "
+                                    "then obai reconcile --accept")
+    return _decide(args, svc, "safeguards", "Sign the source rights, quality rules and migration notes as they are now\n"
+                   + _print_safeguards(st), st["digest"],
+                   f"sign the source rights, quality rules and migration notes of {svc.config()['name']}",
+                   digest=st["digest"])
 
 
 def cmd_reasoner_timeout(args):
@@ -798,6 +838,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["show", "set"])
     p.add_argument("value", nargs="?")
     p.set_defaults(fn=cmd_version)
+
+    p = sub.add_parser("safeguards", help="source rights, quality rules (shapes/) and migration notes: show what "
+                                          "changed since your signature, or sign them as they are (one signature)")
+    p.add_argument("action", choices=["show", "sign"])
+    p.add_argument("--rationale")
+    p.set_defaults(fn=cmd_safeguards)
 
     p = sub.add_parser("reasoner-timeout", help="show, or set, the seconds each reasoner check may take on this "
                                                 "project (default 120; OBAI_REASONER_TIMEOUT wins over it)")

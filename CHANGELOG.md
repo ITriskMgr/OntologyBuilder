@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.56 — 2026-11-29 — One owner signature for source rights, quality rules and migration notes
+- One owner signature (`safeguards.accept`, Touch ID or password) covers the project's source rights, its quality rules (`shapes/*.ttl`) and its migration notes, as they are at that moment (BACKLOG 18, 19, 31). Before, any process of the same user could edit these files and accept its own edit.
+- **What it covers.** For every acquired source revision: the SHA-256 of its content, its title, rights, confidential flag and permissions. For every rule and note: its SHA-256. New content or a new source never inherits rights signed for something else.
+- **When it is needed.** A cloud run and preparing a publication need the rights as signed; a release needs all three. A cloud run is refused before the owner is asked to authorize it, and again before anything is sent. The release check comes after the migration-note check, so one signature at the end is enough; a change during the release stops it. Local runs need none, nor does a part that is empty and was never signed.
+- **Existing projects:** nothing is trusted without a signature, so each project with sources needs one signature before its next cloud run, release or publication. This includes the benchmark workspace. Signing changes no plan, corpus digest or frozen benchmark file.
+- **How:** `obai safeguards show` and `obai safeguards sign`, or Quality → Safeguards in the app. Both show every source with its rights, every rule and note, and what changed since the last signature. Accept outside edits first (`obai reconcile`).
+- The signed content stays in the private event log and never goes into a release. Statements for existing decisions are byte-identical, so earlier signatures stay valid. The first such signature raises the project to schema 4, and 0.1.55 and earlier, including the packaged 0.1.33 app, then refuse to open it.
+- The demos, the fixture owner, the interactive demo and the app's approvals smoke include the new step. The fresh-Mac journey gets it through `demo.sh`, but has not been run.
+- Tests: `tests/test_safeguards.py` (20), and the affected tests, including signing at a real terminal prompt and through the app's API with a stand-in signer.
+
 ## 0.1.55 — 2026-11-29 — The use of a paid-run authorization is recorded in the project
 - Before a paid run sends anything, its authorization is recorded in a tracked file, `runs/claims/EV-nnnn.yaml` (BACKLOG 34). Deleting `private/run-cache/`, or copying the project without it, no longer makes an authorization usable again.
 - If a run's private state is missing, its authorization is refused, because its spending is unknown. A claimed run ID is never reused. Runs started before this version are still recognised by their private state.

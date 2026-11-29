@@ -9,6 +9,7 @@ projects, and release manifests carry a visible notice.
     python -m obai.testing --project DIR accept-requirements      (latest ORSD and every CQ)
     python -m obai.testing --project DIR approve-design ODS-001
     python -m obai.testing --project DIR approve-group terms/core
+    python -m obai.testing --project DIR accept-safeguards        (source rights, shapes/, migration notes)
 """
 from __future__ import annotations
 
@@ -45,6 +46,15 @@ def accept_requirements(svc: ApplicationService, owner: OwnerAuthority) -> list[
     return out
 
 
+def accept_safeguards(svc: ApplicationService, owner: OwnerAuthority) -> dict:
+    """Accept the current source rights, quality rules and migration notes (fixture projects only)."""
+    st = svc.safeguards_status()
+    if st["ok"]:
+        return {"safeguards": "already accepted", "event": st["event"]}
+    return svc.accept_safeguards(st["digest"], owner, rationale="Scripted fixture acceptance.",
+                                 request_id=f"fixture-safeguards-{svc.chain_head()['length']}-{st['digest'][:12]}")
+
+
 def fill_workbook(src: str, dst: str) -> None:
     """Test helper: a reviewer's filled-in review workbook (one comment row)."""
     import openpyxl
@@ -66,6 +76,7 @@ def main(argv=None) -> int:
     ap.add_argument("--project", required=True)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("accept-requirements")
+    sub.add_parser("accept-safeguards")
     d = sub.add_parser("approve-design")
     d.add_argument("design")
     g = sub.add_parser("approve-group")
@@ -80,6 +91,8 @@ def main(argv=None) -> int:
         owner = fixture_owner(svc)
         if args.cmd == "accept-requirements":
             res = accept_requirements(svc, owner)
+        elif args.cmd == "accept-safeguards":
+            res = accept_safeguards(svc, owner)
         elif args.cmd == "approve-design":
             cur = [x for x in svc.design_revisions() if x["design"] == args.design][-1]
             res = svc.approve_design(cur["design"], cur["revision"], cur["digest"], owner,

@@ -1,13 +1,53 @@
 // Quality, Publish.
 let qualityData: any = null;
 let traceData: any = null;
+let safeData: any = null;
+
+// Everything the owner's one signature covers, with what changed since the last one (BACKLOG 18, 19, 31).
+function safeguardsCard(): HTMLElement {
+  const c = card("quality.safeguards");
+  const s = safeData;
+  if (!s) return c;
+  c.append(el("p", { class: "muted" }, t("quality.safeguards_note")),
+    el("p", { id: "safeguards-state" }, el("span", { class: s.ok ? "ok" : "bad" },
+      s.ok ? (s.event ? `${t("quality.safeguards_ok")} (${s.event})` : t("quality.safeguards_empty"))
+        : s.event ? `${t("quality.safeguards_changed")} (${s.event})` : t("quality.safeguards_never"))));
+  const changes: Record<string, any> = {};
+  for (const p of ["rights", "shapes", "notes"]) for (const x of s.parts[p].changes) changes[x.item] = x;
+  const what = (item: string): string => {
+    const x = changes[item];
+    if (!x || !s.event) return "";
+    return `${t(`quality.safeguards_${x.change}`)}${x.fields.length ? ": " + x.fields.join(", ") : ""}`;
+  };
+  const rights = Object.entries(s.state.rights as Record<string, any>);
+  if (rights.length) c.append(el("h3", {}, t("quality.safeguards_rights")),
+    table(["sources.id", "quality.safeguards_source", "quality.safeguards_hash", "quality.safeguards_flags", "quality.safeguards_use", "quality.safeguards_diff"],
+      rights.map(([id, r]) => [id, r.title, mono(String(r.sha256).slice(0, 8)),
+        `${r.rights}${r.confidential === "yes" ? ` · ${t("quality.safeguards_confidential")}` : ""}`,
+        `${t("quality.safeguards_keep")}: ${r.perm_retain} · ${t("quality.safeguards_quote")}: ${r.perm_quote} · ${t("quality.safeguards_send")}: ${r.perm_transmit} · ${t("quality.safeguards_publish")}: ${r.perm_redistribute}`,
+        what(id)])));
+  const files = [...Object.entries(s.state.shapes), ...Object.entries(s.state.notes)];
+  if (files.length) c.append(el("h3", {}, t("quality.safeguards_files")),
+    table(["conflict.file", "quality.safeguards_hash", "quality.safeguards_diff"], files.map(([f, h]) => [f, mono(String(h).slice(0, 8)), what(f)])));
+  const gone = Object.values(changes).filter((x) => x.change === "removed").map((x) => x.item as string);
+  if (gone.length) c.append(el("p", { class: "warn" }, `${t("quality.safeguards_removed")}: ${gone.join(", ")}`));
+  if (!s.ok) c.append(el("div", { class: "actions" }, btn("btn.sign_safeguards", () => { void (async () => {
+    setError(null);
+    const r = await window.obai.acceptSafeguards({ digest: s.digest });
+    if (isErr(r)) setError(r); else setNotice(t("touchid.approved"));
+    await showScreen("quality", true);
+  })(); }, { primary: true, disabled: !canApprove(), id: "btn-sign-safeguards" })), approveHint() ?? "");
+  return c;
+}
 screenLoaders.quality = async () => {
   qualityData = proj ? await call("GET", "/api/quality") : null;
   traceData = proj ? await call("GET", "/api/trace") : null;
+  safeData = proj ? await call("GET", "/api/safeguards") : null;
 };
 screenRenderers.quality = () => {
   const main = $("screen");
   if (!proj) { main.append(needProject()!); return; }
+  main.append(safeguardsCard());
   const q = qualityData;
   const gate = q?.gate;
   const gc = card("quality.gate");

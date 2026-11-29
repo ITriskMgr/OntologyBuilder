@@ -7,7 +7,7 @@ from conftest import build_demo
 
 from obai.release import verify_bundle
 from obai.service import run_oracle
-from obai.testing import fixture_owner
+from obai.testing import accept_safeguards, fixture_owner
 from obai.util import ObaiError
 
 P3 = "https://example.org/ob/OB_0000003"
@@ -49,6 +49,11 @@ def test_part7_second_and_third_release(tmp_path):
     note = svc.store.path("docs/migrations/0.3.0.md")
     note.parent.mkdir(parents=True)
     note.write_text("# Migration to 0.3.0\n\n`declaresDependency` now accepts any artifact revision as its object.\n")
+    with pytest.raises(ObaiError) as e:  # BACKLOG 18: an agent could have written the note
+        svc.prepare_release()
+    assert e.value.code == "policy_denied" and "migration notes" in e.value.message
+    svc.reconcile(request_id="note")  # written outside OntologyBuilder
+    accept_safeguards(svc, fixture_owner(svc))
     r3 = svc.prepare_release()
     c3 = json.loads((Path(r3["path"]) / "compatibility.json").read_text())
     assert c3["classification"] == "breaking"

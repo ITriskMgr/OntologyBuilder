@@ -122,7 +122,7 @@ const GET_EXACT = new Set([
   "/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key",
   "/api/orsd", "/api/cqs", "/api/trace", "/api/quality", "/api/releases", "/api/imports",
   "/api/sources", "/api/providers", "/api/runs", "/api/prompts", "/api/reports/compare",
-  "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile", "/api/publication/metadata",
+  "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile", "/api/publication/metadata", "/api/safeguards",
 ]);
 const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork",
   "/api/runs/plan", "/api/providers/default", "/api/proposals/merge", "/api/reconcile", "/api/publication/metadata"]);
@@ -327,6 +327,13 @@ async function approveGroup(a: ObaiApproveGroupArgs): Promise<any> {
   // members: exactly what the screen displayed; the engine rebuilds the statement and rejects a stale view
   return ownerDecision("group", { group: a.group, members: a.members, design_digest: a.design_digest }, (sha) =>
     `OntologyBuilder: approve ${a.members.length} terms in ${a.group} (${sha.slice(0, 8)})`);
+}
+
+// One signature over the source rights, quality rules and migration notes exactly as the screen showed them.
+async function acceptSafeguards(a: { digest: string }): Promise<any> {
+  if (!a || !/^[0-9a-f]{64}$/.test(String(a.digest))) return { error: "invalid_request", message: "the digest shown is required" };
+  return ownerDecision("safeguards", { digest: a.digest }, (sha) =>
+    `OntologyBuilder: sign the source rights, quality rules and migration notes (${sha.slice(0, 8)})`);
 }
 
 async function acceptOrsd(a: { revision: number; digest: string }): Promise<any> {
@@ -642,6 +649,7 @@ function registerIpc(): void {
     return engineCall(method.toUpperCase(), p, method.toUpperCase() === "POST" ? (body ?? {}) : undefined);
   });
   ipcMain.handle("obai:approve-design", (_e, a) => approveDesign(a));
+  ipcMain.handle("obai:accept-safeguards", (_e, a) => acceptSafeguards(a));
   ipcMain.handle("obai:approve-group", (_e, a) => approveGroup(a));
   ipcMain.handle("obai:accept-orsd", (_e, a) => acceptOrsd(a));
   ipcMain.handle("obai:accept-cq", (_e, a) => acceptCq(a));
@@ -736,6 +744,9 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   if (!step("design_approved", await approveDesign({ design: d.design, revision: d.revision, digest: d.digest }))) return out;
   const v = await engineCall("GET", "/api/review/terms/core");
   if (!step("group_approved", await approveGroup({ group: "terms/core", members: v.members, design_digest: v.design.digest }))) return out;
+  // the owner's one signature over source rights, quality rules and migration notes, needed before a release
+  const sg = await engineCall("GET", "/api/safeguards");
+  if (!step("safeguards_signed", isErr(sg) ? sg : await acceptSafeguards({ digest: sg.digest }))) return out;
   // a release needs publication metadata (licence, creators); the renderer smoke saved it through the form
   const md = await engineCall("GET", "/api/publication/metadata");
   if (!isErr(md) && !md.metadata) {

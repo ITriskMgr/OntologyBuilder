@@ -49,7 +49,7 @@ def test_interactive_demo_end_to_end(tmp_path):
     _, status = os.waitpid(pid, 0)
     out = buf.decode("utf-8", "replace")
     assert os.waitstatus_to_exitcode(status) == 0, out[-3000:]
-    assert answered == 5  # enrol, ORSD, CQ, design, group
+    assert answered == 6  # enrol, ORSD, CQ, design, group, safeguards
     verify = subprocess.run([str(REPO / ".venv/bin/obai"), "--json", "release", "verify",
                              str(tmp_path / "demo-project/releases/0.1.0")], capture_output=True, text=True)
     rep = json.loads(verify.stdout)

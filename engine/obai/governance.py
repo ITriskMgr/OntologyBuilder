@@ -23,6 +23,7 @@ GENESIS = "genesis"
 ORSD_DIR = "requirements/orsd"
 CQ_DIR = "requirements/cq"
 ENROLL_AUTHORITY = "owner-key-enrollment"
+SCHEMA_4_EVENTS = {"safeguards.accept"}
 
 
 def _num(rel: str) -> int:
@@ -101,6 +102,8 @@ class GovernanceMixin:
             return {"import": e["import"], "rows": e["rows"]}
         if etype == "publication.authorize":
             return {"publication": e["publication"], "destination": e["destination"], "tag": e["tag"]}
+        if etype == "safeguards.accept":
+            return {"safeguards": e["safeguards"]}
         raise ObaiError("unsupported_construct", f"unknown event type {etype}")
 
     def _event_statement(self, e: dict) -> bytes:
@@ -143,7 +146,11 @@ class GovernanceMixin:
             msg = self._statement("proposal.approve", prev, group=p["group"], design=p["design_digest"],
                                   members=self._members(p["members"]), mint=mint)
             extra["mint"] = mint
+        elif kind == "safeguards":
+            msg = self._statement("safeguards.accept", prev,
+                                  safeguards=self.safeguards_body(p["digest"])["safeguards"])
         elif kind == "run":
+            self.require_safeguards(("rights",), "a cloud run")  # before the owner is asked to sign the run
             msg = self._statement("run.authorize", prev, run_plan=self._run_plan_body(p))
         elif kind == "reject":
             msg = self._statement("proposal.reject", prev, members=self._members(p["members"]),
@@ -158,7 +165,7 @@ class GovernanceMixin:
                                   **self.publication_body(p["version"], p["destination"], p.get("tag", False)))
         else:
             raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, "
-                                               "deprecate, apply or publish")
+                                               "deprecate, apply, publish or safeguards")
         return {"statement": msg.decode("utf-8"), "sha256": sha256_bytes(msg), "prev": prev, **extra}
 
     # convenience wrappers (CLI, tests): statement bytes against the current chain head
@@ -195,6 +202,11 @@ class GovernanceMixin:
 
     def _content_problem(self, e: dict) -> str | None:
         t = e["type"]
+        if t == "safeguards.accept":
+            c = e.get("content")
+            ok = isinstance(c, dict) and all(isinstance(c.get(p), dict) for p in ("rights", "shapes", "notes")) \
+                and self._safeguards_digests(c) == e["safeguards"]
+            return None if ok else "the signed safeguards content changed"
         if t == "orsd.accept":
             d = self.store.read_yaml(f"{ORSD_DIR}/r{e['orsd']['revision']}.yaml")
             return None if d is not None and digest(d) == e["orsd"]["digest"] else "accepted ORSD revision changed"
@@ -318,6 +330,11 @@ class GovernanceMixin:
                      "reviewer": reviewer, **proof, "time": self.clock.now(), "rationale": rationale}
             tx.write_yaml(f"{EVENTS_DIR}/{eid}.yaml", event)
             tx.write("src/approvals.tsv", self.approvals_projection(self.events() + [event]))  # projection only
+            if etype in SCHEMA_4_EVENTS:  # an engine that does not know these events must not open the project
+                cfg = tx.read_yaml("project.yaml")
+                if int(cfg.get("schema_version", 0)) < 4:
+                    cfg["schema_version"] = 4
+                    tx.write_yaml("project.yaml", cfg)
             res = {"event": eid}
             if after:
                 res.update(after(tx, event))
@@ -352,6 +369,7 @@ class GovernanceMixin:
                       request_id: str, expected_revision: int | None = None) -> dict:
         """Owner decision: allow this exact cloud plan (provider, model, passages) up to this budget."""
         self._guard(authority, signature)
+        self.require_safeguards(("rights",), "a cloud run")
         body = {"run_plan": self._run_plan_body({"plan_digest": plan["plan_digest"],
                                                  "provider": plan["provider"]["provider"],
                                                  "model": plan["provider"]["model"], "budget_usd": plan["budget_usd"]})}

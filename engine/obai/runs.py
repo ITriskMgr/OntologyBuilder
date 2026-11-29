@@ -136,9 +136,12 @@ class RunsMixin:
             self.require_run(run_id)
         if hasattr(provider, "check_key"):  # a missing or malformed key stops before anything is planned or sent
             provider.check_key()
+        if not provider.capabilities.get("local") and not provider.describe().get("recorded"):
+            self.require_safeguards(("rights",), "a cloud run")  # refused before planning
         plan = self.plan_run(provider, prompt_version=prompt_version, budget_usd=budget_usd,
                              price_override=price_override, source_ids=source_ids)
         if plan["price"] is not None:  # a paid (cloud) run is an owner decision bound to this exact plan
+            self.require_safeguards(("rights",), "a cloud run")  # still as signed once the plan has read them
             auth = self.run_authorization(authorization) if authorization else None
             want = self._run_plan_body({"plan_digest": plan["plan_digest"], "provider": plan["provider"]["provider"],
                                         "model": plan["provider"]["model"], "budget_usd": plan["budget_usd"]})

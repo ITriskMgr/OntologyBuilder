@@ -31,6 +31,7 @@ from .runs_merge import WITHHELD
 from .review import ReviewMixin
 from .workbooks import WorkbooksMixin
 from .ops import OpsMixin
+from .safeguards import PARTS, SafeguardsMixin
 from .views import ViewsMixin
 from .docs import DocsMixin
 from .publish import PublishMixin
@@ -98,7 +99,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin, RunsMixin, ReviewMixin,
                          WorkbooksMixin, OpsMixin, ViewsMixin, DocsMixin, PublishMixin,
-                         BenchmarkMixin):
+                         BenchmarkMixin, SafeguardsMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))
@@ -775,6 +776,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         cfg = self.config()
         version = cfg["version"]
         parent = self.parent_release(version)
+        before = self.safeguards_state()
         self._check_descent(parent)
         meta = self.publication_metadata()
         if not meta or not meta.get("licence"):
@@ -845,6 +847,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                     raise ObaiError("conflict", f"breaking changes since {parent}: write a consumer migration note in "
                                                 f"docs/migrations/{version}.md before releasing", compat)
                 files["MIGRATION.md"] = note.read_bytes()
+        # Last of the checks, so one signature at the end covers the rights, the rules and the migration note.
+        if self.require_safeguards(PARTS, "a release") != before:
+            raise ObaiError("conflict", "source rights, quality rules or migration notes changed during the release; "
+                                        "run it again")
         # Only the decisions a release rests on are public: requirements, design, approvals and deprecations.
         # Rejections, workbook applications, run budgets and publication targets stay in the private event log.
         events = [e for e in self.events() if e["type"] in RELEASE_EVENT_TYPES]

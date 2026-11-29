@@ -55,6 +55,14 @@ def sign_flow(svc, key: "SoftKey", *, enroll_key=True, design=True, group=True):
         approve_group(svc, key, "sg")
 
 
+def sign_safeguards(svc, key: "SoftKey", request_id: str = "ss"):
+    """The owner's one signature over source rights, shapes/ and migration notes."""
+    dg = svc.safeguards_status()["digest"]
+    st = svc.statement_for("safeguards", digest=dg)
+    return svc.accept_safeguards(dg, signature=key.sign(st["statement"].encode()), prev=st["prev"],
+                                 request_id=request_id)
+
+
 def approve_group(svc, key: "SoftKey", request_id: str, group: str = "terms/core"):
     v = svc.group_view(group)
     return svc.approve_group(group, v["members"], v["design"]["digest"], rationale="t", request_id=request_id,

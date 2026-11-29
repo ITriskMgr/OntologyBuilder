@@ -104,7 +104,8 @@ def test_a_configuration_error_aborts_after_the_first_call(tmp_path, stub, pid):
             plan = svc.plan_run(prov, **kw)
         except ObaiError:
             pytest.skip("no price route for google in this build")
-        from obai.testing import fixture_owner
+        from obai.testing import accept_safeguards, fixture_owner
+        accept_safeguards(svc, fixture_owner(svc))
         kw["authorization"] = svc.authorize_run(plan, fixture_owner(svc), request_id="auth-g")["event"]
     try:
         res = svc.start_run(prov, request_id="cfg", merge=False, **kw)
@@ -160,6 +161,8 @@ def test_leak_scan_with_a_lead_and_with_an_unavailable_restricted_source(tmp_pat
     v = svc.group_view("terms/core")
     svc.approve_group("terms/core", v["members"], v["design"]["digest"], fixture_owner(svc), rationale="t",
                       request_id="ok")
+    from obai.testing import accept_safeguards
+    accept_safeguards(svc, fixture_owner(svc))
     with pytest.raises(ObaiError) as e:
         svc.prepare_release()
     assert e.value.code == "leak_detected" and "cannot scan" in e.value.message
@@ -230,6 +233,11 @@ def test_a_publication_refuses_when_a_restricted_source_cannot_be_scanned(tmp_pa
     src.write_text("# Note\n\nRestricted paragraph that is not retained by the project at all.\n")
     svc.register_source(str(src), title="Gone", rights="unknown", confidential=False, authority="secondary",
                         request_id="gone")
+    from obai.testing import accept_safeguards, fixture_owner
+    with pytest.raises(ObaiError) as e:  # a new source: its rights are not signed yet
+        svc.prepare_publication("0.1.0", request_id="p0")
+    assert e.value.code == "policy_denied" and "source rights" in e.value.message
+    accept_safeguards(svc, fixture_owner(svc))
     svc.prepare_publication("0.1.0", request_id="p1")  # readable: scanned, nothing found
     src.unlink()
     with pytest.raises(ObaiError) as e:
@@ -290,7 +298,8 @@ def test_the_leak_scan_blocks_codes_and_copied_sentences_not_ordinary_words(tmp_
 # 0.1.55 (BACKLOG 34): the use of an authorization is recorded in the project, before anything is sent
 def _authorized(svc, prov, request_id):
     """A new authorization each time (the shared helper's request ID would return the first one again)."""
-    from obai.testing import fixture_owner
+    from obai.testing import accept_safeguards, fixture_owner
+    accept_safeguards(svc, fixture_owner(svc))
     return svc.authorize_run(svc.plan_run(prov, budget_usd=1.0), fixture_owner(svc), request_id=request_id)["event"]
 
 

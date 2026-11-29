@@ -24,7 +24,9 @@ from typing import Any, Callable, Iterator
 
 from .util import ObaiError, canonical_json, dump_yaml, load_yaml, pretty_json, sha256_bytes
 
-SCHEMA_VERSION = 3  # 2: project_id + owner-key signatures; 3: event hash chain, ORSD/CQ revisions
+# 2: project_id + owner-key signatures; 3: event hash chain, ORSD/CQ revisions; 4: safeguards.accept events
+SCHEMA_VERSION = 4
+NEW_PROJECT_SCHEMA = 3  # the first event that needs it raises a project to 4 (governance.SCHEMA_4_EVENTS)
 JOURNAL_DIR = "meta/txn"
 REQUESTS_DIR = "meta/requests"
 # Authoritative files: edits to these outside OntologyBuilder stop the next write until reconciled.
@@ -80,7 +82,7 @@ class ProjectStore:
             raise ObaiError("conflict", f"a project already exists at {root}")
         root.mkdir(parents=True, exist_ok=True)
         cfg = dict(config)
-        cfg["schema_version"] = SCHEMA_VERSION
+        cfg["schema_version"] = NEW_PROJECT_SCHEMA
         cfg["revision"] = 0
         tmp = root / "project.yaml.tmp"
         tmp.write_bytes(dump_yaml(cfg))

@@ -4,7 +4,7 @@ These tests pass while the limitation EXISTS. When a fix lands, the test must be
 """
 import yaml
 from conftest import build_demo
-from softkey import SoftKey, sign_flow
+from softkey import SoftKey, sign_flow, sign_safeguards
 
 from obai.service import ApplicationService
 
@@ -14,7 +14,9 @@ def test_limit_11_agent_can_enrol_its_own_key_on_a_project_without_one(tmp_path)
     key it controls (no presence) and decide. The release then looks clean apart from the
     fingerprint and the declared key origin."""
     svc = build_demo(tmp_path / "p", approve=False, fixture=False)
-    sign_flow(svc, SoftKey())  # the 'agent' key, enrolled first
+    agent_key = SoftKey()
+    sign_flow(svc, agent_key)  # the 'agent' key, enrolled first
+    sign_safeguards(svc, agent_key)
     rel = svc.prepare_release()
     from obai.release import verify_bundle
     rep = verify_bundle(rel["path"])

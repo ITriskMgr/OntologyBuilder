@@ -178,6 +178,7 @@ class PublishMixin:
 
     def prepare_publication(self, version: str, *, request_id: str, expected_revision: int | None = None) -> dict:
         check_id(version.replace(".", "-"), "version")
+        self.require_safeguards(("rights",), "preparing a publication")
         files = self._public_files(version)
         files.update(self._publication_extras(version, files))
         hits = self._exposure_scan(files)

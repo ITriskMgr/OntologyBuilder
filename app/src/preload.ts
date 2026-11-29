@@ -5,6 +5,7 @@ const bridge: ObaiBridge = {
   api: (method, path, body) => ipcRenderer.invoke("obai:api", String(method), String(path), body),
   approveDesign: (args) => ipcRenderer.invoke("obai:approve-design", args),
   approveGroup: (args) => ipcRenderer.invoke("obai:approve-group", args),
+  acceptSafeguards: (args) => ipcRenderer.invoke("obai:accept-safeguards", args),
   acceptOrsd: (args) => ipcRenderer.invoke("obai:accept-orsd", args),
   acceptCq: (args) => ipcRenderer.invoke("obai:accept-cq", args),
   registerSource: (args) => ipcRenderer.invoke("obai:register-source", args),

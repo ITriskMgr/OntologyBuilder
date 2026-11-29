@@ -120,6 +120,10 @@ def test_pipeline_job_builds_checks_releases_and_verifies_signatures(tmp_path):
     accept_requirements(c, key)
     assert decide(c, key, "design", "d", **design_params(c)).status_code == 200
     assert decide(c, key, "group", "g", **group_params(c)).status_code == 200
+    sg = c.get("/api/safeguards").json()
+    assert sg["ok"] is False and sg["parts"]["rights"]["items"] == 2
+    assert decide(c, key, "safeguards", "s", digest=sg["digest"]).status_code == 200
+    assert c.get("/api/safeguards").json()["ok"] is True
     jid = c.post("/api/jobs/pipeline").json()["job"]
     for _ in range(600):  # up to 60 s: the pipeline runs the full gate twice
         job = c.get(f"/api/jobs/{jid}").json()

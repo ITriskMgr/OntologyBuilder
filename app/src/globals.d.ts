@@ -35,6 +35,7 @@ interface ObaiBridge {
   api(method: string, path: string, body?: unknown): Promise<any>;
   approveDesign(args: ObaiApproveDesignArgs): Promise<any>;
   approveGroup(args: ObaiApproveGroupArgs): Promise<any>;
+  acceptSafeguards(args: { digest: string }): Promise<any>;
   acceptOrsd(args: { revision: number; digest: string }): Promise<any>;
   acceptCq(args: { cq: string; revision: number; digest: string }): Promise<any>;
   registerSource(args: ObaiRegisterArgs): Promise<any>;

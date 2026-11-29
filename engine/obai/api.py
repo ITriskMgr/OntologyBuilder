@@ -234,6 +234,11 @@ def create_app(state: EngineState) -> FastAPI:
         svc = state.svc()
         return {"enrolled": svc.owner_key(), "event_problems": svc.event_problems()}
 
+    @app.get("/api/safeguards")
+    def safeguards():
+        """Source rights, quality rules and migration notes: current state, and what changed since the signature."""
+        return state.svc().safeguards_status()
+
     @app.post("/api/owner/statement")
     async def owner_statement(request: Request):
         """The exact bytes to sign (UTF-8 JSON text) plus the chain head (`prev`) and, for groups,
@@ -276,8 +281,10 @@ def create_app(state: EngineState) -> FastAPI:
         if kind == "publish":
             return svc.authorize_publication(b["version"], b["destination"], bool(b.get("tag")), signature=sig,
                                              prev=prev, **common)
-        raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, deprecate "
-                                           "or apply")
+        if kind == "safeguards":
+            return svc.accept_safeguards(b["digest"], signature=sig, prev=prev, rationale=why, **common)
+        raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, deprecate, "
+                                           "apply, publish or safeguards")
 
     # ---------------------------------------------------------------- review (increment D)
     def _common(b):

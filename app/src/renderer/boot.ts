@@ -356,8 +356,16 @@ async function smokeForms(): Promise<Record<string, any>> {
   const shown = await waitFor(() => !!dsDiff && Array.from($("screen").querySelectorAll(".difflist .changed")).some((n) => (n.textContent ?? "").includes(key)), 6000);
   f.design = { invalid_json_refused: dsRefused, nothing_saved: none, from, to, section: key, diff_shown: shown };
   f.design.ok = dsRefused && none && key.length > 0 && forked && shown && dsDiff?.identical === false;
+  // safeguards: every source is listed with its rights; signing stays disabled without an enrolled owner key
+  await showScreen("quality");
+  const sign = document.getElementById("btn-sign-safeguards") as HTMLButtonElement | null;
+  const shownText = $("screen").textContent ?? "";
+  f.safeguards = { state: document.getElementById("safeguards-state")?.textContent, button_disabled: sign?.disabled,
+    rows: Object.keys(safeData?.state?.rights ?? {}).length };
+  f.safeguards.ok = f.safeguards.state === t("quality.safeguards_never") && sign?.disabled === true && f.safeguards.rows === 2 &&
+    Object.keys(safeData.state.rights).every((k) => shownText.includes(k)) && shownText.includes(t("quality.safeguards_confidential"));
   setError(null);
-  f.ok = f.cq.ok === true && f.design.ok === true;
+  f.ok = f.cq.ok === true && f.design.ok === true && f.safeguards.ok === true;
   return f;
 }
 

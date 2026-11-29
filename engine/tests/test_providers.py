@@ -14,7 +14,7 @@ from conftest import build_demo
 
 from obai import providers as P
 from obai.service import ApplicationService
-from obai.testing import fixture_owner
+from obai.testing import accept_safeguards, fixture_owner
 from obai.util import ObaiError
 
 CANARY = "CANARY-OBAI-7F3Q-RESTRICTED"
@@ -150,6 +150,7 @@ def demo(tmp_path, approve=False):
 
 
 def authorize(svc, prov, budget):
+    accept_safeguards(svc, fixture_owner(svc))  # source rights, needed before a cloud run
     plan = svc.plan_run(prov, budget_usd=budget)
     return svc.authorize_run(plan, fixture_owner(svc), request_id=f"auth-{prov.id}")["event"], plan
 
@@ -172,6 +173,10 @@ def test_cloud_run_withholds_restricted_text_and_needs_authorization(tmp_path, s
     """SIMULATED cloud model (Anthropic Messages protocol on a stub, via the official SDK)."""
     svc = demo(tmp_path)
     prov = P.Provider("claude", secrets=SECRETS)
+    with pytest.raises(ObaiError) as e:  # first, the source rights need the owner's signature
+        svc.run_extraction(prov, budget_usd=1.0, request_id="norights")
+    assert e.value.code == "policy_denied" and "source rights have never been signed" in e.value.message
+    accept_safeguards(svc, fixture_owner(svc))
     with pytest.raises(ObaiError) as e:
         svc.plan_run(prov)
     assert "budget" in e.value.message
@@ -294,6 +299,7 @@ def test_openai_and_gemini_adapters(tmp_path, stub, pid):
     """SIMULATED OpenAI and Gemini (stub servers). Live runs need a separate owner decision."""
     svc = demo(tmp_path)
     prov = P.Provider(pid, secrets=SECRETS)
+    accept_safeguards(svc, fixture_owner(svc))
     plan_price = {"input": 1.0, "output": 2.0}
     plan = svc.plan_run(prov, budget_usd=0.5, price_override=plan_price)
     ev = svc.authorize_run(plan, fixture_owner(svc), request_id="a")["event"]

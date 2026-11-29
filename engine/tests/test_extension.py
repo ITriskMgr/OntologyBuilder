@@ -70,6 +70,8 @@ def test_additive_module_beside_unchanged_baseline(tmp_path):
     assert (rdflib.URIRef("https://example.org/agentdep/OB_0000002"), rdflib.RDFS.range,
             rdflib.URIRef(SC + "SC_0000002")) in core
     assert [r["id"] for r in svc.ids()] == ["OB_0000001", "OB_0000002"]
+    from obai.testing import accept_safeguards, fixture_owner
+    accept_safeguards(svc, fixture_owner(svc))
     rel = svc.prepare_release()
     root = Path(rel["path"])
     assert (root / "imports/skillcat-1.0.0.ttl").read_bytes() == (EXT / "baseline/skill-catalogue-1.0.0.ttl").read_bytes()

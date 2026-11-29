@@ -158,10 +158,11 @@ def test_cli_path_the_owner_runs_with_realign_after_resume(tmp_path, refdir, stu
 
 
 def test_a_budget_stop_resumes_under_a_new_signed_total_cap(tmp_path, stub):
-    from obai.testing import fixture_owner
+    from obai.testing import accept_safeguards, fixture_owner
     from test_providers import demo
     svc = demo(tmp_path)
     prov = P.Provider("claude", secrets=SECRETS)
+    accept_safeguards(svc, fixture_owner(svc))
     plan = svc.plan_run(prov, budget_usd=0.0022)
     ev = svc.authorize_run(plan, fixture_owner(svc), request_id="a1")["event"]
     first = svc.start_run(prov, budget_usd=0.0022, authorization=ev, merge=False, request_id="r1")

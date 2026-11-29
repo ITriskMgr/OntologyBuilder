@@ -26,6 +26,7 @@ ob --request-id e-publication publish metadata "$X/inputs/publication.yaml" >/de
 step "Propose the extension terms (the range reuses the baseline's SC_0000002)"
 for f in "$X"/inputs/proposals/*.yaml; do ob --request-id "e-$(basename "$f" .yaml)" proposal add "$f"; done
 "$PY" -m obai.testing --project "$OUT" approve-group terms/core >/dev/null
+"$PY" -m obai.testing --project "$OUT" accept-safeguards >/dev/null
 step "Build, gate (QA-BASELINE-01 reruns the baseline query), release, verify"
 ob build >/dev/null
 ob --json check | "$PY" -c "import json,sys; r=json.load(sys.stdin); print({c['id']: c['status'] for c in r['gate']['checks']}); print('ok:', r['ok'])"

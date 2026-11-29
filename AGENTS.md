@@ -17,6 +17,7 @@ OntologyBuilder AI: a local macOS app (Electron shell + Python engine) that turn
 ## Rules
 1. **Approvals are the owner's.** Owner decisions are accepted only as signatures by the project's enrolled owner key (Secure Enclave, Touch ID or password per signature; `tools/owner-key`, `engine/obai/ownerkey.py`). The engine verifies every signature itself and build re-verifies all events. Never add a flag, environment variable, header, name check, start-up option or API route that accepts an owner decision without a valid signature. `obai.testing` (scripted fixture owner) works only on `fixture: true` projects and is test-fixture behavior.
 1b. **Requirements are owner decisions too.** ORSD and CQ revisions are drafts until the owner accepts them with a signature; checks and releases use accepted revisions only. Never let a draft (or an agent's edit) change a test oracle that a release relies on.
+1c. **Rights, quality rules and migration notes are owner decisions too** (`safeguards.py`). One `safeguards.accept` signature covers all three as they are. Cloud runs, releases and preparing a publication refuse until they match. Never add an unsigned baseline, an exemption (fixture projects included) or a way around it. A new event type goes in `SCHEMA_4_EVENTS` or a higher schema, and existing statements must stay byte-identical.
 2. **Deterministic build.** `obai build` never calls a model, fetches a dependency or allocates IDs. Same inputs → byte-identical `ontology/core.ttl` and release bundle.
 3. **Every write** goes through `ProjectStore.mutate` with a request ID and expected revision. Nothing authoritative lives in `.obai/` (index and lock only).
 4. **Sources are registered in place and never modified.** Restricted sources (identifiers-only, private, confidential) never reach a public projection; the release leak scan must stay.
@@ -36,6 +37,7 @@ scripts/demo.sh                  # offline demo, scripted fixture owner
 scripts/demo.sh --interactive    # you decide in the terminal (typed digest, then Touch ID or password)
 scripts/demo-releases.sh         # part 7 releases 0.2.0 (editorial) and 0.3.0 (breaking, needs a migration note)
 scripts/demo-extension.sh        # extension mode beside a pinned synthetic baseline
+.venv/bin/obai --project DIR safeguards show|sign         # the owner's one signature: rights, shapes/, migration notes
 .venv/bin/obai --project DIR reasoner-timeout set 180   # large ontologies; default 120 s
 scripts/jdk.sh jre .tools/jre    # Java runtime from the pinned JDK (about 192 MB once); the engine prefers it
 scripts/check.sh                 # all checks (tests, sandboxed offline demo, verify, smoke)
