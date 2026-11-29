@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.39 — 2026-11-29 — An error body under HTTP 200 counts as unanswered
+- An OpenAI-style server (oMLX, Ollama, LM Studio, OpenAI) that answers HTTP 200 with an `error` body and no answer is now recorded as unanswered, like a 5xx, with the server's own message. Before, it was recorded as a schema error, and repeated errors did not stop the run. After 5 such passages in a row the run stops as `interrupted`, and a resume retries them (BACKLOG 55).
+- Only how the failure is recorded changes, and so when a run stops. The two attempts and the text sent, including the retry text, are the same, and an error followed by a good answer still succeeds.
+- Tests: `tests/test_run_stops.py` (2 new), one of which compares the messages sent on both attempts. Stub servers only; not seen on a real server.
+
 ## 0.1.38 — 2026-11-29 — A cut-off answer is named as such
 - When a passage's last answer stops at the output token limit, the recorded reason now says so ("gave no usable answer in two attempts: the last one was cut off at the output token limit") instead of "invalid JSON". It reads `finish_reason: length` from OpenAI-style servers (oMLX, Ollama, LM Studio, OpenAI) and `finishReason: MAX_TOKENS` from Gemini. Claude already reported it. Found on the owner's CRGO oMLX run (BACKLOG 56).
 - Only the recorded reason changes. The limit (4,096 tokens), the two attempts and the text sent to the model, including the retry text, are the same, and a cut-off answer followed by a good one still succeeds, so benchmark runs stay comparable. Runs already finished keep their old message.

@@ -149,3 +149,32 @@ def test_a_slow_answer_after_keepalive_spaces_is_still_read(tmp_path, stub):
     Stub.mode = "slow"
     res = svc.start_run(P.Provider("omlx", secrets=SECRETS), merge=False, request_id="r")
     assert res["status"] == "completed" and res["passages"]["failed"] == 0
+
+
+# 0.1.39 (BACKLOG 55): oMLX can report an aborted request as HTTP 200 with an `error` body.
+def test_error_bodies_count_as_unanswered_and_interrupt_the_run(tmp_path, stub):
+    svc = demo(tmp_path)
+    prov = P.Provider("omlx", secrets=SECRETS)
+    planned = svc.plan_run(prov)["passages"]["planned"]
+    sent = len(Stub.bodies)
+    Stub.mode = "error_body"
+    first = svc.start_run(prov, merge=False, request_id="r1")
+    assert first["status"] == "interrupted" and first["passages"]["failed"] == MAX_TRANSIENT_IN_A_ROW
+    assert {f["error"] for f in first["failures"]} == {"unavailable_provider"}
+    assert "Request was aborted" in _state(svc, first["run"])["stop_detail"]
+    bodies = [json.loads(b)["messages"] for b in Stub.bodies[sent:]]
+    assert len(bodies) == 2 * MAX_TRANSIENT_IN_A_ROW  # still two attempts per passage
+    for a, b in zip(bodies[::2], bodies[1::2]):  # with the same retry text as before
+        assert a[0] == b[0] and b[1]["content"] == a[1]["content"] + (
+            "\n\nYour previous answer was rejected: the model returned no JSON object. "
+            "Return only JSON that matches the schema.")
+    Stub.mode = ""
+    second = svc.start_run(prov, merge=False, run_id=first["run"], resume=True, request_id="r2")
+    assert second["status"] == "completed" and second["passages"]["done"] == planned
+
+
+def test_an_error_body_followed_by_an_answer_still_succeeds(tmp_path, stub):
+    svc = demo(tmp_path)
+    Stub.mode = "error_body_once"
+    res = svc.start_run(P.Provider("omlx", secrets=SECRETS), merge=False, request_id="r")
+    assert res["status"] == "completed" and res["passages"]["failed"] == 0

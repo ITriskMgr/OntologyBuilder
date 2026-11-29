@@ -352,7 +352,7 @@ class Provider:
     def complete_with_usage(self, prompt_version: str, prompt_text: str, passage: dict) -> tuple[dict, dict]:
         from .provider import validate_response
         system, user = build_messages(prompt_text, passage)
-        last_err, cut_off = None, False
+        last_err, cut_off, server_error = None, False, None
         total = {"input_tokens": 0, "output_tokens": 0, "calls": 0, "latency_ms": 0, "model_reported": None}
         for attempt in range(2):  # one bounded retry on a schema error
             u = user if attempt == 0 else (user + f"\n\nYour previous answer was rejected: {last_err}. "
@@ -370,8 +370,12 @@ class Provider:
                 validate_response(resp)
                 return resp, total
             except ObaiError as e:
-                last_err, cut_off = e.message, bool(usage.get("cut_off"))
-        if cut_off:  # recorded reason only: the retry text above is unchanged, so runs stay comparable
+                last_err, cut_off, server_error = e.message, bool(usage.get("cut_off")), usage.get("server_error")
+        # Both checks below change only how the failure is recorded: the attempts and the text sent stay the same.
+        if server_error:  # the last answer was an error body under HTTP 200: unanswered, like a 5xx
+            raise ObaiError("unavailable_provider", f"{self.id} answered with an error instead of an answer: "
+                                                    f"{server_error}", {**total, "transient": True})
+        if cut_off:
             raise ObaiError("schema_validation", f"{self.id} gave no usable answer in two attempts: the last one was "
                                                  "cut off at the output token limit", total)
         raise ObaiError("schema_validation", f"{self.id} output failed the schema twice: {last_err}", total)
@@ -440,8 +444,13 @@ class Provider:
                              "transient": r.status_code >= 500 or r.status_code == 429})
         d = r.json()
         choice = (d.get("choices") or [{}])[0]
-        msg = choice.get("message", {})
+        msg = choice.get("message") or {}
         u = d.get("usage") or {}
+        if d.get("error") and not (msg.get("content") or "").strip():  # e.g. oMLX aborted the request (BACKLOG 55)
+            err = d["error"]
+            why = err.get("message") or err.get("type") if isinstance(err, dict) else err
+            return "", {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0),
+                        "server_error": str(why or "no reason given")[:200]}, d.get("model")
         if not (msg.get("content") or "").strip() and (msg.get("reasoning_content") or msg.get("reasoning")):
             raise ObaiError("unavailable_provider", f"{self.id} returned only reasoning and no answer: pick a model "
                                                     f"without thinking (obai providers configure {self.id} --model NAME) "

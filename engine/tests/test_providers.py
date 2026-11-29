@@ -38,7 +38,7 @@ def _candidates(text: str) -> dict:
 class Stub(http.server.BaseHTTPRequestHandler):
     bodies: list = []
     bad_json_first: set = set()
-    mode: str = ""  # "" | "reasoning_only" | "status:NNN" | "trickle" | "trickle_once" | "slow"
+    mode: str = ""  # "" | "reasoning_only" | "status:NNN" | "trickle" | "trickle_once" | "slow" | "error_body" | "error_body_once"
     cut: list = []  # per POST, oldest first: True = half an answer with the provider's output-limit reason
 
     def _send(self, obj, status=200):
@@ -93,6 +93,10 @@ class Stub(http.server.BaseHTTPRequestHandler):
             except OSError:  # the client gave up and closed the connection
                 pass
             return
+        if self.path.endswith("/chat/completions") and Stub.mode in ("error_body", "error_body_once"):
+            if Stub.mode == "error_body_once":
+                Stub.mode = ""
+            return self._send({"error": {"type": "aborted", "message": "Request was aborted"}})  # HTTP 200
         if self.path.endswith("/chat/completions") and Stub.mode == "reasoning_only":
             return self._send({"model": body["model"], "choices": [{"message": {
                 "content": "", "reasoning_content": "Let me think about this passage at length..."}}],
