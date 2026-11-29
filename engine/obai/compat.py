@@ -51,8 +51,9 @@ SHACL_TARGET = rdflib.URIRef("http://www.w3.org/ns/shacl#targetNode")
 def inferred_supers(ttls: list[str], terms: set[str], timeout: float) -> tuple[str, set[tuple[str, str, str]]]:
     """(status, {(term, property, named superterm)}) after HermiT classifies the merged graphs.
     status: ok | not_run | inconclusive (timeout, inconsistent graph or reasoner failure)."""
+    from .javarun import offline_problem
     from .quality import _robot, toolchain
-    if not toolchain()["ok"]:
+    if not toolchain()["ok"] or offline_problem():
         return "not_run", set()
     g = rdflib.Graph()
     for ttl in ttls:

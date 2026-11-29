@@ -10,11 +10,11 @@ remote images or scripts, and the engine's own canonical serialisations replace 
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+from .javarun import run_java
 from .util import ObaiError, sha256_bytes
 
 META = "publication/metadata.yaml"
@@ -25,7 +25,6 @@ LICENCES = {
                      "Creative Commons Attribution-ShareAlike 4.0 International"),
 }
 ORCID = re.compile(r"^https://orcid\.org/\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
-NONET_PROFILE = "(version 1)\n(allow default)\n(deny network-outbound (remote ip))\n"
 
 
 def widoco_jar() -> tuple[Path | None, str]:
@@ -114,19 +113,13 @@ class DocsMixin:
         with tempfile.TemporaryDirectory(prefix="obai-widoco-") as tmp:
             t = Path(tmp)
             (t / "core.ttl").write_bytes(ttl)
-            (t / "nonet.sb").write_text(NONET_PROFILE, encoding="utf-8")
-            cmd = [java, "-Duser.timezone=UTC", "-jar", str(jar), "-ontFile", str(t / "core.ttl"),
+            args = ["-jar", str(jar), "-ontFile", str(t / "core.ttl"),
                    "-outFolder", str(t / "out"), "-getOntologyMetadata", "-lang", "en-fr",
                    "-rewriteAll", "-uniteSections", "-noPlaceHolderText", "-includeAnnotationProperties"]
-            sandbox = shutil.which("sandbox-exec")
-            note = "network denied"
             try:
-                r = subprocess.run(([sandbox, "-f", str(t / "nonet.sb")] if sandbox else []) + cmd, cwd=t,
-                                   capture_output=True, text=True, timeout=300)
-                if sandbox and "sandbox_apply" in (r.stderr or ""):
-                    # already inside a sandbox (e.g. the offline demo), which cannot be nested: rely on it
-                    note = "inside the caller's sandbox"
-                    r = subprocess.run(cmd, cwd=t, capture_output=True, text=True, timeout=300)
+                r, note = run_java(java, args, t, 300)
+            except ObaiError as e:  # the network cannot be denied
+                return {"files": {}, "status": "not_run", "detail": e.message, "version": ver}
             except subprocess.TimeoutExpired:
                 return {"files": {}, "status": "inconclusive", "detail": "WIDOCO timed out", "version": ver}
             out = t / "out" / "doc" if (t / "out" / "doc").is_dir() else t / "out"  # -getOntologyMetadata uses doc/

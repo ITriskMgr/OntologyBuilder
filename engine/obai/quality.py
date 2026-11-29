@@ -110,12 +110,11 @@ def toolchain() -> dict:
 
 
 def _robot(args: list[str], cwd: Path, timeout: float) -> tuple[str, str]:
-    """Run ROBOT; returns (outcome, combined output). outcome: ok | failed | timeout."""
+    """Run ROBOT with the network denied; returns (outcome, combined output). outcome: ok | failed | timeout."""
+    from .javarun import run_java
     tc = toolchain()
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(cwd), "JAVA_TOOL_OPTIONS": "-Djava.awt.headless=true"}
     try:
-        r = subprocess.run([tc["java"], "-Xmx2g", "-jar", tc["jar"], *args], cwd=cwd, env=env, capture_output=True,
-                           text=True, timeout=timeout)
+        r, _how = run_java(tc["java"], ["-Xmx2g", "-jar", tc["jar"], *args], cwd, timeout)
     except subprocess.TimeoutExpired:
         return "timeout", ""
     return ("ok" if r.returncode == 0 else "failed"), (r.stdout + r.stderr)
@@ -244,9 +243,10 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
     graph.remove((None, rdflib.URIRef(OWL + "imports"), None))  # imports are merged already; ROBOT never fetches
 
     # reasoner and profile (ROBOT)
+    from .javarun import offline_problem
     tc = toolchain()
-    if not tc["ok"]:
-        why = "; ".join(tc["problems"])
+    why = "; ".join(tc["problems"]) if not tc["ok"] else offline_problem()
+    if why:
         for cid in ("QA-REASON-01", "QA-REASON-02", "QA-ELK-01", "QA-PROFILE-01"):
             checks.append(result(cid, "not_run", why))
     else:

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.58 — 2026-11-29 — ROBOT and WIDOCO run only with the network denied
+- ROBOT and WIDOCO now run through one function, `engine/obai/javarun.py`, always in a macOS sandbox with all network access denied (BACKLOG 61, 62). Before, ROBOT had no sandbox. WIDOCO had one, but ran again without it when it could not be nested, or when its error text contained "sandbox_apply". This matters because WIDOCO tries to open addresses that an ontology names: in a control without the sandbox, it reached a local test server.
+- A sandbox cannot be nested in a different one. The tool then runs only if the caller's sandbox already denies the network, which is checked without sending anything. Only `sandbox-exec`'s own exact message leads to this check. Otherwise nothing runs, and the gate and the documentation report `not_run` with the reason, which blocks a release.
+- Both tools also refuse Java deserialization (they ran without it), get a fixed environment (no `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS` from the caller), and use their own working folder for temporary files.
+- Tests: `tests/test_javarun.py` (12 cases), with controls and local connections only.
+
 ## 0.1.57 — 2026-11-29 — Moving the owner key to a new Mac
 - An owner key can now hand over to a new key, for a planned move to a new Mac (BACKLOG 12). Both keys sign the same `owner.handover` statement, bound to the project, the current key, the new key and the current history. From then on only the new key decides, and everything the old key signed before stays valid. The event raises the project to schema 5.
 - **How:** copy the project to the new Mac. There, run `obai owner create-key`, then `obai --project DIR owner handover-request FILE`. On the old Mac, run `obai --project DIR owner handover-approve FILE`, check that it shows the new Mac's fingerprint, and sign. Then copy the project back to the new Mac and work only there. A change to the history in between needs a new request. This is command line only.
