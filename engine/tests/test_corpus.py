@@ -274,3 +274,54 @@ def test_an_unreachable_url_is_recorded_as_inaccessible(tmp_path):
     svc = project(tmp_path, allow_local_urls=True)
     r = svc.register_url(f"http://127.0.0.1:{port}/x.html", title="x", rights="reusable", request_id="x")
     assert r["status"] == "inaccessible" and "ConnectError" in r["detail"]
+
+
+def _locked_pdf(password: str) -> bytes:
+    """A one-page PDF that needs `password` to open (PDF 1.4 standard security handler, 40-bit RC4, revision 2)."""
+    import hashlib
+    pad = bytes.fromhex("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A")
+
+    def rc4(key: bytes, data: bytes) -> bytes:
+        s, j, out = list(range(256)), 0, bytearray()
+        for i in range(256):
+            j = (j + s[i] + key[i % len(key)]) % 256
+            s[i], s[j] = s[j], s[i]
+        i = j = 0
+        for byte in data:
+            i = (i + 1) % 256
+            j = (j + s[i]) % 256
+            s[i], s[j] = s[j], s[i]
+            out.append(byte ^ s[(s[i] + s[j]) % 256])
+        return bytes(out)
+    pw, perms, doc_id = (password.encode() + pad)[:32], -4, bytes(range(16))
+    o = rc4(hashlib.md5(pw).digest()[:5], pw)
+    key = hashlib.md5(pw + o + perms.to_bytes(4, "little", signed=True) + doc_id).digest()[:5]
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+            b"<< /Filter /Standard /V 1 /R 2 /O <%s> /U <%s> /P %d >>" % (
+                o.hex().encode(), rc4(key, pad).hex().encode(), perms)]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for n, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % n + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % off for off in offsets)
+    ident = doc_id.hex().encode()
+    return bytes(out + b"trailer\n<< /Size 5 /Root 1 0 R /Encrypt 4 0 R /ID [<%s> <%s>] >>\nstartxref\n%d\n%%%%EOF\n"
+                 % (ident, ident, xref))
+
+
+def test_a_password_protected_pdf_is_reported_as_encrypted(tmp_path):
+    """BACKLOG 28."""
+    import pypdfium2 as pdfium
+    data = _locked_pdf("secret")
+    assert len(pdfium.PdfDocument(data, password="secret")) == 1  # a valid PDF: the password opens it
+    f = tmp_path / "locked.pdf"
+    f.write_bytes(data)
+    svc = project(tmp_path)
+    r = svc.register_source(str(f), title="Locked", rights="reusable", confidential=False, authority="primary",
+                            request_id="x")
+    assert r["normalization"] == "encrypted" and r["blocks"] == 0 and "password" in r["detail"].lower()
+    assert svc._blocks(r["source"], 1) == []
+    assert [s["status"] for s in svc.source_report()["needs_attention"]] == ["encrypted"]
+    assert f.read_bytes() == data

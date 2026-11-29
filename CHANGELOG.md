@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.41 — 2026-11-29 — Password-protected PDFs are covered by a test
+- Test only: a PDF that needs a password, built by the test itself, is registered as `encrypted`, with no passages, the reason shown and the file unchanged (BACKLOG 28). The test also opens the PDF with its password, to show the file is valid. `tests/test_corpus.py` (1 new).
+
 ## 0.1.40 — 2026-11-29 — URL sources connect only to a checked address
 - URL sources: each connection resolves the host name once, refuses a non-public answer and connects to that address itself. A name that changes its answer after the check (DNS rebinding) can no longer make a request reach a private address; before, one GET could, and only its response was refused (BACKLOG 50). TLS still checks the certificate against the host name. The check on the connected address stays as a second line of defence.
 - The check now also refuses shared addresses (100.64.0.0/10), IPv4 addresses written as IPv6 (`::ffff:127.0.0.1`), and names with even one non-public address. If a checked address does not answer, the next one is tried.
