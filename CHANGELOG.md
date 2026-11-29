@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.54 — 2026-11-29 — A release stops when the inferred comparison cannot finish
+- Fixed (since 0.1.47): a release went ahead when the inferred comparison with its parent was not run, timed out or failed. A breaking change could be missed, and the bundle could depend on how fast the Mac was. The release is now blocked, as by the quality gate, and the message says how to allow more time. The app's quick comparison still does not run the reasoner.
+- Test: `tests/test_releases.py` (1 new).
+
 ## 0.1.53 — 2026-11-29 — Java 17.0.21.1, pinned
 - The Java runtime now comes from a pinned JDK: Azul Zulu 17.0.21.1 (2026-11-17), in `tools/java.lock` with Azul's published SHA-256. `scripts/jdk.sh` downloads it once (about 192 MB, approved by the owner), checks it every time, and builds the runtime from it (BACKLOG 35). The Java installed on the Mac is not used for packaging, and is never changed.
 - `scripts/package-app.sh` builds its runtime from the pinned JDK. `scripts/jdk.sh jre .tools/jre` gives development and the checks the same runtime; without it, an installed Java 17 is still used.

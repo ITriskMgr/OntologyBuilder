@@ -11,8 +11,8 @@ Classification (strongest wins):
 Inferred changes (releases only): HermiT, through ROBOT, classifies each release with the imports it
 ships, and the named superclasses, superproperties and equivalents of every released term are compared.
 This catches a term whose meaning changes because an import or another term did. It is not a comparison
-of everything each release entails. If the reasoner cannot run or times out, the report says so and the
-classification rests on the rest. Generated shapes are compared constraint by constraint; they apply
+of everything each release entails. If the reasoner cannot run, times out or fails, the report says so and
+the release is blocked, as by the quality gate. Generated shapes are compared constraint by constraint; they apply
 only to this ontology's own terms, never to consumer data, so a tighter shape is editorial.
 
 Consumer queries are the parent bundle's own CQ queries and fixtures, rerun against the new ontology,

@@ -833,6 +833,11 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             compat = compare(self.store.path(f"releases/{parent}"), files["ontology/core.ttl"].decode("utf-8"),
                              cfg["base_iri"], imports=self.locked_import_texts(),
                              shapes=files["ontology/shapes.ttl"].decode("utf-8"), timeout=reasoner_timeout(cfg))
+            if compat["inferred"] != "ok":  # fail closed, as the gate does: a missed breaking change must not ship,
+                # and the bundle must not depend on how fast this Mac is
+                raise ObaiError("conflict", f"the inferred comparison with {parent} is "
+                                            f"{compat['inferred'].replace('_', ' ')}; release blocked. To allow more "
+                                            "time: obai reasoner-timeout set SECONDS", compat)
             files["compatibility.json"] = pretty_json(compat)
             note = self.store.path(f"docs/migrations/{version}.md")
             if compat["classification"] == "breaking":

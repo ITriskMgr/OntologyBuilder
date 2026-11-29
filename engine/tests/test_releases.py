@@ -186,3 +186,19 @@ def test_generated_shape_constraints_are_compared(released):
     assert rep["classification"] == "editorial" and rep["inferred"] == "not_analysed"
     assert all(c["change"] == "shape constraint added" for c in rep["changes"])
     assert any("Language-label-es" in c["term"] for c in rep["changes"])
+
+
+def test_a_release_is_blocked_when_the_inferred_comparison_does_not_finish(tmp_path, monkeypatch):
+    """0.1.54: a comparison that did not finish could hide a breaking change."""
+    from obai import compat
+    svc = build_demo(tmp_path / "p")
+    svc.prepare_release()
+    svc.set_version("0.2.0", request_id="v2")
+    for status in ("inconclusive", "not_run"):
+        with monkeypatch.context() as m:
+            m.setattr(compat, "inferred_supers", lambda *a, status=status: (status, set()))
+            with pytest.raises(ObaiError) as e:
+                svc.prepare_release()
+        assert e.value.code == "conflict" and status.replace("_", " ") in e.value.message
+        assert not svc.store.path("releases/0.2.0").exists()
+    assert svc.prepare_release()["release"] == "0.2.0"
