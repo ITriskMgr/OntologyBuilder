@@ -1,9 +1,10 @@
 // Add a term by hand (BACKLOG 78). The engine checks every rule (engine/obai/terms.py); this form explains the usual
 // omissions in the interface language. The term is only proposed: nothing is signed here.
 type TermKind = "class" | "object_property";
+type EvidenceItem = { source: string; block: number; relation: string };
 type TermDraft = {
   kind: TermKind; name: string; labels: { en: string; fr: string }; definitions: { en: string; fr: string };
-  parent: string; domain: string; range: string; evidence: { source: string; block: number; relation: string }[];
+  parent: string; domain: string; range: string; evidence: EvidenceItem[];
 };
 const emptyTerm = (): TermDraft => ({ kind: "class", name: "", labels: { en: "", fr: "" }, definitions: { en: "", fr: "" }, parent: "", domain: "", range: "", evidence: [] });
 let termDraft = emptyTerm(); // kept when the form is closed; opening another project reloads the page, which clears it
@@ -23,20 +24,20 @@ function termSelect(labelKey: string, key: "parent" | "domain" | "range", kind: 
 
 // Passages chosen as evidence, and the list to choose from. Where a source may not be quoted, the engine sends only
 // the numbers that say where each passage is.
-function evidencePicker(sources: any[]): HTMLElement {
+function evidencePicker(sources: any[], into: { evidence: EvidenceItem[] }, noteKey: string): HTMLElement {
   const st = { source: "", offset: 0, q: "", asked: 0 };
   const chosen = el("ul", { class: "evidence", id: "term-evidence" });
   const list = el("div", { id: "term-passages" });
   let page: any = null;
   const where = (i: any): string => Object.entries(i.locator ?? {}).map(([k, v]) => `${k} ${v}`).join(", ");
   const drawChosen = (): void => {
-    chosen.replaceChildren(...(termDraft.evidence.length ? termDraft.evidence.map((ev) => {
+    chosen.replaceChildren(...(into.evidence.length ? into.evidence.map((ev) => {
       const name = `${ev.source}, ${t("addterm.passage")} ${ev.block}`;
       const rel = el("select", { "aria-label": `${t("addterm.relation")} (${name})`, onchange: () => { ev.relation = rel.value; } },
         ...["supports", "contradicts", "context"].map((r) => el("option", { value: r, selected: ev.relation === r }, tv("rel.", r))));
       return el("li", {}, el("div", { class: "row" }, el("b", {}, name), rel,
         el("button", { type: "button", class: "ghost", "aria-label": `${t("btn.remove")} (${name})`, onclick: () => {
-          termDraft.evidence = termDraft.evidence.filter((x) => x !== ev); drawChosen(); drawList();
+          into.evidence = into.evidence.filter((x) => x !== ev); drawChosen(); drawList();
         } }, t("btn.remove"))));
     }) : [el("li", { class: "muted" }, t("addterm.none_chosen"))]));
   };
@@ -52,12 +53,12 @@ function evidencePicker(sources: any[]): HTMLElement {
         btn("btn.search", () => go(0), { id: "btn-term-search", ghost: true }))
         : el("p", { class: "warn", id: "term-not-quotable" }, t("addterm.not_quotable")),
       page.items.length ? el("ul", { class: "evidence" }, ...page.items.map((i: any) => {
-        const used = termDraft.evidence.some((ev) => ev.source === page.source && ev.block === i.block);
+        const used = into.evidence.some((ev) => ev.source === page.source && ev.block === i.block);
         const name = `${t("addterm.passage")} ${i.block}`;
         return el("li", {}, el("div", {}, el("b", {}, name), i.heading ? ` · ${i.heading}` : "", el("span", { class: "muted" }, ` · ${where(i)}${i.language ? ` · ${i.language}` : ""}`)),
           i.text ? el("p", { class: "passage", lang: i.language || null }, i.text + (i.cut ? " …" : "")) : "",
           el("button", { type: "button", class: "ghost", "data-block": String(i.block), disabled: used, "aria-label": `${t(used ? "addterm.chosen" : "addterm.choose")} (${name})`, onclick: () => {
-            termDraft.evidence.push({ source: page.source, block: i.block, relation: "supports" }); drawChosen(); drawList();
+            into.evidence.push({ source: page.source, block: i.block, relation: "supports" }); drawChosen(); drawList();
           } }, t(used ? "addterm.chosen" : "addterm.choose")));
       })) : el("p", { class: "muted" }, t("addterm.no_passage")),
       el("div", { class: "pager" }, btn("btn.prev_page", () => go(page.offset - PASSAGES), { id: "btn-term-prev", ghost: true, disabled: page.offset <= 0 }),
@@ -74,8 +75,19 @@ function evidencePicker(sources: any[]): HTMLElement {
     el("option", { value: "" }, t("addterm.choose_source")),
     ...sources.map((s) => el("option", { value: s.source_id }, `${s.source_id} ${s.title}`)));
   drawChosen();
-  return el("div", {}, el("h3", {}, t("addterm.evidence")), el("p", { class: "muted" }, t("addterm.evidence_note")), chosen,
+  return el("div", {}, el("h3", {}, t("addterm.evidence")), el("p", { class: "muted" }, t(noteKey)), chosen,
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("addterm.source")), sel), list);
+}
+
+// Without a source, say so and lead to the Sources screen. `leave` closes the form first.
+function evidenceOrSources(sources: any[], into: { evidence: EvidenceItem[] }, noteKey: string, leave: () => void): HTMLElement {
+  return sources.length ? evidencePicker(sources, into, noteKey) : el("div", {}, el("h3", {}, t("addterm.evidence")),
+    el("p", { class: "warn", id: "term-no-source" }, t("addterm.no_source")),
+    btn("addterm.go_sources", () => { void whenIdle("screen", () => { leave(); void showScreen("sources"); }); }, { id: "btn-term-sources", ghost: true }));
+}
+async function usableSources(): Promise<any[] | null> {
+  const src = await call("GET", "/api/sources");
+  return src ? (src.sources ?? []).filter((s: any) => s.format) : null; // a lead has no content yet
 }
 
 function missingInTerm(d: TermDraft): string[] {
@@ -90,9 +102,8 @@ function missingInTerm(d: TermDraft): string[] {
 
 async function openAddTerm(): Promise<void> {
   setError(null);
-  const [states, src] = await Promise.all([call("GET", "/api/proposals"), call("GET", "/api/sources")]);
-  if (!states || !src) return;
-  const sources: any[] = (src.sources ?? []).filter((s: any) => s.format); // a lead has no content yet
+  const [states, sources] = await Promise.all([call("GET", "/api/proposals"), usableSources()]);
+  if (!states || !sources) return;
   const problem = el("p", { class: "bad", role: "alert", id: "add-term-error" });
   const links = el("div", { id: "term-links" });
   const drawLinks = (): void => {
@@ -110,9 +121,7 @@ async function openAddTerm(): Promise<void> {
     textField("addterm.name", termDraft, "name"), el("p", { class: "muted" }, t("addterm.name_note")),
     biField("review.label", termDraft, "labels"), biField("review.definition", termDraft, "definitions", true, 3),
     el("h3", {}, t("addterm.links")), el("p", { class: "muted" }, t("addterm.links_note")), links,
-    sources.length ? evidencePicker(sources) : el("div", {}, el("h3", {}, t("addterm.evidence")),
-      el("p", { class: "warn", id: "term-no-source" }, t("addterm.no_source")),
-      btn("addterm.go_sources", () => { void whenIdle("screen", () => { dlg.close(); void showScreen("sources"); }); }, { id: "btn-term-sources", ghost: true })));
+    evidenceOrSources(sources, termDraft, "addterm.evidence_note", () => dlg.close()));
   let sending = false;
   const dlg = openDialog("addterm.title", body, [btn("addterm.add", () => { void (async () => {
     if (sending) return; // a double click adds one term
@@ -127,10 +136,81 @@ async function openAddTerm(): Promise<void> {
     if (isErr(r)) { problem.textContent = `${r.error} — ${r.message}`; return; }
     termDraft = emptyTerm();
     dlg.close();
-    rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" };
     setNotice(`${t("addterm.done")} ${r.proposal}`);
     openTerm(r.proposal); // also when a filter would have hidden it
   })(); }, { primary: true, id: "btn-do-add-term" })], "dlg-add-term");
   fitDialog(dlg, problem);
   document.getElementById("term-kind")?.focus();
+}
+
+// Shows a term again after a change to it. If it was already open, text typed there and not saved yet is kept.
+async function reopenTerm(pid: string): Promise<void> {
+  const typed = rv.detailId === pid ? rv.edit : null;
+  await showScreen("review", true);
+  if (!items().some((i) => i.id === pid)) { showOnly(pid); await showScreen("review", true); }
+  cursorOn(pid);
+  await loadDetail(pid, false);
+  for (const field of ["labels", "definitions"] as const) {
+    for (const l of ["en", "fr"]) if (typed && rv.edit && typed[field][l] !== typed.orig[field][l]) rv.edit[field][l] = typed[field][l];
+  }
+  await renderScreen();
+}
+
+// Add passages to an existing proposal (BACKLOG 87). It makes a new revision; nothing is signed here.
+async function openAddEvidence(pid: string, name: string): Promise<void> {
+  setError(null);
+  const sources = await usableSources();
+  if (!sources) return;
+  const into: { evidence: EvidenceItem[] } = { evidence: [] };
+  const problem = el("p", { class: "bad", role: "alert", id: "add-evidence-error" });
+  const body = el("div", { class: "form" }, el("p", {}, el("b", {}, `${pid} ${name}`)), el("p", { class: "muted" }, t("addev.note")),
+    evidenceOrSources(sources, into, "addev.choose_note", () => dlg.close()));
+  let sending = false;
+  const dlg = openDialog("addev.title", body, [btn("addev.add", () => { void (async () => {
+    if (sending) return; // a double click
+    problem.textContent = "";
+    if (!into.evidence.length) { problem.textContent = t("addev.none"); return; }
+    sending = true;
+    const r = await window.obai.api("POST", `/api/proposals/${pid}/evidence`, { evidence: into.evidence, request_id: uid() });
+    sending = false;
+    if (isErr(r)) { problem.textContent = `${r.error} — ${r.message}`; return; }
+    dlg.close();
+    setNotice(r.status === "unchanged" ? t("addev.unchanged") : `${t("addev.done")} ${r.proposal} r${r.revision}`);
+    await reopenTerm(pid);
+  })(); }, { primary: true, id: "btn-do-add-evidence" })], "dlg-add-evidence");
+  fitDialog(dlg, problem);
+  document.getElementById("term-source")?.focus();
+}
+
+// Why the group cannot be approved yet (BACKLOG 87): each problem, with a button for its way out when the app has one.
+// Rejecting the proposal is always possible.
+function problemList(problems: any[]): HTMLElement {
+  const FIELD: Record<string, string> = { name: "addterm.name", evidence: "addterm.evidence", kind: "addterm.kind",
+    parent: "addterm.parent", domain: "addterm.domain", range: "addterm.range" };
+  const fieldName = (f: string): string => {
+    const [what, lang] = f.split(".");
+    return lang ? `${t(what === "labels" ? "review.label" : "review.definition")} (${lang.toUpperCase()})` : has(FIELD[f] ?? "") ? t(FIELD[f]) : f;
+  };
+  let removing = false;
+  const removeLink = async (p: any): Promise<void> => {
+    if (removing) return; // a double click
+    removing = true;
+    setError(null);
+    const r = await call("POST", `/api/proposals/${p.proposal}/revise`, { changes: { [p.field]: null }, request_id: uid(), expected_revision: rv.data?.revision });
+    if (!r) { removing = false; return; } // after a success, the list is drawn again
+    setNotice(`${t("problem.link_removed")} ${r.proposal} r${r.revision}`);
+    await reopenTerm(p.proposal);
+  };
+  const wayOut = (p: any, i: number): HTMLElement | string => {
+    const more = { id: "fix-" + i, ghost: true, suffix: ` (${p.proposal})` };
+    if (["not_for_class", "unknown", "wrong_kind", "undeclared", "not_approved"].includes(p.code)) return btn("problem.remove_link", () => { void removeLink(p); }, more);
+    if (p.field === "evidence") return btn("addev.open", () => { void openAddEvidence(p.proposal, p.name); }, more);
+    if (/^(labels|definitions)\.(en|fr)$/.test(p.field)) return btn("problem.open", () => openTerm(p.proposal), more);
+    return el("span", { class: "row" }, el("span", { class: "muted" }, t("problem.reject_only")), btn("problem.see", () => openTerm(p.proposal), more));
+  };
+  return el("div", { id: "group-problems", role: "status" }, el("p", { class: "warn" }, t("problem.title")),
+    el("ul", { class: "evidence" }, ...problems.map((p, i) => el("li", {}, el("div", { class: "row" },
+      el("span", {}, el("b", {}, `${p.proposal} ${p.name}`), ` · ${tv("problem.code.", p.code)} ${fieldName(p.field)}${p.target ? ` (${p.target})` : ""}`),
+      wayOut(p, i))))),
+    el("p", { class: "muted" }, t("problem.reject")));
 }

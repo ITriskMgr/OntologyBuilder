@@ -305,6 +305,12 @@ def create_app(state: EngineState) -> FastAPI:
         return state.svc().revise_proposal(pid, b["changes"], by="api", request_id=b["request_id"],
                                            expected_revision=b.get("expected_revision"))
 
+    @app.post("/api/proposals/{pid}/evidence")
+    async def evidence_add(pid: str, request: Request):
+        b = await request.json()
+        return state.svc().add_evidence(pid, b.get("evidence"), by="app", request_id=b["request_id"],
+                                        expected_revision=b.get("expected_revision"))
+
     @app.get("/api/owner/key")
     def owner_key():
         svc = state.svc()

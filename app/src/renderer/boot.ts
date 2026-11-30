@@ -299,6 +299,17 @@ async function smokePublishForm(): Promise<Record<string, any>> {
           await run(`dialog-add-term/${lang}/${sid}`);
         }
         closeDialogs(); termDraft = emptyTerm();
+        await openAddEvidence("P-0001", "Sample"); await run(`dialog-add-evidence/${lang}${emptyProject ? "/no source" : ""}`);
+        if (!emptyProject) {
+          const sel = document.getElementById("term-source") as HTMLSelectElement;
+          sel.value = "SRC-001"; sel.dispatchEvent(new Event("change"));
+          await waitFor(() => !!document.querySelector("#term-passages [data-block]"));
+          (document.querySelector("#term-passages [data-block]") as HTMLElement | null)?.click();
+          await run(`dialog-add-evidence/${lang}/SRC-001`);
+        }
+        closeDialogs();
+        const list = problemList(SAMPLE_PROBLEMS);
+        $("screen").append(list); await run(`problems/${lang}`); list.remove();
       }
       if (emptyProject && s === "requirements") { await newCq(); await run(`new-cq/${lang}`); cqEdit = null; }
       if (s === "review" && !emptyProject) {
@@ -356,7 +367,19 @@ const FIT_FORMS: Record<string, FitForm> = {
       termDraft = emptyTerm();
       await showScreen("review"); document.getElementById("btn-add-term")?.click();
       await waitFor(() => !!document.getElementById("dlg-add-term"));
+    } },
+  evidence: { id: "dlg-add-evidence", ok: "btn-do-add-evidence", error: "add-evidence-error", first: "#term-source", message: () => t("addev.none"),
+    open: async () => {
+      await showScreen("review"); await openAddEvidence("P-0001", "Sample");
+      const sel = document.getElementById("term-source") as HTMLSelectElement;
+      sel.value = "SRC-001"; sel.dispatchEvent(new Event("change"));
+      await waitFor(() => !!document.querySelector("#term-passages [data-block]"));
     } } };
+// The problems shown for the group, with the accessible name of each button (accessibility pass).
+const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld:labels.en", "missing:name", "kind:kind", "not_for_class:domain",
+  "unknown:parent", "wrong_kind:range", "undeclared:parent", "not_approved:parent"].map((x) => {
+  const [code, field] = x.split(":"); return { proposal: "P-0001", name: "Sample", code, field, target: "P-0002" };
+});
 (window as any).smokeFormFits = async (which: string, height: number): Promise<Record<string, any>> => {
   const form = FIT_FORMS[which];
   const res: Record<string, any> = { resized: await waitFor(() => Math.abs(innerHeight - height) <= 1, 3000), inner: innerHeight, failed: [] as string[] };
@@ -375,9 +398,9 @@ const FIT_FORMS: Record<string, FitForm> = {
     };
     const check = (what: string, ok: boolean): void => { if (!ok) res.failed.push(`${lang}: ${what}`); };
     const buttons = (when: string): void => [form.ok, form.id + "-close"].forEach((id) => check(`${id} ${when}`, seen(document.getElementById(id))));
-    check("enough fields", inputs.length >= 4);
+    check("enough fields", inputs.length >= (which === "evidence" ? 2 : 4));
     if (which === "project") check("warning about the open project", !!fields.querySelector(".warn"));
-    check("the first field has the focus", document.activeElement === dlg.querySelector(form.first));
+    check("the first field has the focus, and is in view", document.activeElement === dlg.querySelector(form.first) && seen(document.activeElement as HTMLElement));
     res[`scrolls_${lang}`] = fields.scrollHeight > fields.clientHeight + 1;
     buttons("at the top");
     fields.scrollTop = 0;
@@ -385,7 +408,8 @@ const FIT_FORMS: Record<string, FitForm> = {
     const error = document.getElementById(form.error);
     check("error at the top", seen(error) && (error?.textContent ?? "").startsWith(form.message()));
     buttons("with an error");
-    inputs.forEach((i, n) => { i.focus(); check(`field ${n + 1} in use`, seen(i)); buttons(`in field ${n + 1}`); });
+    inputs.forEach((i, n) => { i.blur(); i.focus(); // a field that already has the focus would not be brought into view
+       check(`field ${n + 1} in use`, seen(i)); buttons(`in field ${n + 1}`); });
     fields.scrollTop = fields.scrollHeight;
     buttons("at the bottom");
     dlg.close();
@@ -424,9 +448,14 @@ const FIT_FORMS: Record<string, FitForm> = {
     const before: any[] = await states();
     // what the lists must show exactly. In the approvals smoke, a term was deprecated and another rejected before this.
     const live = (k: string): string => before.filter((s) => s.kind === k && LIVE_STATUSES.includes(s.status)).map((s) => s.proposal).sort().join();
-    const classes = live("class"), props = live("object_property"), [from, to] = classes.split(",");
+    const classes = live("class"), props = live("object_property");
+    // linked to terms of its own group, so that the group can be approved later (smokeProblems). That group has two
+    // such classes in the plain smoke, and only one in the approvals smoke.
+    const own = classes.split(",").filter((id) => before.some((s) => s.proposal === id && s.group === "terms/core"));
+    const from = own[0], to = own[1] ?? own[0];
+    check("the plain check uses two classes", own.length >= 2 || before.some((s) => s.status === "deprecated"));
     const shownIn = (id: string): string => options(id).sort().join();
-    check("the project has two live classes and a live property", !!from && !!to && !!props);
+    check("the project has two live classes and a live property", classes.split(",").length >= 2 && !!from && !!props);
     if (before.some((s) => s.status === "deprecated")) check("control: a rejected term too", before.some((s) => s.status === "rejected"));
     out.not_live = before.filter((s) => !LIVE_STATUSES.includes(s.status)).map((s) => `${s.proposal} ${s.status}`);
     await open();
@@ -491,6 +520,97 @@ const FIT_FORMS: Record<string, FitForm> = {
     check("accents and signs in a search are forwarded", !isErr(await window.obai.api("GET", `/api/sources/SRC-001/passages?offset=0&limit=10&q=${encodeURIComponent("é (a) & b? 100% #漢")}`)));
   } catch (e) { failed.push(String(e)); }
   LANG = lang; termDraft = emptyTerm();
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.detailId = null; setError(null);
+  await showScreen("overview");
+  return { ...out, failed, ok: failed.length === 0 };
+};
+
+// A group that cannot be approved yet (BACKLOG 87), with the real buttons. `signer`: a stand-in key is enrolled, so
+// the Approve button can be available. The approvals part then approves the group for real, and main checks it.
+(window as any).smokeProblems = async (signer: boolean): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const out: Record<string, any> = {};
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const lang = LANG;
+  const listed = (): string[] => (review?.problems ?? []).map((p: any) => `${p.proposal}:${p.code}:${p.field}`);
+  const rows = (): string[] => Array.from(document.querySelectorAll("#group-problems li")).map((x) => x.textContent ?? "");
+  const approve = (): any => $$("btn-approve-group");
+  const fix = (pid: string, key: string): any => Array.from(document.querySelectorAll("#group-problems button"))
+    .find((b) => b.textContent === `${t(key)} (${pid})`);
+  const last = async (pid: string): Promise<any> => { const p = await window.obai.api("GET", `/api/proposals/${pid}`); return p.revisions[p.revisions.length - 1]; };
+  const refresh = async (): Promise<void> => { await showScreen("overview"); await showScreen("review"); };
+  try {
+    LANG = "fr"; rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.detailId = null; rv.sel.clear();
+    await showScreen("review");
+    check("control: no problem before", !!review && listed().length === 0 && !$$("group-problems"));
+    check("control: Approve is available only with a key", !!approve() && approve().disabled === !signer);
+    const make = async (name: string, more: any, evidence: any[]): Promise<string> => {
+      const r = await window.obai.api("POST", "/api/proposals", { payload: { kind: "class", name, labels: { en: name }, definitions: { en: "A.", fr: "Un." }, ...more }, evidence, group: "terms/core", request_id: uid() });
+      if (isErr(r)) failed.push(`${name}: ${r.message}`);
+      return r.proposal;
+    };
+    const fr = { labels: { en: "Smoke", fr: "Fumée" } };
+    const quote = [{ source: "SRC-001", block: 4, relation: "supports" }];
+    const other = await window.obai.api("POST", "/api/proposals", { payload: { kind: "class", name: "SmokeElsewhere", ...fr, definitions: { en: "A.", fr: "Un." } }, evidence: quote, group: "terms/smoke", request_id: uid() });
+    const a = await make("SmokeIncomplete", {}, []), b = await make("SmokeLinked", { ...fr, parent: other.proposal }, quote);
+    const c = await make("SmokeLinkedToo", { ...fr, parent: other.proposal }, quote);
+    await refresh();
+    check("each problem is listed", listed().sort().join() === [`${a}:missing:labels.fr`, `${a}:missing:evidence`, `${b}:not_approved:parent`, `${c}:not_approved:parent`].sort().join());
+    const shown = rows().join("\n");
+    check("with its term and its reason, in French", rows().length === 4 && shown.includes(`${a} SmokeIncomplete`) && shown.includes(`${t("problem.code.missing")} ${t("addterm.evidence")}`)
+      && shown.includes(`${t("problem.code.missing")} ${t("review.label")} (FR)`) && shown.includes(`${t("problem.code.not_approved")} ${t("addterm.parent")} (${other.proposal})`));
+    check("Approve is not available", approve()?.disabled === true);
+
+    check("control: the cursor is on another term of the list", rv.cur === 0 && curItem()?.id !== c && items().some((i) => i.id === c));
+    const twice = fix(c, "problem.remove_link");
+    twice?.click(); twice?.click(); // a double click
+    check("the link is removed with no filter too", await waitFor(() => rv.detail?.id === c && listed().length === 3, 8000));
+    await sleep(300);
+    check("once, with no error", (await last(c)).revision === 2 && (await last(c)).payload.parent === undefined && $("error-box").hidden === true);
+    check("Reject and Split act on the term that is open", curItem()?.id === c);
+
+    rv.f = { status: "", group: "terms/smoke", kind: "object_property", q: "", changes: true, sort: "id" }; // hides both terms
+    await showScreen("review", true);
+    check("control: the filters hide them", !items().some((i) => i.id === a || i.id === b));
+    fix(b, "problem.remove_link")?.click();
+    check("the link is removed and the term is shown", await waitFor(() => rv.detail?.id === b && items().some((i) => i.id === b) && listed().length === 2, 8000));
+    await sleep(300);
+    check("the cursor is on it", curItem()?.id === b);
+    const linked = await last(b);
+    check("only the link changed", linked.revision === 2 && linked.payload.parent === undefined && linked.payload.labels.fr === fr.labels.fr && linked.evidence.length === 1);
+
+    fix(a, "problem.open")?.click();
+    check("the incomplete term opens", await waitFor(() => rv.detail?.id === a && !!$$("edit-label-fr") && !!$$("btn-add-evidence"), 8000));
+    await sleep(300);
+    check("the cursor follows", curItem()?.id === a);
+    setInput($$("edit-label-fr"), "Fumée incomplète"); // typed, and not saved yet
+    $$("btn-add-evidence")?.click();
+    check("the evidence form opens", await waitFor(() => !!$$("dlg-add-evidence") && !!$$("term-source")));
+    $$("btn-do-add-evidence")?.click();
+    check("a passage is needed", ($$("add-evidence-error")?.textContent ?? "") === t("addev.none"));
+    const sel = $$("term-source"); sel.value = "SRC-001"; sel.dispatchEvent(new Event("change"));
+    check("the passages are shown", await waitFor(() => document.querySelectorAll("#term-passages [data-block]").length > 1));
+    (document.querySelector("#term-passages [data-block]") as HTMLElement | null)?.click();
+    check("the Add a term form stays empty", JSON.stringify(termDraft) === JSON.stringify(emptyTerm()));
+    $$("btn-do-add-evidence")?.click(); $$("btn-do-add-evidence")?.click(); // a double click
+    check("the evidence is added and the term is shown", await waitFor(() => !$$("dlg-add-evidence") && rv.detail?.id === a && rv.detail.revisions.length === 2 && !!$$("ev-0"), 8000));
+    await sleep(300);
+    const proved = await last(a);
+    check("once, and only the evidence changed", proved.revision === 2 && proved.evidence.length === 1 && proved.evidence[0].anchor.source === "SRC-001" && proved.payload.labels.fr === undefined);
+    check("the notice names it", ($("notice-box").textContent ?? "") === `${t("addev.done")} ${a} r2`);
+    check("the text not saved yet is kept", $$("edit-label-fr")?.value === "Fumée incomplète");
+    check("one problem is left", listed().join() === `${a}:missing:labels.fr` && approve()?.disabled === true);
+    $$("btn-save-revision")?.click();
+    check("then none, and Approve is as before", await waitFor(() => listed().length === 0 && !$$("group-problems") && !!approve() && approve().disabled === !signer, 8000));
+    check("all the changes are there", (await last(a)).payload.labels.fr === "Fumée incomplète" && (await last(a)).evidence.length === 1);
+    for (const bad of ["/api/proposals/P-0001/evidence?x=1", "/api/proposals/../evidence", "/api/proposals/P-0001/evidence/x"]) {
+      check(`not forwarded: ${bad}`, (await window.obai.api("POST", bad, {})).error === "path_not_allowed");
+    }
+    Object.assign(out, { terms: [a, b, c] });
+  } catch (e) { failed.push(String(e)); }
+  LANG = lang;
   document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
   rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.detailId = null; setError(null);
   await showScreen("overview");

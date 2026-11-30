@@ -14,7 +14,7 @@ from . import sources as S
 from .provider import RELATIONS
 from .runs_merge import WITHHELD
 from .store import REQUESTS_DIR
-from .util import ObaiError
+from .util import ObaiError, check_id
 
 NAME = re.compile(r"[^\W\d_][\w-]{0,79}")  # letters of any language first; it is not part of the term's address
 KINDS = ("class", "object_property")
@@ -32,7 +32,157 @@ def _same(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+def is_external(ref) -> bool:
+    return isinstance(ref, str) and ref.startswith(("http://", "https://"))
+
+
+def release_problems(payload: dict, evidence: list, languages: list[str], kinds: dict[str, str]) -> list[dict]:
+    """What would leave this proposal revision empty, or block every release after its approval (BACKLOG 87). An
+    approval creates a permanent address, so these are refused before it. Less strict than `add_term` on purpose: a
+    model run can give a term only a `context` passage, or a parent from an imported vocabulary, and it can be
+    released. `kinds`: the kind of every proposal, by ID. Each problem has a code and a field, for the app's texts."""
+    def problem(code: str, field: str, **more) -> dict:
+        return {"code": code, "field": field, **more}
+    out = []
+    kind = payload.get("kind")
+    if kind not in KINDS:
+        out.append(problem("kind", "kind"))
+    if not isinstance(payload.get("name"), str) or not payload["name"].strip():
+        out.append(problem("missing", "name"))
+    for field in ("labels", "definitions"):
+        given = payload.get(field) if isinstance(payload.get(field), dict) else {}
+        out += [problem("missing", f"{field}.{lang}") for lang in languages
+                if not isinstance(given.get(lang), str) or not given[lang].strip()]
+    if not evidence:
+        out.append(problem("missing", "evidence"))
+    for ref in REFS:
+        target = payload.get(ref)
+        if target in (None, ""):
+            continue
+        if ref != "parent" and kind == "class":
+            out.append(problem("not_for_class", ref))
+        elif is_external(target):
+            continue  # member_problems checks that a locked import declares it
+        elif not isinstance(target, str) or target not in kinds:
+            out.append(problem("unknown", ref, target=str(target)[:80]))
+        elif kinds[target] != (kind if ref == "parent" else "class"):
+            out.append(problem("wrong_kind", ref, target=target))
+    return out
+
+
+LINK_CODES = ("not_for_class", "unknown", "wrong_kind")
+WHY = {"kind": "its kind is not class or object_property", "missing": "it has no {field}",
+       "not_for_class": "it is a class, so it cannot have a {field}",
+       "unknown": "its {field} is not a proposal of this project ({target})",
+       "wrong_kind": "its {field}, {target}, is of the wrong kind",
+       "withheld": "it still has withheld text ({field}): write your own wording",
+       "undeclared": "its {field}, {target}, is not declared in any locked import",
+       "not_approved": "its {field}, {target}, is not approved and is not in this group"}
+# these were already refused at approval, but only after the owner had signed; their error codes are unchanged
+ERRORS = {"withheld": "conflict", "undeclared": "missing_dependency", "not_approved": "missing_dependency"}
+
+
+def explain(p: dict) -> str:
+    return WHY[p["code"]].format(field=p["field"], target=p.get("target", ""))
+
+
+def check_wellformed(payload: dict, kinds: dict[str, str], fields=("name", "labels", "definitions", *REFS)) -> None:
+    """Refuse what no later edit should have to repair, whoever proposes it. A term can still be incomplete here
+    (no French text or evidence yet): it can be completed before it is approved."""
+    if "name" in fields and (not isinstance(payload.get("name"), str) or not payload["name"].strip()
+                             or len(payload["name"]) > 200 or not payload["name"].isprintable()):
+        raise _bad("a proposal needs a name: at most 200 characters, on one line")
+    for field in ("labels", "definitions"):
+        given = payload.get(field)
+        if field in fields and (not isinstance(given, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in given.items())):
+            raise _bad(f"{field}: give a text for each language")
+    bad = [p for p in release_problems(payload, [True], [], kinds) if p["code"] in LINK_CODES and p["field"] in fields]
+    if bad:
+        raise _bad("; ".join(explain(p) for p in bad))
+
+
 class TermsMixin:
+    # ------------------------------------------------------------------ before an approval
+    def proposal_kinds(self) -> dict[str, str]:
+        return {p["id"]: p["revisions"][-1]["payload"].get("kind") for p in self._load_proposals()}
+
+    def member_problems(self, members: list[dict]) -> list[dict]:
+        """Every reason why these members cannot be approved together: those of release_problems, text still
+        withheld, and links that the approval would leave without a target."""
+        props = {p["id"]: p for p in self._load_proposals()}
+        usable = {m.get("proposal") for m in members} | {s["proposal"] for s in self.proposal_states()
+                                                         if s["approved_revision"] is not None}
+        declared = None  # read only if a link needs it: every locked import has to be parsed
+        kinds = {pid: p["revisions"][-1]["payload"].get("kind") for pid, p in props.items()}
+        langs = list(self.config().get("languages") or ["en", "fr"])
+        out = []
+        for m in members:
+            revs = props[m["proposal"]]["revisions"] if m.get("proposal") in props else []
+            n = m.get("revision")
+            if type(n) is not int or not 1 <= n <= len(revs):
+                continue  # not what is stored: approval refuses it as changed
+            rev = revs[n - 1]
+            payload = rev["payload"]
+            found = release_problems(payload, rev["evidence"], langs, kinds)
+            wrong = {p["field"] for p in found}
+            for field in ("labels", "definitions"):
+                given = payload.get(field)
+                found += [{"code": "withheld", "field": f"{field}.{lang}"} for lang, text in
+                          (given.items() if isinstance(given, dict) else ()) if str(text).startswith(WITHHELD)]
+            for ref in REFS:
+                target = payload.get(ref)
+                if target in (None, "") or ref in wrong:
+                    continue
+                if is_external(target):
+                    declared = self.declared_external_iris() if declared is None else declared
+                    if target not in declared:
+                        found.append({"code": "undeclared", "field": ref, "target": target})
+                elif target not in usable:
+                    found.append({"code": "not_approved", "field": ref, "target": target})
+            out += [{"proposal": m["proposal"], "name": str(payload.get("name") or ""), **p} for p in found]
+        return out
+
+    def require_complete(self, members: list[dict]) -> None:
+        """Nothing that cannot be approved is signed: an approval creates a permanent address for each new term."""
+        problems = self.member_problems(members)
+        if problems:
+            codes = [ERRORS.get(p["code"], "schema_validation") for p in problems]
+            code = "schema_validation" if "schema_validation" in codes else codes[0]
+            raise ObaiError(code, "nothing was approved, because some proposals are not ready: "
+                            + "; ".join(f"{p['proposal']}: {explain(p)}" for p in problems[:20])
+                            + ("; …" if len(problems) > 20 else "") + ". Correct or reject them first",
+                            {"problems": problems})
+
+    def add_evidence(self, pid: str, evidence: list[dict], *, by: str = "caller", request_id: str,
+                     expected_revision: int | None = None) -> dict:
+        """Add passages to a proposal, as a new revision. For an approved term this is a change that the owner must
+        approve again. Without it, a term approved without evidence would block every release: not even its
+        deprecation helps."""
+        check_id(pid, "proposal id")
+        if self.store.exists(f"{REQUESTS_DIR}/{request_id}.json"):
+            return self.mutate("proposal.evidence", request_id, None, lambda tx: None)
+        if expected_revision is None:  # a change made between these checks and the write is then refused
+            expected_revision = self.store.revision()
+        if self.store.read_yaml(f"src/proposals/{pid}.yaml") is None:
+            raise ObaiError("not_found", f"no proposal {pid}")
+        status = self._state_of(pid)["status"]
+        if status not in LIVE:
+            raise ObaiError("conflict", f"{pid} is {status}; evidence can be added only to a live proposal")
+        new = self._anchored(self._checked_evidence(evidence, need_support=False))
+
+        def fn(tx):
+            prop = self.store.read_yaml(f"src/proposals/{pid}.yaml")
+            last = prop["revisions"][-1]
+            have = {(e["anchor"]["source"], e["anchor"]["text_sha256"], e["relation"]) for e in last["evidence"]}
+            more = [e for e in new if (e["anchor"]["source"], e["anchor"]["text_sha256"], e["relation"]) not in have]
+            if not more:
+                return {"proposal": pid, "revision": last["revision"], "status": "unchanged"}
+            self._add_revision(prop, last["payload"], last["evidence"] + more, {"evidence": by})
+            tx.write_yaml(f"src/proposals/{pid}.yaml", prop)
+            return {"proposal": pid, "revision": prop["revisions"][-1]["revision"], "status": "proposed"}
+        return self.mutate("proposal.evidence", request_id, expected_revision, fn)
+
     # ------------------------------------------------------------------ passages
     def _open_source(self, sid) -> dict:
         row = next((r for r in self.sources() if r["source_id"] == sid), None) if isinstance(sid, str) else None
@@ -104,7 +254,7 @@ class TermsMixin:
             out[ref] = pid
         return out
 
-    def _checked_evidence(self, evidence) -> list[dict]:
+    def _checked_evidence(self, evidence, need_support: bool = True) -> list[dict]:
         if not isinstance(evidence, list) or not 1 <= len(evidence) <= EVIDENCE_MAX:
             raise _bad(f"evidence: choose 1 to {EVIDENCE_MAX} passages")
         out, seen, blocks = [], set(), {}
@@ -123,7 +273,7 @@ class TermsMixin:
             if block not in blocks[sid]:
                 raise ObaiError("not_found", f"evidence: {sid} has no passage {block}")
             out.append({"source": sid, "block": block, "relation": ev["relation"]})
-        if not any(ev["relation"] == "supports" for ev in out):
+        if need_support and not any(ev["relation"] == "supports" for ev in out):
             raise _bad("evidence: at least one passage must support the term")
         return out
 

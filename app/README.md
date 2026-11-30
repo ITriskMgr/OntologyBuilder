@@ -118,6 +118,12 @@ main then starts and kills a real agent server on the open project.
 forwards only its exact form (`offset`, `limit` and `q`). `POST /api/proposals`, which is less strict, is forwarded only in the smoke check.
 `projects.add_term` in the smoke JSON uses the real form on the example project, and `term_form_default` and `term_form_small` measure it.
 
+## Problems before an approval, and evidence (0.1.74)
+`GET /api/review/terms/core` gives the group's `problems`. `problemList` (`screens8.ts`) shows each one with its way out, and Approve is not
+available until none is left. "Add evidence…" sends `POST /api/proposals/P-n/evidence`; both forms use the same list of passages.
+In the smoke JSON, `projects.problems` goes through a whole repair with the real buttons, and `evidence_form_default` and
+`evidence_form_small` measure the form. In the approvals smoke, `problems_then_approved` counts the signatures asked for.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

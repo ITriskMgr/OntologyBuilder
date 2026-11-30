@@ -149,7 +149,7 @@ const GET_PATTERNS = [
 const POST_PATTERNS = [
   new RegExp(`^/api/providers/${PROVIDER_IDS}/configure$`),
   /^\/api\/runs\/RUN-[0-9]{1,6}\/cancel$/,
-  new RegExp(`^/api/proposals/${PID}/(?:revise|notes|split)$`),
+  new RegExp(`^/api/proposals/${PID}/(?:revise|notes|split|evidence)$`),
   new RegExp(`^/api/publications/${VER}/(?:prepare|submit)$`),
 ];
 // Query strings are validated key by key (names and value shapes), so a path cannot smuggle other parameters.
@@ -211,7 +211,9 @@ function helperPresent(): boolean {
 
 type HelperResult = { ok: true; json: any } | { ok: false; error: { error: string; message: string } };
 
+let signaturesAsked = 0; // read only by the smoke check
 function runHelper(args: string[], stdin?: string): Promise<HelperResult> {
+  if (args[0] === "sign") signaturesAsked += 1;
   return new Promise((resolve) => {
     if (!helperPresent()) {
       return resolve({ ok: false, error: { error: "owner_key_helper_missing", message: "run scripts/setup.sh" } });
@@ -937,6 +939,30 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   return out;
 }
 
+// BACKLOG 87: the shell's own approval is refused before a signature while a term is incomplete, and then works.
+async function smokeApproveAfter(terms: string[]): Promise<Record<string, any>> {
+  const approve = async (): Promise<any> => {
+    const v = await engineCall("GET", "/api/review/terms/core");
+    return approveGroup({ group: "terms/core", members: v.members, design_digest: v.design.digest });
+  };
+  const extra = await engineCall("POST", "/api/proposals", {
+    payload: { kind: "class", name: "SmokeNoEvidence", labels: { en: "x", fr: "x" }, definitions: { en: "x", fr: "x" } },
+    evidence: [], group: "terms/core", request_id: "ui-" + randomUUID() });
+  const asked = signaturesAsked;
+  const refused = await approve();
+  const notAsked = signaturesAsked === asked;
+  const added = await engineCall("POST", `/api/proposals/${extra.proposal}/evidence`,
+    { evidence: [{ source: "SRC-001", block: 4, relation: "supports" }], request_id: "ui-" + randomUUID() });
+  const done = await approve();
+  const askedOnce = signaturesAsked === asked + 1; // control: a complete group does ask
+  const states = await engineCall("GET", "/api/proposals");
+  const all = [...terms, extra.proposal].map((id) => states.find((s: any) => s.proposal === id));
+  return { refused: refused?.error ?? "not refused", names: refused?.message ?? "", not_asked: notAsked, asked_once: askedOnce, added: isErr(added) ? added : added.status,
+    done: isErr(done) ? done : "approved", statuses: all.map((s: any) => s?.status),
+    ok: refused?.error === "schema_validation" && String(refused?.message).includes(extra.proposal) && notAsked && askedOnce && added?.status === "proposed"
+      && !isErr(done) && terms.length === 3 && all.every((s: any) => s?.status === "approved" && s?.term_id) };
+}
+
 // Projects (BACKLOG 73), last because every switch reloads the page. The page drives its own buttons; main only
 // stands in for the native dialogs. A and B both have an ORSD revision 1: an unsaved draft must not follow the owner.
 async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
@@ -1020,13 +1046,17 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   const [w, h] = win!.getContentSize();
   o.form_default = await js(`window.smokeFormFits("project", ${h})`);
   o.term_form_default = await js(`window.smokeFormFits("term", ${h})`);
+  o.evidence_form_default = await js(`window.smokeFormFits("evidence", ${h})`);
   win!.setContentSize(w, 600);
   o.form_small = await js('window.smokeFormFits("project", 600)');
   o.term_form_small = await js('window.smokeFormFits("term", 600)');
+  o.evidence_form_small = await js('window.smokeFormFits("evidence", 600)');
   o.form_small_scrolls = [o.form_small, o.term_form_small].every((f) => f.scrolls_fr === true && f.scrolls_en === true); // control
   win!.setContentSize(w, h);
 
   o.add_term = await js("window.smokeAddTerm()");
+  o.problems = await js(`window.smokeProblems(${SMOKE_APPROVALS})`);
+  if (SMOKE_APPROVALS) o.problems_then_approved = await smokeApproveAfter(o.problems.terms ?? []);
 
   // the language: nothing above saved it; then each choice is saved, and is there after a plain reload (which reads
   // the file again, as a new start does)

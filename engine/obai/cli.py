@@ -598,6 +598,15 @@ def cmd_proposal(args):
         spec = yaml.safe_load(Path(args.id).read_text(encoding="utf-8"))
         return svc.propose_term(spec["payload"], evidence=spec.get("evidence"), group=spec.get("group", "terms/core"),
                                 by="cli", **_w(args, svc))
+    if args.action == "evidence":
+        evidence = []
+        for item in args.evidence or []:
+            source, _, rest = item.partition(":")
+            block, _, relation = rest.partition(":")
+            if not block.isdigit():
+                raise ObaiError("invalid_request", f"give each passage as SOURCE:BLOCK or SOURCE:BLOCK:RELATION, not {item!r}")
+            evidence.append({"source": source, "block": int(block), "relation": relation or "supports"})
+        return svc.add_evidence(args.id, evidence, by="cli", **_w(args, svc))
     changes: dict = {}
     for flag, key in ((args.label, "labels"), (args.definition, "definitions"), (args.translation, "translation")):
         for item in flag or []:
@@ -606,6 +615,10 @@ def cmd_proposal(args):
     for key in ("domain", "range", "parent"):
         if getattr(args, key):
             changes[key] = getattr(args, key)
+    for key in args.clear or []:
+        if key in changes:
+            raise ObaiError("invalid_request", f"--{key} and --clear {key} cannot be used together")
+        changes[key] = None
     return svc.revise_proposal(args.id, changes, by="cli", **_w(args, svc))
 
 
@@ -616,6 +629,7 @@ def cmd_review(args):
         return view
     if not view["members"]:
         raise ObaiError("invalid_request", f"nothing pending in {args.group}")
+    svc.require_complete(view["members"])  # before the owner is asked to confirm
     states = {s["proposal"]: s for s in svc.proposal_states()}
     lines = [f"Approve group {args.group} against design "
              f"{view['design']['design']}@{view['design']['revision']}" if view["design"] else "no approved design"]
@@ -980,8 +994,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_proposals)
 
     p = sub.add_parser("proposal", help="propose a revision (any caller); approval stays with the owner")
-    p.add_argument("action", choices=["revise", "add"])
-    p.add_argument("id", help="proposal ID (revise) or YAML file with payload and evidence (add)")
+    p.add_argument("action", choices=["revise", "add", "evidence"])
+    p.add_argument("id", help="proposal ID (revise, evidence) or YAML file with payload and evidence (add)")
+    p.add_argument("--evidence", action="append", metavar="SOURCE:BLOCK[:RELATION]",
+                   help="evidence: a passage to add (relation: supports, contradicts or context)")
+    p.add_argument("--clear", action="append", choices=["parent", "domain", "range"], help="revise: remove this link")
     p.add_argument("--label", action="append", metavar="LANG=TEXT")
     p.add_argument("--definition", action="append", metavar="LANG=TEXT")
     p.add_argument("--translation", action="append", metavar="LANG=STATUS")

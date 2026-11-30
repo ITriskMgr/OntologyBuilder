@@ -27,9 +27,8 @@ from .governance import GovernanceMixin
 from .corpus import CorpusMixin
 from .editing import EditingMixin
 from .runs import RunsMixin
-from .runs_merge import WITHHELD
 from .review import ReviewMixin
-from .terms import TermsMixin
+from .terms import REFS, TermsMixin, check_wellformed
 from .workbooks import WorkbooksMixin
 from .ops import OpsMixin
 from .safeguards import PARTS, SafeguardsMixin
@@ -38,7 +37,7 @@ from .docs import DocsMixin
 from .publish import PublishMixin
 from .benchmark import BenchmarkMixin
 from .imports import ImportsMixin
-from .provider import load_prompt
+from .provider import RELATIONS, load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
 from .util import (Clock, FixedClock, ObaiError, check_id, digest, dump_yaml, load_yaml, pretty_json, sha256_bytes,
                    scan_text, sha256_file)
@@ -293,24 +292,14 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         evidence: [{"source": "SRC-001", "block": n, "relation": "supports|contradicts|context"}].
         """
         for k in ("kind", "name", "labels", "definitions"):
-            if k not in payload:
+            if not isinstance(payload, dict) or k not in payload:
                 raise ObaiError("schema_validation", f"a proposal needs {k}")
         if payload["kind"] not in ("class", "object_property"):
             raise ObaiError("unsupported_construct", "increment B proposes classes and object properties only")
+        check_wellformed(payload, self.proposal_kinds())
         if not {"en"} <= set(payload["labels"]):
             raise ObaiError("schema_validation", "labels need at least en")
-        rows = {r["source_id"]: r for r in self.sources()}
-        evs = []
-        for ev in evidence or []:
-            r = rows.get(ev["source"])
-            if r is None:
-                raise ObaiError("not_found", f"no source {ev['source']}")
-            block = next((b for b in self._blocks(r["source_id"], int(r["revision"])) if b["block"] == ev["block"]), None)
-            if block is None:
-                raise ObaiError("not_found", f"{ev['source']} has no block {ev['block']}")
-            evs.append({"anchor": S.anchor_for(r["source_id"], int(r["revision"]), r["sha256"], block),
-                        "relation": ev.get("relation", "supports"), "kind": "documented",
-                        "quote_policy": "private-pointer" if S.is_restricted(r) else "quote-internal"})
+        evs = self._anchored(evidence)
         names = {p["revisions"][-1]["payload"]["name"] for p in self._load_proposals()}
         if payload["name"] in names:
             raise ObaiError("conflict", f"a proposal named {payload['name']} exists; revise it instead")
@@ -326,9 +315,30 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             return {"proposal": pid, "revision": 1, "status": "proposed"}
         return self.mutate("proposal.add", request_id, expected_revision, fn)
 
+    def _anchored(self, evidence: list[dict] | None) -> list[dict]:
+        """Evidence as it is stored: an anchor to each passage, never its text."""
+        rows = {r["source_id"]: r for r in self.sources()}
+        evs = []
+        for ev in evidence or []:
+            if not isinstance(ev, dict) or not isinstance(ev.get("source"), str) or type(ev.get("block")) is not int:
+                raise ObaiError("schema_validation", "evidence: each passage needs a source and a block number")
+            if ev.get("relation", "supports") not in RELATIONS:
+                raise ObaiError("schema_validation", f"evidence: the relation is one of {', '.join(sorted(RELATIONS))}")
+            r = rows.get(ev["source"])
+            if r is None:
+                raise ObaiError("not_found", f"no source {ev['source']}")
+            block = next((b for b in self._blocks(r["source_id"], int(r["revision"])) if b["block"] == ev["block"]), None)
+            if block is None:
+                raise ObaiError("not_found", f"{ev['source']} has no block {ev['block']}")
+            evs.append({"anchor": S.anchor_for(r["source_id"], int(r["revision"]), r["sha256"], block),
+                        "relation": ev.get("relation", "supports"), "kind": "documented",
+                        "quote_policy": "private-pointer" if S.is_restricted(r) else "quote-internal"})
+        return evs
+
     def revise_proposal(self, pid: str, changes: dict, *, by: str = "caller", request_id: str,
                         expected_revision: int | None = None) -> dict:
-        """Propose a new revision (any caller may propose; only the owner approves)."""
+        """Propose a new revision (any caller may propose; only the owner approves). An empty parent, domain or
+        range removes that link."""
         allowed = {"labels", "definitions", "translation", "domain", "range", "parent"}
         if not set(changes) <= allowed:
             raise ObaiError("unsupported_construct", f"increment A can revise only {sorted(allowed)}")
@@ -341,7 +351,11 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             last = prop["revisions"][-1]
             payload = json.loads(json.dumps(last["payload"]))
             for k, v in changes.items():
-                payload[k] = {**payload.get(k, {}), **v} if isinstance(v, dict) else v
+                if k in REFS and v in (None, ""):
+                    payload.pop(k, None)
+                else:
+                    payload[k] = {**payload.get(k, {}), **v} if isinstance(v, dict) else v
+            check_wellformed(payload, self.proposal_kinds(), tuple(changes))  # what is changed now, not older content
             if self._rev_hash(payload, last["evidence"]) == last["hash"]:
                 return {"proposal": pid, "revision": last["revision"], "status": "unchanged"}
             self._add_revision(prop, payload, last["evidence"], {"edit": by})
@@ -411,6 +425,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         view = {"group": group, "design": design, "members": members, "mint": self.mint_plan(members)}
         view["approval_digest"] = digest({"group": group, "design": design["digest"] if design else None,
                                           "members": members, "mint": view["mint"]})
+        view["problems"] = self.member_problems(members)  # why it cannot be approved yet; not part of what is signed
         return view
 
     def approve_group(self, group: str, members: list[dict], design_digest: str, authority=None, *,
@@ -431,27 +446,8 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             changed = [m for m in view["members"] if m not in shown] + [m for m in shown if m not in view["members"]]
             raise ObaiError("conflict", "the group changed since it was shown; nothing was approved",
                             {"changed": changed})
+        self.require_complete(shown)
         props = {p["id"]: p for p in self._load_proposals()}
-        states = {s["proposal"]: s for s in self.proposal_states()}
-        member_ids = {m["proposal"] for m in shown}
-        external = self.declared_external_iris()
-        for m in shown:
-            payload = props[m["proposal"]]["revisions"][m["revision"] - 1]["payload"]
-            gaps = [f"{f}.{lang}" for f in ("labels", "definitions") for lang, t in (payload.get(f) or {}).items()
-                    if str(t).startswith(WITHHELD)]
-            if gaps:
-                raise ObaiError("conflict", f"{m['proposal']} still has withheld text ({', '.join(gaps)}): write your "
-                                            "own wording before approving it")
-            for ref in ("domain", "range", "parent"):
-                t = payload.get(ref)
-                if not t:
-                    continue
-                if self._is_external_ref(t):
-                    if t not in external:
-                        raise ObaiError("missing_dependency", f"{m['proposal']} {ref} {t} is not declared in any "
-                                                              "locked import")
-                elif t not in member_ids and states[t]["approved_revision"] is None:
-                    raise ObaiError("missing_dependency", f"{m['proposal']} {ref} {t} is not approved")
         body = {"group": group,
                 "design": {"id": design["design"], "revision": design["revision"], "digest": design["digest"]},
                 "members": shown, "minted": view["mint"]}

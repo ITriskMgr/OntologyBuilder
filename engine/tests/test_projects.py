@@ -241,7 +241,7 @@ def test_a_new_project_reaches_a_signed_release_with_only_the_apps_routes(tmp_pa
     """Every step uses a route that the app calls (no terminal), including the first ORSD, question and design. The
     terms come from RECORDED model answers, or are added by hand with no model and no run at all. The key is a
     software test key. The app cannot import a vocabulary yet (BACKLOG 77), so a term placed under an external one
-    is refused at approval."""
+    is refused before the approval is signed, until that link is removed."""
     external_parent = terms == "recorded, with an external parent"
     def strip(x):
         if isinstance(x, dict):
@@ -285,10 +285,17 @@ def test_a_new_project_reaches_a_signed_release_with_only_the_apps_routes(tmp_pa
         assert run["state"] == "done", run
     accept_requirements(c, key)
     assert decide(c, key, "design", "ad", **design_params(c)).status_code == 200
+    if external_parent:  # refused before anything is signed, and listed; the app can remove the link (BACKLOG 87)
+        r = c.post("/api/owner/statement", json={"kind": "group", **group_params(c)})
+        assert r.status_code != 200 and r.json()["error"] == "missing_dependency"
+        assert "not declared in any locked import" in r.json()["message"]
+        problems = c.get("/api/review/terms/core").json()["problems"]
+        assert problems and {(p["code"], p["field"]) for p in problems} == {("undeclared", "parent")}
+        for p in problems:
+            done, text = ok(c.post(f"/api/proposals/{p['proposal']}/revise",
+                                   json={"changes": {"parent": None}, "request_id": f"remove-{p['proposal']}"}))
+            assert done, text
     done, text = ok(decide(c, key, "group", "ag", **group_params(c)))
-    if external_parent:
-        assert not done and "not declared in any locked import" in text
-        return
     assert done, text
     assert decide(c, key, "safeguards", "as", digest=c.get("/api/safeguards").json()["digest"]).status_code == 200
     job = wait(c.post("/api/jobs/pipeline").json()["job"])

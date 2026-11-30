@@ -144,6 +144,7 @@ class GovernanceMixin:
             msg = self._statement("design.approve", prev, design={"id": p["design"], "revision": int(p["revision"]),
                                                                   "digest": p["digest"]})
         elif kind == "group":
+            self.require_complete(self._members(p["members"]))  # before the owner is asked to sign
             mint = self.mint_plan(p["members"])
             msg = self._statement("proposal.approve", prev, group=p["group"], design=p["design_digest"],
                                   members=self._members(p["members"]), mint=mint)

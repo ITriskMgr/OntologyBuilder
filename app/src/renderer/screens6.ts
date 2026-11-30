@@ -330,6 +330,9 @@ function detailPane(): HTMLElement | null {
       el("button", { type: "button", class: "linklike", id: "ev-" + i, onclick: () => { void whenIdle("screen", () => { srcFocus = { source: a.source, locator: a.locator }; void showScreen("sources"); }); } }, `${a.source}@${a.revision} ${JSON.stringify(a.locator ?? {})}`),
       a.language ? el("span", { class: "muted" }, ` (${a.language})`) : null);
   })) : el("p", { class: "muted" }, rv.detailMissing ? t("review.evidence_unavailable") : t("findings.none")));
+  if (rv.detail && LIVE_STATUSES.includes(rv.detail.state?.status)) {
+    c.append(el("div", { class: "actions" }, btn("addev.open", () => { void openAddEvidence(it.id, it.name ?? ""); }, { id: "btn-add-evidence", ghost: true })));
+  }
   // notes
   c.append(el("h3", {}, t("review.notes")), notesPanel());
   // revision diff
@@ -394,6 +397,8 @@ function listView(main: HTMLElement): void {
   if (review && review.items && review.items.length) {
     gv.append(table(["review.col.proposal", "review.col.revision", "review.col.kind", "review.col.name", "review.col.en", "review.col.fr", "review.col.hash"],
       review.items.map((i: any) => [i.proposal, String(i.revision), String(i.kind), String(i.name), String(i.labels?.en ?? ""), String(i.labels?.fr ?? ""), mono(short(i.hash))])));
+    const problems: any[] = review.problems ?? [];
+    if (problems.length) gv.append(problemList(problems));
     gv.append(el("p", {}, `${t("review.digest")}: `, mono(short(review.approval_digest))));
     gv.append(btn("btn.approve_group", () => { void (async () => {
       setError(null);
@@ -401,7 +406,7 @@ function listView(main: HTMLElement): void {
       const r = await window.obai.approveGroup({ group: review.group, members: review.members, design_digest: review.design.digest, expected_revision: proj?.revision });
       if (isErr(r)) setError(r); else setNotice(t("touchid.approved"));
       await showScreen("review", true);
-    })(); }, { primary: true, id: "btn-approve-group", disabled: !canApprove() }), approveHint() ?? "");
+    })(); }, { primary: true, id: "btn-approve-group", disabled: !canApprove() || problems.length > 0 }), approveHint() ?? "");
   } else gv.append(el("p", { class: "muted" }, t("review.none")));
   main.append(gv);
 }
@@ -411,9 +416,14 @@ async function loadGraph(): Promise<void> { rv.graph = await call("GET", `/api/g
 async function loadTree(): Promise<void> { rv.tree = await call("GET", `/api/tree?scope=${rv.scope}`); }
 async function loadPending(): Promise<void> { rv.pending = await call("GET", "/api/diff/pending"); }
 
+function showOnly(id: string): void { // clears every other filter: each of them could hide the term
+  rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: id, changes: false, sort: rv.f.sort }; rv.offset = 0; rv.cur = 0;
+}
+// Reject and Split act on the row with the cursor, so it must be on the term that is opened.
+function cursorOn(id: string): void { rv.cur = Math.max(0, items().findIndex((i) => i.id === id)); }
 function openTerm(id: string): void {
-  rv.view = "list"; rv.f.q = id; rv.f.status = ""; rv.offset = 0; rv.cur = 0;
-  void (async () => { await showScreen("review", true); await loadDetail(id); })();
+  showOnly(id);
+  void (async () => { await showScreen("review", true); cursorOn(id); await loadDetail(id); })();
 }
 
 function scopeBar(): HTMLElement {

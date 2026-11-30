@@ -91,7 +91,10 @@ def test_a_change_between_the_checks_and_the_write_is_refused(svc, monkeypatch):
     assert e.value.code == "stale_revision"
 
 
-# (payload, evidence) that propose_term accepts; each could be approved, but not released, or is empty
+# (payload, evidence) refused here. propose_term also refuses MALFORMED ones since 0.1.74 (BACKLOG 87), and accepts
+# the others, which can be completed later, or are only stricter here
+MALFORMED = ("empty name", "class with a domain", "class with a range", "property as the parent of a class",
+             "class as the parent of a property", "property as a domain", "unknown relation")
 LOOSE = {
     "no evidence": (TERM, []),
     "no French label": ({**TERM, "labels": {"en": "x"}}, EV),
@@ -112,9 +115,14 @@ LOOSE = {
 
 
 @pytest.mark.parametrize("case", LOOSE)
-def test_what_the_other_way_accepts_is_refused_here(svc, case):
+def test_what_is_refused_here_and_what_the_other_way_accepts(svc, case):
     payload, evidence = LOOSE[case]
     _refused(svc, payload, evidence)
+    if case in MALFORMED:
+        with pytest.raises(ObaiError) as e:
+            svc.propose_term(copy.deepcopy(payload), evidence=copy.deepcopy(evidence), request_id="loose")
+        assert e.value.code == "schema_validation"
+        return
     assert svc.propose_term(copy.deepcopy(payload), evidence=copy.deepcopy(evidence), request_id="loose")["status"] == "proposed"
 
 
@@ -122,8 +130,6 @@ def test_what_the_other_way_accepts_is_refused_here(svc, case):
                                          (["P-0001"], "not_found"), (5, "not_found")])
 def test_a_link_must_be_to_a_proposal_of_this_project(svc, parent, code):
     _refused(svc, {**TERM, "parent": parent}, code=code)
-    if parent == "P-9999":
-        assert svc.propose_term({**TERM, "parent": parent}, evidence=EV, request_id="loose")["status"] == "proposed"
 
 
 def test_a_link_to_a_term_that_is_no_longer_live_is_refused(svc):
