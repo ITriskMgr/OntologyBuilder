@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.79 — 2026-11-30 — The smoke check waits for the new Design screen
+- **Only the smoke check changes** (BACKLOG 93); this code does not run in normal use. The first 0.1.78 build stopped at the packaged smoke check: in Design, the comparison of two revisions was not shown. It failed in 1 of 4 runs of the same app.
+- **Cause:** after a new revision is saved, the old screen stays for a moment while the new one loads. The check could go on too early: it accepted that no revision was loaded yet, and the old Compare button was still there. Its click then did nothing.
+- **Confirmed with two temporary controls,** with the Design screen's loading slowed by 400 ms. The old wait fails with exactly the same result, and the new one passes. An earlier control, which only checked more often, did not reproduce the failure. The check now waits until the new revision is loaded and can be chosen on screen. No other wait in the smoke check has this weakness.
+- No 0.1.78 app is kept. The notarized and installed app is 0.1.76.
+
 ## 0.1.78 — 2026-11-30 — A source's authority can be seen and corrected
 - **The Sources table now shows each source's authority**, next to its title (BACKLOG 92). Click it to correct it: choose the right value, then Save. This is how to correct a URL that was recorded as "secondary" by mistake before 0.1.77 (BACKLOG 71).
 - **A correction changes only the authority and the note of the source's current revision.** The note keeps the old value. Earlier revisions, the content and the rights do not change. Nothing is signed or sent. A test shows that the owner's signature of the source rights still holds, and that a new source, as a control, does need a new one.

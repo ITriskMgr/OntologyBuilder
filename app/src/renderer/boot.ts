@@ -1099,7 +1099,10 @@ async function smokeForms(): Promise<Record<string, any>> {
   const key = Object.keys(sections)[0] ?? "";
   type(area("design.sections"), pretty({ ...sections, [key]: "Changed by the smoke check" }));
   click("btn-fork");
-  const forked = await waitFor(() => designs.length === count + 1 && !!document.getElementById("btn-diff") && dsView?.revision !== from, 6000);
+  // Wait for the new screen (BACKLOG 93): before it is drawn, dsView is null for a moment and the old Compare button,
+  // which then does nothing, is still there. The new revision can be chosen only on the new screen.
+  const forked = await waitFor(() => designs.length === count + 1 && !!dsView && dsView.revision !== from && !!document.getElementById("btn-diff")
+    && !!$("screen").querySelector(`select[aria-label="${t("diff.b")}"] option[value="${dsView.revision}"]`), 6000);
   const to = designs[designs.length - 1]?.revision;
   pick("diff.a", String(from)); pick("diff.b", String(to));
   click("btn-diff");
