@@ -31,7 +31,14 @@ def _out(args, obj, text: str | None = None) -> None:
 
 def _svc(args):
     from .service import ApplicationService
-    return ApplicationService(Path(args.project))
+    from .sessions import Session
+    svc = ApplicationService(Path(args.project))
+    if getattr(args, "_session", None) is None:  # once per command; main() closes it
+        args._session = Session(svc.store, "terminal")
+        warning = args._session.warning()
+        if warning:
+            print(warning, file=sys.stderr)  # never on stdout, which can be JSON
+    return svc
 
 
 def _w(args, svc) -> dict:
@@ -160,6 +167,8 @@ def cmd_reconcile(args):
 
 def cmd_backup(args):
     from .service import ApplicationService
+    from .sessions import BACKUP_WARNING, RESTORE_WARNING
+    print(BACKUP_WARNING if args.action == "create" else RESTORE_WARNING, file=sys.stderr)
     if args.action == "create":
         return _svc(args).backup(args.file, include_private=args.include_private)
     return ApplicationService.restore(args.file, args.dest)
@@ -1036,6 +1045,9 @@ def main(argv=None) -> int:
     except ObaiError as e:
         print(json.dumps(e.to_dict(), indent=2, ensure_ascii=False), file=sys.stderr)
         return 2
+    finally:
+        if getattr(args, "_session", None) is not None:
+            args._session.close()
     if res is not None:
         _out(args, res)
     return args._exit

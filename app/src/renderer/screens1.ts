@@ -77,10 +77,13 @@ async function switchTo(open: () => Promise<any>): Promise<void> {
   if (r.same) { setNotice(`${t("project.already_open")} ${r.opened}`); await showScreen(currentScreen, true); }
 }
 // Leaving a project loses what is not saved in it: ask first. Close has the focus, so Enter does not leave.
-function leaveThen(open: () => Promise<any>): void {
-  if (!proj) { void switchTo(open); return; }
-  const dlg = openDialog("project.leave_title", el("div", { class: "form" }, el("p", {}, t("project.leave_text")), el("p", {}, el("b", {}, String(proj.project)))),
-    [btn("btn.leave_project", () => { dlg.close(); void switchTo(open); }, { primary: true, id: "btn-do-leave" })], "dlg-leave");
+// `warning`: shown in the same dialog, also when no project is open.
+function leaveThen(open: () => Promise<any>, warning = ""): void {
+  if (!proj && !warning) { void switchTo(open); return; }
+  const dlg = openDialog(proj ? "project.leave_title" : "trust.open_title", el("div", { class: "form" },
+    ...(proj ? [el("p", {}, t("project.leave_text")), el("p", {}, el("b", {}, String(proj.project)))] : []),
+    warning ? el("p", { class: "warn", id: "leave-warning" }, t(warning)) : ""),
+    [btn(proj ? "btn.leave_project" : "btn.continue", () => { dlg.close(); void switchTo(open); }, { primary: true, id: "btn-do-leave" })], "dlg-leave");
   document.getElementById("dlg-leave-close")?.focus();
 }
 
@@ -112,7 +115,7 @@ function projectCard(): HTMLElement {
     : el("p", { class: "muted" }, t("project.none")));
   c.append(el("div", { class: "actions" },
     btn("btn.new_project", () => openNewProject(), { id: "btn-new-project", primary: !proj }),
-    btn("btn.open_project", () => leaveThen(() => window.obai.openProject({ lang: LANG })), { id: "btn-open-project" })));
+    btn("btn.open_project", () => leaveThen(() => window.obai.openProject({ lang: LANG }), "trust.open"), { id: "btn-open-project" })));
   const others = recents.filter((r) => r.path !== projPath);
   if (others.length) c.append(el("h3", {}, t("project.recent")), el("ul", { class: "recents", id: "recent-projects" }, ...others.map((r) => el("li", {},
     el("button", { type: "button", class: "ghost", disabled: !r.found, onclick: () => leaveThen(() => window.obai.openRecent({ id: r.id, lang: LANG })) }, r.name),

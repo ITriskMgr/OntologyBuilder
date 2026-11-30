@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
 import { ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -1001,6 +1001,19 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   wc.removeListener("did-finish-load", onLoad);
   o.recents_file = readRecents().map((x) => x.name);
 
+  // warnings; then a second program really uses the open project, and is killed
+  o.warnings = await js("window.smokeWarnings()");
+  o.alone = await js("window.smokeSharedWith('agent', false)");
+  const agentArgs = ["--project", example, "mcp"];
+  const agent = PACKAGED
+    ? spawn(path.join(RES, "obai-engine", "obai-engine"), agentArgs, { stdio: ["pipe", "ignore", "ignore"] })
+    : spawn(path.join(REPO, ".venv", "bin", "python"), ["-m", "obai.cli", ...agentArgs], { cwd: path.join(REPO, "engine"), stdio: ["pipe", "ignore", "ignore"] });
+  try { o.agent_seen = await js("window.smokeSharedWith('agent', true)"); } finally { agent.kill("SIGKILL"); }
+  o.agent_gone = await js("window.smokeSharedWith('agent', false)");
+  const roles = (items: Electron.MenuItem[]): string[] => items.flatMap((i) => [String(i.role ?? "").toLowerCase(), ...(i.submenu ? roles(i.submenu.items) : [])]);
+  const menu = roles(Menu.getApplicationMenu()?.items ?? []);
+  o.menu_has_no_reload = !menu.includes("reload") && !menu.includes("forcereload") && menu.includes("copy") && menu.includes("quit");
+
   // the New project form fits: at the default window size and in a smaller window (a project is open)
   const [w, h] = win!.getContentSize();
   o.form_default = await js(`window.smokeNewProjectFits(${h})`);
@@ -1149,6 +1162,14 @@ app.whenReady().then(async () => {
       (PACKAGED ? path.join(app.getPath("userData"), "workspace") : path.join(REPO, "workspace", "app"));
   }
 
+  // The standard menu, without Reload and Force Reload: they would skip the warning about work in progress (BACKLOG 84)
+  // and the question asked before unsaved work is lost. The page has its own Refresh button.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: "appMenu" }, { role: "fileMenu" }, { role: "editMenu" },
+    { label: "View", submenu: [{ role: "toggleDevTools" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" },
+      { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
+    { role: "windowMenu" },
+  ]));
   registerIpc();
   try {
     await startEngine();

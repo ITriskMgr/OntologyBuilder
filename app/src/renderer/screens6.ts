@@ -327,7 +327,7 @@ function detailPane(): HTMLElement | null {
   c.append(ev.length ? el("ul", { class: "evidence" }, ...ev.map((x, i) => {
     const a = x.anchor ?? {};
     return el("li", {}, pill(x.relation === "supports" ? "approved" : "draft", tv("rel.", x.relation)), " ",
-      el("button", { type: "button", class: "linklike", id: "ev-" + i, onclick: () => { srcFocus = { source: a.source, locator: a.locator }; void showScreen("sources"); } }, `${a.source}@${a.revision} ${JSON.stringify(a.locator ?? {})}`),
+      el("button", { type: "button", class: "linklike", id: "ev-" + i, onclick: () => { void whenIdle("screen", () => { srcFocus = { source: a.source, locator: a.locator }; void showScreen("sources"); }); } }, `${a.source}@${a.revision} ${JSON.stringify(a.locator ?? {})}`),
       a.language ? el("span", { class: "muted" }, ` (${a.language})`) : null);
   })) : el("p", { class: "muted" }, rv.detailMissing ? t("review.evidence_unavailable") : t("findings.none")));
   // notes
@@ -655,20 +655,20 @@ screenRenderers.settings = async () => {
   const c = card("backup.title", el("p", { class: "muted" }, t("backup.note")),
     el("label", { class: "field check" }, cb, t("backup.include_private")),
     backupPrivate ? el("p", { class: "warn", id: "bk-warn" }, t("backup.private_warning")) : null,
-    el("div", { class: "actions" }, btn("btn.backup", () => { void (async () => {
+    el("div", { class: "actions" }, btn("btn.backup", () => { void whenIdle("files", () => warnThen("trust.backup_title", "trust.backup", () => { void (async () => {
       setError(null);
       const r = await window.obai.backupProject({ include_private: backupPrivate });
       if (isErr(r)) { setError(r); return; }
       if (r.cancelled) return;
       backupResult = r; await renderScreen();
-    })(); }, { id: "btn-backup", primary: true, disabled: !proj }),
-      btn("btn.restore", () => { void (async () => {
+    })(); })); }, { id: "btn-backup", primary: true, disabled: !proj }),
+      btn("btn.restore", () => warnThen("trust.restore_title", "trust.restore", () => { void (async () => {
         setError(null);
         const r = await window.obai.restoreProject();
         if (isErr(r)) { setError(r); return; }
         if (r.cancelled) return;
         restoreResult = r; await renderScreen();
-      })(); }, { id: "btn-restore" })));
+      })(); }), { id: "btn-restore" })));
   if (backupResult) c.append(el("p", { id: "bk-result" }, `${t("backup.done")}: `, mono(backupResult.backup), ` · ${backupResult.files} ${t("backup.files")} · ${t("backup.private_skipped")}: ${backupResult.private_skipped}`));
   if (restoreResult) {
     c.append(el("p", { id: "rs-result" }, `${t("backup.restored")}: `, mono(restoreResult.restored), ` · ${restoreResult.files} ${t("backup.files")}`),

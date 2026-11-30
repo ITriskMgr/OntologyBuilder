@@ -41,6 +41,27 @@ class EngineState:
         self.jobs: dict[str, dict] = {}
         self.threads: list[threading.Thread] = []  # jobs still at work (a crashed job's own state can stay "running")
         self.lock = threading.Lock()
+        self.session = None  # tells the terminal and agents that the app uses this project
+        if self.project:
+            try:
+                self._announce(self.project)
+            except ObaiError:
+                pass  # not a usable project: the first request says why
+
+    def _announce(self, root: Path) -> None:
+        from .sessions import Session
+        from .store import ProjectStore
+        session, old = Session(ProjectStore(root), "app"), self.session
+        self.session = session
+        if old is not None:
+            old.close()
+
+    def working(self) -> bool:
+        return any(th.is_alive() for th in list(self.threads))
+
+    def also_used_by(self) -> list[str]:
+        session = self.session
+        return session.others() if session is not None else []
 
     def svc(self):
         from .service import ApplicationService
@@ -59,13 +80,15 @@ class EngineState:
         `same` is true when this very project was already open: the page can then keep its unsaved work."""
         from .service import ApplicationService
         with self.lock:
-            if any(th.is_alive() for th in self.threads):
+            if self.working():
                 raise ObaiError("conflict", "a run or a build is still running in the open project; wait for it to "
                                             "finish, or cancel the run, then try again")
             root = find()
             cfg = ApplicationService(root).config()
             now = (str(root), cfg["project_id"])
             same = self.opened == now and self.project == root
+            if not same or self.session is None:
+                self._announce(root)
             self.project, self.opened = root, now
         return {"path": str(root), "name": str(cfg["name"]), "same": same}
 
@@ -86,7 +109,10 @@ def create_app(state: EngineState) -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"version": __version__, "project": str(state.project) if state.project else None}
+        """Also what the app warns about: a run or a build at work, and who else uses the project. This never opens
+        the project, so the app can ask often."""
+        return {"version": __version__, "project": str(state.project) if state.project else None,
+                "working": state.working(), "also_used_by": state.also_used_by()}
 
     @app.post("/api/example/open")
     def example_open():

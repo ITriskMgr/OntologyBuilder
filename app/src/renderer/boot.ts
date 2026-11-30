@@ -279,6 +279,14 @@ async function smokePublishForm(): Promise<Record<string, any>> {
       if (s === "overview") {
         openNewProject(); await run(`dialog-new-project/${lang}`); closeDialogs();
         leaveThen(async () => ({})); await run(`dialog-leave/${lang}`); closeDialogs();
+        leaveThen(async () => ({}), "trust.open"); await run(`dialog-leave-warning/${lang}`); closeDialogs();
+        warnThen("trust.restore_title", "trust.restore", () => undefined); await run(`dialog-restore/${lang}`); closeDialogs();
+        warnThen("trust.backup_title", "trust.backup", () => undefined); await run(`dialog-backup/${lang}`); closeDialogs();
+        const real = readActivity;
+        readActivity = async () => ({ working: true, also_used_by: ["agent", "app", "terminal"] });
+        await checkActivity(); await run(`banner/${lang}`);
+        await whenIdle("screen", () => undefined); await run(`dialog-work/${lang}`); closeDialogs();
+        readActivity = real; await checkActivity();
       }
       if (emptyProject && s === "requirements") { await newCq(); await run(`new-cq/${lang}`); cqEdit = null; }
       if (s === "review" && !emptyProject) {
@@ -362,6 +370,111 @@ async function smokePublishForm(): Promise<Record<string, any>> {
   LANG = orig; await showScreen("overview");
   res.ok = res.resized && res.failed.length === 0;
   return res;
+};
+
+// Warnings (0.1.69), with the real buttons. Only the engine's answer about work in progress is replaced here; the
+// answer itself is tested in test_sessions.py, and main tests a second program for real.
+(window as any).smokeWarnings = async (): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const shown = (id: string): boolean => !!document.querySelector(`dialog#${id}[open]`);
+  const click = (id: string): void => { document.getElementById(id)?.click(); };
+  // a button that asks first: the safe button has the focus, and closing does nothing
+  const asks = async (button: string, dlg: string, text: string): Promise<void> => {
+    click(button);
+    check(`${button} asks`, await waitFor(() => shown(dlg)));
+    check(`${button}: the text`, (document.getElementById(dlg)?.textContent ?? "").includes(t(text)));
+    check(`${button}: close has the focus`, document.activeElement?.id === `${dlg}-close`);
+  };
+  const real = readActivity, lang = LANG, openProj = proj;
+  const work = async (working: boolean): Promise<void> => { readActivity = async () => ({ working, also_used_by: [] }); await checkActivity(); };
+  const go = async (s: ScreenName): Promise<void> => { click("nav-" + s); check(`goes to ${s} without asking`, await waitFor(() => currentScreen === s && !!$("screen").querySelector("h1") && !dialogOpen())); await sleep(150); };
+  try {
+    LANG = "fr"; await showScreen("overview");
+    await work(false);
+    check("no banner when nothing is at work", $("activity-box").hidden === true);
+    await go("sources"); await go("overview"); // control: no question when nothing is at work
+
+    await work(true);
+    const banner = $("activity-box");
+    scrollTo(0, document.documentElement.scrollHeight); await sleep(100);
+    const r = banner.getBoundingClientRect();
+    check("the banner stays in view", !banner.hidden && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && scrollY > 0);
+    check("the banner's text", (banner.textContent ?? "").includes(t("work.text")));
+    scrollTo(0, 0);
+    await asks("nav-sources", "dlg-work", "work.screen");
+    click("dlg-work-close"); await sleep(200);
+    check("staying changes nothing", !dialogOpen() && currentScreen === "overview");
+    await asks("nav-sources", "dlg-work", "work.screen");
+    click("btn-do-continue");
+    check("continuing changes the screen", await waitFor(() => currentScreen === "sources" && !dialogOpen())); await sleep(150);
+    await go("runs"); // asked once only, so a run can still be cancelled easily
+    await work(false); await work(true);
+    const before = $("screen").firstElementChild;
+    await asks("btn-refresh", "dlg-work", "work.screen");
+    check("not refreshed yet", $("screen").firstElementChild === before);
+    click("btn-do-continue");
+    check("refreshed after the answer", await waitFor(() => $("screen").firstElementChild !== before && !dialogOpen())); await sleep(150);
+
+    await work(false); await showScreen("review", true); await loadDetail(items()[0]?.id ?? "P-0001"); await work(true);
+    check("a link to a source is there", !!document.getElementById("ev-0"));
+    await asks("ev-0", "dlg-work", "work.screen");
+    click("dlg-work-close"); await sleep(100);
+    check("the link did not change the screen", currentScreen === "review");
+
+    setError({ error: "conflict", message: "x", details: { external_changes: [{ file: "src/a.yaml", change: "modified" }] } });
+    await asks("btn-reconcile", "dlg-work", "work.files");
+    click("dlg-work-close"); setError(null); conflictFiles = null; renderConflictBanner();
+
+    await work(false); await showScreen("settings"); backupResult = null; restoreResult = null; await renderScreen(); await work(true);
+    await asks("btn-backup", "dlg-work", "work.files");
+    click("btn-do-continue");
+    check("then the backup warning", await waitFor(() => shown("dlg-warn")));
+    click("dlg-warn-close");
+    await work(false);
+    await asks("btn-backup", "dlg-warn", "trust.backup");
+    click("dlg-warn-close"); await sleep(400);
+    check("closing makes no backup", backupResult === null);
+    await asks("btn-backup", "dlg-warn", "trust.backup");
+    click("btn-do-warned");
+    check("continuing makes the backup", await waitFor(() => backupResult !== null && !!document.getElementById("bk-result"), 20000));
+    await asks("btn-restore", "dlg-warn", "trust.restore");
+    click("dlg-warn-close"); await sleep(400);
+    check("closing restores nothing", restoreResult === null && lastError === null);
+    await asks("btn-restore", "dlg-warn", "trust.restore");
+    click("btn-do-warned"); // the folder was filled by the first part of the smoke check, so the engine refuses it
+    check("continuing calls restore", await waitFor(() => lastError?.error === "conflict", 20000));
+    setError(null);
+
+    await showScreen("overview");
+    await asks("btn-open-project", "dlg-leave", "trust.open");
+    check("with the question about unsaved work", (document.getElementById("dlg-leave")?.textContent ?? "").includes(t("project.leave_text")));
+    click("dlg-leave-close");
+    (document.querySelector("#recent-projects button") as HTMLElement | null)?.click();
+    check("a recent project: the question only (control)", await waitFor(() => shown("dlg-leave")) && !document.getElementById("leave-warning"));
+    click("dlg-leave-close");
+    let opened = 0;
+    const fake = async (): Promise<any> => { opened += 1; return { cancelled: true }; };
+    proj = null;
+    leaveThen(fake, "trust.open");
+    check("with no project open, opening still warns", shown("dlg-leave") && opened === 0 && (document.getElementById("dlg-leave")?.textContent ?? "").includes(t("trust.open")));
+    click("dlg-leave-close"); check("closing opens nothing", opened === 0);
+    leaveThen(fake, "trust.open"); click("btn-do-leave"); check("continuing opens", opened === 1);
+    leaveThen(fake); check("no warning, no question (control)", opened === 2 && !dialogOpen());
+  } catch (e) { failed.push(String(e)); }
+  proj = openProj; readActivity = real; LANG = lang;
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  await checkActivity(); await showScreen("overview");
+  return { failed, ok: failed.length === 0 };
+};
+(window as any).smokeSharedWith = async (kind: string, want: boolean): Promise<boolean> => {
+  for (let i = 0; i < 100; i++) {
+    await checkActivity();
+    const box = $("activity-box");
+    if ((!box.hidden && (box.textContent ?? "").includes(t("shared." + kind)) && (box.textContent ?? "").includes(t("shared.text"))) === want) return true;
+    await sleep(100);
+  }
+  return false;
 };
 
 // Language (BACKLOG 81), with the two controls the user has. main reloads the page after each and checks it again.
@@ -652,7 +765,7 @@ async function boot(): Promise<void> {
   const [info, strings] = await Promise.all([window.obai.info(), window.obai.i18n()]);
   STR = strings; shellVersion = info.shellVersion;
   $("btn-open").addEventListener("click", () => leaveThen(() => window.obai.openExample({ lang: LANG })));
-  $("btn-refresh").addEventListener("click", () => { void showScreen(currentScreen); });
+  $("btn-refresh").addEventListener("click", () => { void whenIdle("screen", () => { void showScreen(currentScreen); }); });
   $("lang-toggle").addEventListener("click", () => chooseLang(LANG === "en" ? "fr" : "en"));
   wireNav();
   LANG = info.reloaded ? info.reloaded.lang : info.lang; // reloaded: because another project was opened
@@ -660,6 +773,8 @@ async function boot(): Promise<void> {
   if (info.smoke) { await smoke(info.smokeApprovals); return; }
   await showScreen("overview");
   if (info.reloaded) setNotice(`${t("project.opened")} ${info.reloaded.opened}`);
+  await checkActivity();
+  window.setInterval(() => { void checkActivity(); }, 5000);
   booted = true;
 }
 void boot();

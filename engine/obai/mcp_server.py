@@ -141,7 +141,9 @@ def _tools(svc) -> dict[str, tuple[str, dict, Callable[[dict], Any], str]]:
 class McpServer:
     def __init__(self, project: str):
         from .service import ApplicationService
+        from .sessions import Session
         self.svc = ApplicationService(project)
+        self.session = Session(self.svc.store, "agent")
         self.tools = _tools(self.svc)
 
     def handle(self, msg: dict) -> dict | None:
@@ -153,7 +155,9 @@ class McpServer:
                 result = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {"listChanged": False}},
                           "serverInfo": {"name": "obai-mcp", "version": __version__},
                           "instructions": "Read, propose, validate and preview only. Approvals, owner-key enrollment, "
-                                          "releases and publication are owner decisions and are not available here."}
+                                          "releases and publication are owner decisions and are not available here. "
+                                          "A result can end with a WARNING: the project is also in use elsewhere. Tell "
+                                          "the user, and propose nothing until that use has finished."}
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
@@ -174,6 +178,9 @@ class McpServer:
                         out, ensure_ascii=False, sort_keys=True, default=str)}]}
                 except ObaiError as e:
                     result = {"isError": True, "content": [{"type": "text", "text": json.dumps(e.to_dict())}]}
+                warning = self.session.warning()
+                if warning:  # a second item: the first one stays the JSON result alone
+                    result["content"].append({"type": "text", "text": warning})
             else:
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
         except Exception as e:  # noqa: BLE001

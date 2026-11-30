@@ -73,7 +73,44 @@ function renderConflictBanner(): void {
   b.replaceChildren(el("b", {}, t("conflict.title")), " ", t("conflict.text"),
     el("ul", {}, ...conflictFiles.slice(0, 8).map((f: any) => el("li", { class: "mono" }, `${f.change}: ${f.file}`)),
       conflictFiles.length > 8 ? el("li", {}, `+${conflictFiles.length - 8}`) : null),
-    el("button", { type: "button", id: "btn-reconcile", class: "primary", onclick: () => { void openReconcile(); } }, t("conflict.review")));
+    el("button", { type: "button", id: "btn-reconcile", class: "primary", onclick: () => { void whenIdle("files", () => { void openReconcile(); }); } }, t("conflict.review")));
+}
+// ---- activity: a run or a build at work, and who else uses the project (BACKLOG 83 and 84). The banner stays in view.
+type Activity = { working: boolean; also_used_by: string[] };
+let readActivity = async (): Promise<Activity> => {
+  const h = await window.obai.api("GET", "/api/health");
+  return { working: !isErr(h) && h.working === true, also_used_by: !isErr(h) && Array.isArray(h.also_used_by) ? h.also_used_by : [] };
+};
+let activity: Activity = { working: false, also_used_by: [] };
+const workAccepted = new Set<string>(); // "continue anyway" is asked once for each kind, until the work ends
+async function checkActivity(): Promise<void> {
+  activity = await readActivity();
+  if (!activity.working) workAccepted.clear();
+  renderActivity();
+}
+function renderActivity(): void {
+  const lines = [
+    activity.also_used_by.length ? `⚠ ${t("shared.title")} ${activity.also_used_by.map((k) => tv("shared.", k)).join(", ")}. ${t("shared.text")}` : "",
+    activity.working ? `⚠ ${t("work.title")}. ${t("work.text")}` : ""].filter(Boolean);
+  const box = $("activity-box");
+  if (box.dataset.shown === lines.join("\n")) return; // an unchanged alert is not announced again
+  box.dataset.shown = lines.join("\n");
+  box.hidden = !lines.length;
+  box.replaceChildren(...lines.map((x) => el("p", {}, x)));
+}
+// Ask before an action that can show wrong information while a run or a build is at work. Close has the focus.
+async function whenIdle(kind: "screen" | "files", go: () => void): Promise<void> {
+  await checkActivity();
+  if (!activity.working || workAccepted.has(kind)) { go(); return; }
+  const dlg = openDialog("work.title", el("div", { class: "form" }, el("p", { class: "warn" }, t(kind === "screen" ? "work.screen" : "work.files"))),
+    [btn("btn.continue_anyway", () => { workAccepted.add(kind); dlg.close(); go(); }, { id: "btn-do-continue" })], "dlg-work");
+  document.getElementById("dlg-work-close")?.focus();
+}
+// A warning to read before a native dialog opens. Close has the focus.
+function warnThen(titleKey: string, textKey: string, go: () => void): void {
+  const dlg = openDialog(titleKey, el("div", { class: "form" }, el("p", { class: "warn" }, t(textKey))),
+    [btn("btn.continue", () => { dlg.close(); go(); }, { id: "btn-do-warned" })], "dlg-warn");
+  document.getElementById("dlg-warn-close")?.focus();
 }
 function setNotice(msg: string | null): void {
   const box = $("notice-box");
@@ -199,8 +236,9 @@ function renderChrome(): void {
   const nav = $("nav");
   nav.replaceChildren(...SCREENS.map((s) => el("button", {
     type: "button", id: "nav-" + s, class: "navbtn" + (s === currentScreen ? " current" : ""),
-    "aria-current": s === currentScreen ? "page" : null, onclick: () => { void showScreen(s); },
+    "aria-current": s === currentScreen ? "page" : null, onclick: () => { void whenIdle("screen", () => { void showScreen(s); }); },
   }, t("nav." + s))));
+  renderActivity(); // in the language now shown
   const origin = $("origin-banner");
   // the open project is named on every screen, so a signature is never given in the wrong one
   origin.replaceChildren(...(proj ? [el("div", { id: "open-project" }, el("b", {}, t("project.title")), `${proj.project} · ${projPath}`)] : []),

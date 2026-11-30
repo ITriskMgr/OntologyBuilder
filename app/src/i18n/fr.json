@@ -738,5 +738,22 @@
   "project.already_open": "Ce projet est déjà ouvert :",
   "project.choose_folder": "Choisissez le nom et l'emplacement du nouveau dossier du projet.",
   "project.create": "Créer",
-  "project.folder_name": "Nom du dossier :"
+  "project.folder_name": "Nom du dossier :",
+  "btn.continue": "Continuer",
+  "btn.continue_anyway": "Continuer quand même",
+  "shared.title": "Ce projet est aussi utilisé par :",
+  "shared.app": "une autre fenêtre de cette app",
+  "shared.terminal": "le terminal",
+  "shared.agent": "un agent",
+  "shared.text": "Ne l'utilisez pas à deux endroits en même temps. Terminez d'abord là-bas : d'ici là, l'app peut mélanger des informations anciennes et nouvelles, ou signaler des modifications que personne n'a faites en dehors d'elle.",
+  "work.title": "Une exécution ou une construction est en cours",
+  "work.text": "Avant la fin, évitez de changer d'écran, d'actualiser, d'enregistrer des modifications, de faire une sauvegarde ou d'examiner les modifications externes.",
+  "work.screen": "Si vous changez d'écran ou actualisez maintenant, l'app peut mélanger des informations anciennes et nouvelles. Il vaut mieux attendre. Si vous continuez, actualisez de nouveau à la fin. Le travail continue dans les deux cas.",
+  "work.files": "Si vous faites une sauvegarde ou examinez les modifications externes maintenant, l'app peut signaler des modifications que personne n'a faites en dehors d'elle. Il vaut mieux attendre la fin. Le travail continue dans les deux cas.",
+  "trust.open_title": "N'ouvrez que vos propres projets",
+  "trust.open": "N'ouvrez que les projets que vous avez créés. Un projet préparé par quelqu'un d'autre pourrait faire lire à l'app d'autres fichiers de ce Mac.",
+  "trust.restore_title": "Ne restaurez que vos propres sauvegardes",
+  "trust.restore": "Ne restaurez que les sauvegardes que vous avez faites. Un projet préparé par quelqu'un d'autre pourrait faire lire à l'app d'autres fichiers de ce Mac.",
+  "trust.backup_title": "Avant de partager cette sauvegarde",
+  "trust.backup": "Si vous avez reçu ce projet de quelqu'un d'autre, ne partagez pas sa sauvegarde : elle pourrait contenir plus que prévu."
 }

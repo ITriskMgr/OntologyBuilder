@@ -738,5 +738,22 @@
   "project.already_open": "This project is already open:",
   "project.choose_folder": "Choose a name and a place for the project's new folder.",
   "project.create": "Create",
-  "project.folder_name": "Folder name:"
+  "project.folder_name": "Folder name:",
+  "btn.continue": "Continue",
+  "btn.continue_anyway": "Continue anyway",
+  "shared.title": "This project is also in use by:",
+  "shared.app": "another window of this app",
+  "shared.terminal": "the terminal",
+  "shared.agent": "an agent",
+  "shared.text": "Do not use it in two places at the same time. Finish there first: until then, this app may show old and new information together, or report changes that nobody made outside it.",
+  "work.title": "A run or a build is in progress",
+  "work.text": "Until it ends, avoid changing screen, refreshing, saving changes, making a backup or reviewing outside changes.",
+  "work.screen": "If you change screen or refresh now, the app may mix old and new information. It is better to wait. If you continue, refresh again when the work has ended. The work continues either way.",
+  "work.files": "If you make a backup or review outside changes now, the app may report changes that nobody made outside it. It is better to wait until the work has ended. The work continues either way.",
+  "trust.open_title": "Open only your own projects",
+  "trust.open": "Open only projects that you made. A project prepared by someone else could make the app read other files on this Mac.",
+  "trust.restore_title": "Restore only your own backups",
+  "trust.restore": "Restore only backups that you made. A project prepared by someone else could make the app read other files on this Mac.",
+  "trust.backup_title": "Before you share this backup",
+  "trust.backup": "If you received this project from someone else, do not share its backup: it could contain more than you expect."
 }

@@ -106,6 +106,13 @@ Since 0.1.66 it also measures the New project form (default size and 600 px, EN 
 view and on top, and the fields must overflow (control). It then sets the language with both controls; after each choice, a page reload
 must show the saved language.
 
+## Warnings (0.1.69)
+`/api/health` also says whether a run or a build is at work (`working`) and which other kinds of program use the open project
+(`also_used_by`). The page asks every 5 seconds, and again before each guarded action. `whenIdle` asks before a screen change, a refresh,
+a backup or a review of outside changes during work; `warnThen` and `leaveThen(…, warning)` warn before the macOS dialogs of Restore,
+Backup and Open project. Main removes Reload from the View menu. `projects.warnings` in the smoke JSON presses the real buttons, and
+main then starts and kills a real agent server on the open project.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after
