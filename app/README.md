@@ -2,7 +2,8 @@
 
 Electron + plain TypeScript shell around the local Python engine, with a left navigation of nine screens
 (keyboard-operable; arrow keys move between entries). The UI language (EN/FR, Settings or the header button) is independent
-of content editing: ORSD, CQ question and design title text is always edited side by side, EN | FR.
+of content editing: ORSD, CQ question and design title text is always edited side by side, EN | FR. The choice is kept in
+`<workspace>/ui-settings.json`; main accepts only `en` or `fr`, and uses English if the file is missing or unusable.
 
 ## Screens
 1. **Overview**: status checklist (including requirements and CQs accepted), owner-key card, pipeline button and results.
@@ -101,6 +102,9 @@ nodes by stroke), and `html[lang]` follows the UI language. The page is light-on
 `projects` in the smoke JSON runs last, because each switch reloads the page. Main replaces the native dialogs. The page's own buttons
 create two projects with the same revisions, start them with the forms, and switch between them, the example and a folder that is not a
 project. It checks for leaked drafts (with a control), the question asked before leaving, and that choosing the open project keeps its draft.
+Since 0.1.66 it also measures the New project form (default size and 600 px, EN and FR): buttons, error and the field in use must be in
+view and on top, and the fields must overflow (control). It then sets the language with both controls; after each choice, a page reload
+must show the saved language.
 
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.

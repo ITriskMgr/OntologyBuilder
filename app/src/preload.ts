@@ -32,6 +32,7 @@ const bridge: ObaiBridge = {
   createOwnerKey: () => ipcRenderer.invoke("obai:create-owner-key"),
   enrollOwnerKey: () => ipcRenderer.invoke("obai:enroll-owner-key"),
   info: () => ipcRenderer.invoke("obai:info"),
+  saveLang: (lang) => ipcRenderer.invoke("obai:save-lang", lang),
   i18n: () => ipcRenderer.invoke("obai:i18n"),
   smokeReport: (result) => ipcRenderer.invoke("obai:smoke-report", result),
 };

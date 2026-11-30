@@ -93,13 +93,15 @@ function openNewProject(): void {
     textField("project.name", f, "name"), textField("project.base_iri", f, "base_iri"),
     el("p", { class: "muted" }, t("project.base_iri_note")),
     textField("project.owner", f, "owner"), textField("project.data_origin", f, "data_origin"),
-    el("p", { class: "muted" }, t("project.folder_note")), problem);
-  openDialog("project.new_title", body, [btn("btn.create_project", () => { void (async () => {
+    el("p", { class: "muted" }, t("project.folder_note")));
+  const dlg = openDialog("project.new_title", body, [btn("btn.create_project", () => { void (async () => {
     problem.textContent = "";
     if (!f.name.trim() || !f.base_iri.trim()) { problem.textContent = t("project.needed"); return; }
     const r = await window.obai.newProject({ ...f, lang: LANG });
     if (isErr(r)) problem.textContent = `${r.error} — ${r.message}`;
   })(); }, { primary: true, id: "btn-do-new-project" })], "dlg-new-project");
+  dlg.querySelector(":scope > .actions")!.before(problem); // only the fields scroll (styles.css): an error is always seen
+  dlg.querySelector("input")?.focus(); // when the fields scroll, the dialog does not focus the first one itself
 }
 
 function projectCard(): HTMLElement {
@@ -139,7 +141,7 @@ screenRenderers.overview = () => {
 
 screenRenderers.settings = () => {
   const main = $("screen");
-  const sel = el("select", { id: "ui-lang", "aria-label": t("settings.language"), onchange: () => { LANG = sel.value as "en" | "fr"; void renderScreen(); } },
+  const sel = el("select", { id: "ui-lang", "aria-label": t("settings.language"), onchange: () => chooseLang(sel.value === "fr" ? "fr" : "en") },
     el("option", { value: "en", selected: LANG === "en" }, "English"), el("option", { value: "fr", selected: LANG === "fr" }, "Français"));
   main.append(card("settings.title",
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("settings.language")), sel),

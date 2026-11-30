@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.66 — 2026-11-30 — The app remembers its language, and the New project buttons stay in view
+- **Language:** the language you choose, with the header button or in Settings, is kept when the app is closed and opened again (BACKLOG 81). Before, the app always started in English. It is saved on this Mac in the app's workspace (`ui-settings.json`), never in a project. If nothing is saved, or the file cannot be used, the app starts in English.
+- **New project:** only the fields scroll now, so the buttons and any error message stay in view (BACKLOG 82). Before, with a project open, "Choose the folder and create…" was partly cut off at the default window size. The cursor is now in the first field even when the form scrolls. In a very low window (480 px or less), the whole form still scrolls. The other dialogs have not changed: in those that sign a decision, the button stays after what is signed.
+- Tests: the app's smoke check uses both language controls, reloads the page after each choice (it reads the saved file again, as at a new start), and checks that nothing else saves the language and that other values and a damaged file are handled. It also measures the New project form in French and English, at the default window size and at 600 px, with the fields confirmed to overflow. It uses its own temporary workspace, so the real setting is never read or changed.
+- No new app is built yet. The notarized app is still 0.1.65, without these two changes.
+
 ## 0.1.65 — 2026-11-29 — The check before notarization accepts one known warning
 - `scripts/notarize.sh` stopped before uploading the 0.1.64 app (BACKLOG 79). Apple's `syspolicy_check` exits with an error even for a warning, and it gives one for every build that is not notarized yet: the engine's program is in Resources. In 0.1.61 this step was tried only on 0.1.60 after its notarization, when the tool reports nothing. Apple accepted 0.1.60 with its programs in the same places.
 - `scripts/syspolicy_verdict.py` now reads the tool's JSON answer. Only that exact warning, for that file, passes. Any other finding, an unexpected exit code, or an answer that cannot be read stops the upload. With the tool's real answers, 0.1.64 passes and the rejected 0.1.59 is still stopped.

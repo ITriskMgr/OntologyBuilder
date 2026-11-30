@@ -40,6 +40,7 @@ interface ObaiInfo {
   shellVersion: string;
   smoke: boolean;
   smokeApprovals: boolean;
+  lang: "en" | "fr"; // the saved choice
   reloaded: { lang: "en" | "fr"; opened: string } | null;
 }
 interface ObaiBridge {
@@ -73,6 +74,7 @@ interface ObaiBridge {
   createOwnerKey(): Promise<any>;
   enrollOwnerKey(): Promise<any>;
   info(): Promise<ObaiInfo>;
+  saveLang(lang: "en" | "fr"): Promise<any>;
   i18n(): Promise<{ en: Record<string, string>; fr: Record<string, string> }>;
   smokeReport(result: unknown): Promise<void>;
 }

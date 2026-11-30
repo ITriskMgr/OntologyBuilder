@@ -210,6 +210,13 @@ function renderChrome(): void {
   fx.textContent = "⚠ " + t("fixture.warning");
 }
 
+// The header button and the Settings list: change the language and remember it. Nothing else saves it.
+function chooseLang(lang: "en" | "fr"): void {
+  LANG = lang;
+  void window.obai.saveLang(lang);
+  void renderScreen();
+}
+
 // Render the current screen from state (no refetch).
 async function renderScreen(): Promise<void> {
   renderChrome();

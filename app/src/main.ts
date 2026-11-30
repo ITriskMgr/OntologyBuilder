@@ -567,14 +567,42 @@ function readRecents(): Recent[] {
   }
 }
 
+function writeWorkspaceFile(name: string, value: unknown): void {
+  fs.mkdirSync(workspace, { recursive: true });
+  const file = path.join(workspace, name);
+  fs.writeFileSync(file + ".tmp", JSON.stringify(value, null, 2) + "\n");
+  fs.renameSync(file + ".tmp", file);
+}
+
 function writeRecents(list: Recent[]): void {
   try {
-    fs.mkdirSync(workspace, { recursive: true });
-    const file = path.join(workspace, "recent-projects.json");
-    fs.writeFileSync(file + ".tmp", JSON.stringify(list.slice(0, RECENTS_MAX), null, 2) + "\n");
-    fs.renameSync(file + ".tmp", file);
+    writeWorkspaceFile("recent-projects.json", list.slice(0, RECENTS_MAX));
   } catch (e) {
     console.error("recent projects not saved:", (e as Error).message); // the project is open all the same
+  }
+}
+
+// The interface language (BACKLOG 81). It is kept in the app's workspace, never in a project, and the smoke check has
+// its own temporary workspace. English until the user chooses.
+const UI_SETTINGS = "ui-settings.json";
+type Lang = "en" | "fr";
+
+function readLang(): Lang {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(workspace, UI_SETTINGS), "utf8")).lang === "fr" ? "fr" : "en";
+  } catch {
+    return "en"; // absent or unreadable
+  }
+}
+
+function saveLang(lang: unknown): any {
+  if (lang !== "en" && lang !== "fr") return { error: "invalid_request", message: "the language is en or fr" };
+  try {
+    writeWorkspaceFile(UI_SETTINGS, { lang });
+    return { saved: lang };
+  } catch (e) {
+    console.error("language not saved:", (e as Error).message); // the interface has changed all the same
+    return { error: "invalid_request", message: "the language could not be saved" };
   }
 }
 
@@ -789,8 +817,9 @@ function registerIpc(): void {
   ipcMain.handle("obai:info", () => {
     const reloaded = afterReload;
     afterReload = null;
-    return { shellVersion: readVersion(), smoke: SMOKE && !smokeDone, smokeApprovals: SMOKE_APPROVALS, reloaded };
+    return { shellVersion: readVersion(), smoke: SMOKE && !smokeDone, smokeApprovals: SMOKE_APPROVALS, lang: readLang(), reloaded };
   });
+  ipcMain.handle("obai:save-lang", (_e, lang) => saveLang(lang));
   ipcMain.handle("obai:i18n", () => ({
     en: JSON.parse(fs.readFileSync(path.join(__dirname, "i18n", "en.json"), "utf8")),
     fr: JSON.parse(fs.readFileSync(path.join(__dirname, "i18n", "fr.json"), "utf8")),
@@ -914,13 +943,14 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   const wc = win!.webContents;
   const js = (code: string): Promise<any> => wc.executeJavaScript(code);
   // runs something that must reload the page, then waits for the new page to be ready
-  const reloads = async (code: string): Promise<boolean> => {
+  const reloads = async (code: string | (() => void)): Promise<boolean> => {
     let timer: NodeJS.Timeout | undefined;
     const loaded = new Promise<boolean>((res) => {
       wc.once("did-finish-load", () => res(true));
       timer = setTimeout(() => res(false), 15000);
     });
-    js(code).catch(() => undefined); // the page goes away before it can answer
+    if (typeof code === "string") js(code).catch(() => undefined); // the page goes away before it can answer
+    else code();
     const ok = await loaded;
     clearTimeout(timer);
     return ok && (await js("window.smokeBooted()"));
@@ -970,6 +1000,35 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.same_project_keeps_draft = (await js("window.smokeSameProject('DRAFT-EXAMPLE')")) && !reloaded;
   wc.removeListener("did-finish-load", onLoad);
   o.recents_file = readRecents().map((x) => x.name);
+
+  // the New project form fits: at the default window size and in a smaller window (a project is open)
+  const [w, h] = win!.getContentSize();
+  o.form_default = await js(`window.smokeNewProjectFits(${h})`);
+  win!.setContentSize(w, 600);
+  o.form_small = await js("window.smokeNewProjectFits(600)");
+  o.form_small_scrolls = o.form_small.scrolls_fr === true && o.form_small.scrolls_en === true; // control
+  win!.setContentSize(w, h);
+
+  // the language: nothing above saved it; then each choice is saved, and is there after a plain reload (which reads
+  // the file again, as a new start does)
+  const langFile = path.join(workspace, UI_SETTINGS);
+  const saved = async (want: string): Promise<boolean> => {
+    for (let i = 0; i < 40; i++) {
+      try { if (fs.readFileSync(langFile, "utf8") === JSON.stringify({ lang: want }, null, 2) + "\n") return true; } catch { /* not yet */ }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return false;
+  };
+  const restartShows = async (lang: string): Promise<boolean> => (await reloads(() => wc.reload())) && (await js(`window.smokeLangShown('${lang}')`));
+  o.lang_not_saved_by_itself = !fs.existsSync(langFile) && (await restartShows("en"));
+  o.lang_button = (await js("window.smokeLangButton('en')")) && (await saved("fr")) && (await restartShows("fr"));
+  o.lang_refused = (await js("window.smokeLangRefused()")) && (await saved("fr"));
+  o.lang_settings = (await js("window.smokeLangSettings('en')")) && (await saved("en")) && (await restartShows("en"));
+  o.lang_settings_fr = (await js("window.smokeLangSettings('fr')")) && (await saved("fr")) && (await restartShows("fr"));
+  fs.writeFileSync(langFile, "{ not JSON");
+  o.lang_damaged_file = await restartShows("en");
+  fs.writeFileSync(langFile, JSON.stringify({ lang: "de" }));
+  o.lang_unknown = await restartShows("en");
   const good = (v: any): boolean => v === true || (v && typeof v === "object" && !Array.isArray(v) && v.ok === true);
   o.failed = Object.entries(o).filter(([k, v]) => k !== "recents_file" && !good(v)).map(([k]) => k);
   o.ok = o.failed.length === 0 && o.recents_file.length === 3;

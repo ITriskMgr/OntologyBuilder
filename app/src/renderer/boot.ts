@@ -325,6 +325,66 @@ async function smokePublishForm(): Promise<Record<string, any>> {
   return shown && still;
 };
 
+// New project form (BACKLOG 82), at the window height main has just set: the buttons, the error and the field in use
+// are fully in view and on top, wherever the form is scrolled. `scrolls` is the control: the fields do not fit.
+(window as any).smokeNewProjectFits = async (height: number): Promise<Record<string, any>> => {
+  const res: Record<string, any> = { resized: await waitFor(() => Math.abs(innerHeight - height) <= 1, 3000), inner: innerHeight, failed: [] as string[] };
+  const orig = LANG;
+  for (const lang of ["fr", "en"] as const) {
+    LANG = lang; await showScreen("overview");
+    document.getElementById("btn-new-project")?.click();
+    const dlg = document.getElementById("dlg-new-project") as HTMLDialogElement | null;
+    const form = dlg?.querySelector(":scope > .form") as HTMLElement | null;
+    const inputs = Array.from(dlg?.querySelectorAll("input[type=text]") ?? []) as HTMLElement[];
+    if (!dlg || !form || inputs.length !== 4) { res.failed.push(`${lang}: no form`); continue; }
+    const seen = (e: HTMLElement | null): boolean => {
+      if (!e) return false;
+      const r = e.getBoundingClientRect(), d = dlg.getBoundingClientRect();
+      const onTop = (y: number): boolean => { const at = document.elementFromPoint(r.left + r.width / 2, y); return !!at && (at === e || e.contains(at)); };
+      return r.height > 0 && r.top >= Math.max(0, d.top) && r.bottom <= Math.min(innerHeight, d.bottom) && onTop(r.top + 2) && onTop(r.bottom - 2);
+    };
+    const check = (what: string, ok: boolean): void => { if (!ok) res.failed.push(`${lang}: ${what}`); };
+    const buttons = (when: string): void => ["btn-do-new-project", "dlg-new-project-close"].forEach((id) => check(`${id} ${when}`, seen(document.getElementById(id))));
+    check("warning about the open project", !!form.querySelector(".warn"));
+    check("the first field has the focus", document.activeElement === inputs[0]);
+    res[`scrolls_${lang}`] = form.scrollHeight > form.clientHeight + 1;
+    buttons("at the top");
+    form.scrollTop = 0;
+    document.getElementById("btn-do-new-project")?.click(); // nothing is filled in: the form's own message, no macOS dialog
+    check("error at the top", seen(document.getElementById("new-project-error")) && document.getElementById("new-project-error")?.textContent === t("project.needed"));
+    buttons("with an error");
+    inputs.forEach((i, n) => { i.focus(); check(`field ${n + 1} in use`, seen(i)); buttons(`in field ${n + 1}`); });
+    form.scrollTop = form.scrollHeight;
+    check("last note at the bottom", seen(form.lastElementChild as HTMLElement));
+    buttons("at the bottom");
+    dlg.close();
+  }
+  LANG = orig; await showScreen("overview");
+  res.ok = res.resized && res.failed.length === 0;
+  return res;
+};
+
+// Language (BACKLOG 81), with the two controls the user has. main reloads the page after each and checks it again.
+(window as any).smokeLangShown = (lang: "en" | "fr"): boolean => LANG === lang && document.documentElement.lang === lang &&
+  $("nav-requirements").textContent === STR[lang]["nav.requirements"];
+(window as any).smokeLangButton = (from: "en" | "fr"): boolean => {
+  LANG = from; renderChrome(); // set directly: not saved
+  $("lang-toggle").click();
+  return LANG !== from;
+};
+(window as any).smokeLangSettings = async (to: "en" | "fr"): Promise<boolean> => {
+  await showScreen("settings");
+  const sel = document.getElementById("ui-lang") as HTMLSelectElement | null;
+  if (!sel || sel.value === to) return false;
+  sel.value = to;
+  sel.dispatchEvent(new Event("change"));
+  return LANG === to;
+};
+(window as any).smokeLangRefused = async (): Promise<boolean> => {
+  for (const bad of ["de", "", null, { lang: "fr" }, ["fr"]]) if (!isErr(await window.obai.saveLang(bad as any))) return false;
+  return true;
+};
+
 // Every screen works on an empty project; then the first ORSD, question and design are made with the forms.
 (window as any).smokeStartProject = async (name: string, text: string): Promise<Record<string, any>> => {
   const o: Record<string, any> = {};
@@ -593,9 +653,9 @@ async function boot(): Promise<void> {
   STR = strings; shellVersion = info.shellVersion;
   $("btn-open").addEventListener("click", () => leaveThen(() => window.obai.openExample({ lang: LANG })));
   $("btn-refresh").addEventListener("click", () => { void showScreen(currentScreen); });
-  $("lang-toggle").addEventListener("click", () => { LANG = LANG === "en" ? "fr" : "en"; void renderScreen(); });
+  $("lang-toggle").addEventListener("click", () => chooseLang(LANG === "en" ? "fr" : "en"));
   wireNav();
-  if (info.reloaded) LANG = info.reloaded.lang; // reloaded because another project was opened
+  LANG = info.reloaded ? info.reloaded.lang : info.lang; // reloaded: because another project was opened
   renderChrome();
   if (info.smoke) { await smoke(info.smokeApprovals); return; }
   await showScreen("overview");
