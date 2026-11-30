@@ -556,10 +556,10 @@ class GovernanceMixin:
             return None
         cq = self.store.read_yaml(f"{CQ_DIR}/{cid}/r{rev}/cq.yaml")
         # a query file removed outside OntologyBuilder reads as empty: an accepted revision then counts as changed
-        qp = base / "query.rq"
+        qp = self.store.path(f"{CQ_DIR}/{cid}/r{rev}/query.rq")
         query = qp.read_text(encoding="utf-8") if qp.exists() else ""
-        fx_dir = base / "fixtures"
-        fixtures = {p.name: p.read_text(encoding="utf-8") for p in sorted(fx_dir.iterdir())} if fx_dir.is_dir() else {}
+        fx = self.store.folder(f"{CQ_DIR}/{cid}/r{rev}/fixtures")
+        fixtures = {p.name: p.read_text(encoding="utf-8") for p in sorted(fx.iterdir()) if p.is_file()} if fx.is_dir() else {}
         content = {"cq": cq, "query": query, "fixtures": fixtures}
         return {"id": cid, "revision": rev, **content, "digest": digest(content)}
 

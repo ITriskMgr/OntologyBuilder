@@ -162,7 +162,7 @@ class RunsMixin:
                 int(expected_revision) != self.store.revision():
             raise ObaiError("stale_revision", f"expected project revision {expected_revision}, found "
                                               f"{self.store.revision()}; nothing was sent")
-        cache = self.store.path(self._run_dir(rid))
+        cache = self.store.folder(self._run_dir(rid))
         state_p = cache / "state.json"
         state = json.loads(state_p.read_text()) if state_p.exists() else {
             "run": rid, "plan_digest": plan["plan_digest"], "status": "running", "spent_usd": 0.0, "failures": [],
@@ -306,7 +306,7 @@ class RunsMixin:
         # runs started before 0.1.55 have no claim: only their private state names the authorization
         cache = self.store.path("private/run-cache")
         for d in sorted(cache.iterdir()) if cache.is_dir() else []:
-            st = d / "state.json"
+            st = self.store.path(f"private/run-cache/{d.name}/state.json")
             if st.exists():
                 s = json.loads(st.read_text())
                 if s.get("authorization") == event_id or event_id in s.get("authorizations", []):
@@ -320,7 +320,7 @@ class RunsMixin:
         return {"run": rid, "cancel": "requested"}
 
     def _run_summary(self, rid: str, plan: dict, state: dict) -> dict:
-        cache = self.store.path(self._run_dir(rid))
+        cache = self.store.folder(self._run_dir(rid))
         usage = {"input_tokens": 0, "output_tokens": 0, "calls": 0, "latency_ms": 0}
         done = 0
         for i in plan["planned"]:
@@ -341,7 +341,7 @@ class RunsMixin:
                 "stop_detail": state.get("stop_detail")}
 
     def _merge_run(self, rid: str, plan: dict, state: dict, *, request_id: str, expected_revision) -> dict:
-        cache = self.store.path(self._run_dir(rid))
+        cache = self.store.folder(self._run_dir(rid))
         passages = {p["key"]: p for p in self._passages()}
         responses = []
         for i in plan["planned"]:
@@ -381,7 +381,7 @@ class RunsMixin:
         for i, prov in enumerate(providers):
             res = self.start_run(prov, prompt_version=prompt_version, budget_usd=budget_usd, merge=False,
                                  request_id=f"{request_id}-{i}")
-            cache = self.store.path(self._run_dir(res["run"]))
+            cache = self.store.folder(self._run_dir(res["run"]))
             cands, grounded = [], 0
             passages = {p["key"]: p for p in self._passages()}
             for f in sorted(cache.glob("*.json")):
@@ -426,7 +426,7 @@ class RunsMixin:
         from .provider import PROMPT_DIR
         out = [{"version": p.stem, "origin": "built-in", "sha256": sha256_bytes(p.read_bytes())}
                for p in sorted(PROMPT_DIR.glob("*.md"))]
-        d = self.store.path("prompt-registry")
+        d = self.store.folder("prompt-registry")
         if d.is_dir():
             out += [{"version": p.stem, "origin": "project", "sha256": sha256_bytes(p.read_bytes())}
                     for p in sorted(d.glob("*.md"))]

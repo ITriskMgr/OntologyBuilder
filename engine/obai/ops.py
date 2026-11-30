@@ -7,7 +7,8 @@ shape); `reconcile` accepts them
 as a new project revision (recorded with the file list) — it never makes an invalid signed event valid.
 To discard instead, restore the files (for example with git) and the conflict clears by itself.
 
-Backup: a zip of the project with a manifest of SHA-256 hashes; private evidence only on request and only
+Backup: a zip of the project with a manifest of SHA-256 hashes; a project that contains a link is refused, because
+a link could bring in a file from elsewhere; private evidence only on request and only
 for sources whose rights allow retention. Restore verifies every hash, refuses unsafe paths and oversized
 archives, and writes into an empty folder.
 """
@@ -23,7 +24,7 @@ from . import __version__
 from .util import ObaiError, load_yaml, sha256_bytes
 
 SKIP_TOP = {".obai", "release-staging"}
-SKIP_PREFIX = ("meta/txn/",)
+SKIP = SKIP_TOP | {"meta/txn"}
 MAX_FILES = 200_000
 MAX_BYTES = 4 * 1024 ** 3
 DIFF_LINES = 200  # per file
@@ -112,12 +113,8 @@ class OpsMixin:
             raise ObaiError("conflict", "files changed outside OntologyBuilder; reconcile before backing up")
         keep = self._retained_sources()
         files, skipped = [], []
-        for p in sorted(root.rglob("*")):
-            if not p.is_file():
-                continue
-            rel = p.relative_to(root).as_posix()
-            if rel.split("/")[0] in SKIP_TOP or rel.startswith(SKIP_PREFIX):
-                continue
+        # a link is refused, not left out: a backup must not silently miss part of the project
+        for rel in sorted(rel for rel, _ in self.store.files(skip=SKIP.__contains__)):
             if rel.startswith("private/"):
                 sid = rel.split("/")[-1].split("@")[0]
                 allowed = include_private and (not rel.startswith("private/normalized/") or sid in keep)

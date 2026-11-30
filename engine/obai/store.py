@@ -98,10 +98,22 @@ class ProjectStore:
         parts = Path(rel).parts
         if not rel or Path(rel).is_absolute() or any(p in ("..", "") for p in parts) or "\x00" in rel:
             raise ObaiError("policy_denied", f"path escapes the project: {rel!r}")
+        at = self.root
+        for part in parts:
+            at = at / part
+            if at.is_symlink():
+                raise self._link_error(at.relative_to(self.root).as_posix())
         resolved = (self.root / rel).resolve()
         if resolved != self.root and self.root not in resolved.parents:
             raise ObaiError("policy_denied", f"path escapes the project: {rel!r}")
         return str(Path(*parts))
+
+    def _link_error(self, rel: str) -> ObaiError:
+        """Links are never followed, wherever they lead: a project can come from someone else, and a link could bring
+        another file, or this project's private files, into a backup, a release or a model call (BACKLOG 75)."""
+        return ObaiError("policy_denied", f"{rel} is a link, and OntologyBuilder does not follow links. Remove it from "
+                                          f"the project at {self.root}, or replace it with the file itself",
+                         {"link": rel})
 
     # ---------- reads ----------
     def path(self, rel: str) -> Path:
@@ -130,6 +142,35 @@ class ProjectStore:
         if not d.is_dir():
             return []
         return sorted(str(Path(rel_dir) / p.name) for p in d.iterdir() if p.is_file() and p.name.endswith(suffix))
+
+    def files(self, rel_dir: str = "", skip: Callable[[str], bool] = lambda rel: False
+              ) -> Iterator[tuple[str, os.stat_result]]:
+        """Every regular file in a project folder and its subfolders, with its status. Any link is refused, and other
+        special files (a pipe, a socket) are left out. Read what a folder contains with this, `list` or `folder`,
+        never with glob, rglob or os.walk, which follow links to files."""
+        base = self.path(rel_dir) if rel_dir else self.root
+        if not base.is_dir():
+            return
+        todo = [(base, rel_dir)]
+        while todo:
+            at, rel_at = todo.pop()
+            with os.scandir(at) as entries:
+                for e in sorted(entries, key=lambda x: x.name):
+                    rel = f"{rel_at}/{e.name}" if rel_at else e.name
+                    if skip(rel):
+                        continue
+                    if e.is_symlink():
+                        raise self._link_error(rel)
+                    if e.is_dir(follow_symlinks=False):
+                        todo.append((Path(e.path), rel))
+                    elif e.is_file(follow_symlinks=False):
+                        yield rel, e.stat(follow_symlinks=False)
+
+    def folder(self, rel_dir: str) -> Path:
+        """A project folder whose files can be read directly: no link anywhere in it."""
+        for _ in self.files(rel_dir):
+            pass
+        return self.path(rel_dir)
 
     # ---------- locking ----------
     @contextmanager
@@ -270,16 +311,9 @@ class ProjectStore:
     def _scan(self) -> dict[str, list]:
         out = {}
         for d in AUTH_DIRS:
-            base = self.root / d
-            if not base.is_dir():
-                continue
-            for dirpath, dirnames, filenames in os.walk(base):
-                dirnames.sort()
-                for f in filenames:
-                    p = Path(dirpath) / f
-                    st = p.stat()
-                    out[str(p.relative_to(self.root))] = [st.st_size, st.st_mtime_ns]
-        st = (self.root / "project.yaml").stat()
+            for rel, st in self.files(d):
+                out[rel] = [st.st_size, st.st_mtime_ns]
+        st = self.path("project.yaml").stat()
         out["project.yaml"] = [st.st_size, st.st_mtime_ns]
         return out
 

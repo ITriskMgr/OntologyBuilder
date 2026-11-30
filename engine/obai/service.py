@@ -832,7 +832,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         if parent:
             from .compat import compare
             from .quality import reasoner_timeout
-            compat = compare(self.store.path(f"releases/{parent}"), files["ontology/core.ttl"].decode("utf-8"),
+            compat = compare(self.store.folder(f"releases/{parent}"), files["ontology/core.ttl"].decode("utf-8"),
                              cfg["base_iri"], imports=self.locked_import_texts(),
                              shapes=files["ontology/shapes.ttl"].decode("utf-8"), timeout=reasoner_timeout(cfg))
             if compat["inferred"] != "ok":  # fail closed, as the gate does: a missed breaking change must not ship,

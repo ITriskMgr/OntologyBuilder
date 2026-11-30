@@ -538,14 +538,14 @@ def create_app(state: EngineState) -> FastAPI:
     def runs_list():
         import yaml as _yaml
         svc = state.svc()
-        d = svc.store.path("runs")
+        d = svc.store.folder("runs")
         out = []
         for p in sorted(d.glob("RUN-*.yaml")) if d.is_dir() else []:
             r = _yaml.safe_load(p.read_text(encoding="utf-8"))
             out.append({k: r.get(k) for k in ("id", "origin", "provider", "passages", "cost", "usage", "failures")})
         cache = svc.store.path("private/run-cache")
         for p in sorted(cache.iterdir()) if cache.is_dir() else []:
-            st = p / "state.json"
+            st = svc.store.path(f"private/run-cache/{p.name}/state.json")
             if st.exists() and not (d / f"{p.name}.yaml").exists():
                 s = json.loads(st.read_text())
                 out.append({"id": p.name, "status": s["status"], "failures": s["failures"],
@@ -563,7 +563,7 @@ def create_app(state: EngineState) -> FastAPI:
     @app.get("/api/reports/compare")
     def compare_reports():
         svc = state.svc()
-        d = svc.store.path("reports")
+        d = svc.store.folder("reports")
         return [json.loads(p.read_text()) for p in sorted(d.glob("compare-*.json"))] if d.is_dir() else []
 
     @app.post("/api/jobs/pipeline")

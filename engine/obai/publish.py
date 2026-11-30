@@ -55,9 +55,8 @@ class PublishMixin:
             raise ObaiError("not_found", f"no release {version}; prepare it first")
         lock = {e["file"]: e for e in self.lock()}
         files, withheld = {}, []
-        for p in sorted(rel.rglob("*")):
-            if not p.is_file():
-                continue
+        for full in sorted(f for f, _ in self.store.files(f"releases/{version}")):
+            p = self.store.path(full)
             r = p.relative_to(rel).as_posix()
             if not r.startswith(ALLOW) and r not in ALLOW:
                 continue
@@ -261,7 +260,7 @@ class PublishMixin:
                             expected_revision=expected_revision)
 
     def _release_digest(self, version: str) -> str:
-        rel = self.store.path(f"releases/{version}")
+        rel = self.store.folder(f"releases/{version}")
         return digest_files({p.relative_to(rel).as_posix(): p.read_bytes() for p in rel.rglob("*") if p.is_file()})
 
     def _authorization_problem(self, version: str, d: dict) -> str | None:
@@ -301,7 +300,7 @@ class PublishMixin:
         problem = self._authorization_problem(version, d)
         if problem:
             raise ObaiError("conflict", f"authorization {authorization} no longer applies: {problem}; authorize again")
-        tree = self.store.path(f"{WORK}/{version}/tree")
+        tree = self.store.folder(f"{WORK}/{version}/tree")
         repo = self.store.path(HISTORY)
         if not tree.is_dir() or digest_files(self._tree_files(tree)) != rec["publication_digest"] \
                 or not gitlite.has(repo, rec["commit"]):

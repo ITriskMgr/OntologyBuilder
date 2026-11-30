@@ -296,7 +296,7 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
     lang_v = [v for v in viol if "Language" in v]
     checks.append(result("QA-SHACL-01", "fail" if gov_v else "pass", "", gov_v))
     checks.append(result("QA-SHACL-02", "fail" if lang_v else "pass", "", lang_v))
-    hand = sorted(svc.store.path("shapes").glob("*.ttl")) if svc.store.path("shapes").is_dir() else []
+    hand = [svc.store.path(rel) for rel in svc.store.list("shapes", ".ttl")]
     if not hand:
         checks.append(result("QA-SHACL-03", "not_applicable", "no hand-written shapes in shapes/"))
     else:

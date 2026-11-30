@@ -172,6 +172,6 @@ class ViewsMixin:
             raise ObaiError("not_found", f"no release {release}")
         if not self.store.exists("ontology/core.ttl"):
             raise ObaiError("missing_dependency", "build first")
-        rep = compare(self.store.path(f"releases/{release}"),
+        rep = compare(self.store.folder(f"releases/{release}"),
                       self.store.read_bytes("ontology/core.ttl").decode("utf-8"), self.config()["base_iri"])
         return {"release": release, "revision": self.store.revision(), **rep}

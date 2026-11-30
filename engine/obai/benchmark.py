@@ -286,7 +286,7 @@ class BenchmarkMixin:
                 if k in plan} | {"passages": len(plan["planned"]), "withheld": len(plan["withheld"])}
 
     def _run_candidates(self, rid: str) -> list[dict]:
-        cache = self.store.path(self._run_dir(rid))
+        cache = self.store.folder(self._run_dir(rid))
         if not cache.is_dir():
             raise ObaiError("not_found", f"no run {rid}")
         fams = (self.benchmark_manifest() or {}).get("source_families", {})
@@ -304,7 +304,7 @@ class BenchmarkMixin:
     def benchmark_align(self, rid: str, *, request_id: str, semantic: bool = True) -> dict:
         problems = self.benchmark_frozen_problems()
         res = align(self.benchmark_reference(), self._run_candidates(rid), semantic=semantic)
-        cache = self.store.path(self._run_dir(rid))
+        cache = self.store.folder(self._run_dir(rid))
         st = json.loads((cache / "state.json").read_text())
         summ = json.loads((cache / "summary.json").read_text()) if (cache / "summary.json").exists() else {}
         res["run"] = {"id": rid, "status": st.get("status"), "spent_usd": st.get("spent_usd"),
@@ -338,7 +338,7 @@ class BenchmarkMixin:
     def benchmark_report(self, *, request_id: str) -> dict:
         m = self.benchmark_manifest()
         runs = {}
-        d = self.store.path(f"{self.BENCH}/runs")
+        d = self.store.folder(f"{self.BENCH}/runs")
         for f in sorted(d.glob("*.json")) if d.is_dir() else []:
             runs[f.stem] = json.loads(f.read_text(encoding="utf-8"))
         rows = []
