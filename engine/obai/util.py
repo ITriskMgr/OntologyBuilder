@@ -41,6 +41,23 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(Path(path).read_bytes())
 
 
+def inside(folder: Path, name: Any) -> Path:
+    """The file that a record names inside `folder`. The record can come from someone else (a release, a publication),
+    so a name that is absolute, goes up with "..", or goes through a link is refused (BACKLOG 85). Use this for every
+    file whose name comes from such a record, before anything is read."""
+    parts = Path(name).parts if isinstance(name, str) and "\x00" not in name else ()
+    if not parts or Path(name).is_absolute() or ".." in parts:
+        raise ObaiError("policy_denied", f"{str(name)[:200]!r} is not the name of a file inside {Path(folder).name}: "
+                                         "it leads outside that folder, or is not a file name")
+    at = Path(folder)
+    for part in parts:
+        at = at / part
+        if at.is_symlink():
+            raise ObaiError("policy_denied", f"{at.relative_to(folder).as_posix()} is a link, and OntologyBuilder does "
+                                             "not follow links")
+    return at
+
+
 def canonical_json(obj: Any) -> bytes:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 

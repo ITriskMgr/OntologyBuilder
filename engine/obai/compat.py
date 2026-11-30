@@ -27,6 +27,7 @@ from pathlib import Path
 import rdflib
 
 from .service import run_oracle
+from .util import inside
 
 LOGICAL = {str(rdflib.RDF.type), str(rdflib.RDFS.domain), str(rdflib.RDFS.range), str(rdflib.RDFS.subClassOf),
            str(rdflib.RDFS.subPropertyOf)}
@@ -86,7 +87,7 @@ def _inferred_changes(parent_dir: Path, old: dict, new: dict, new_ttl: str, impo
                       timeout: float) -> tuple[str, list[dict]]:
     manifest = json.loads((parent_dir / "manifest.json").read_text(encoding="utf-8"))
     before_ttls = [(parent_dir / "ontology/core.ttl").read_text(encoding="utf-8")] + [
-        (parent_dir / e["file"]).read_text(encoding="utf-8") for e in manifest["dependency_lock"]["imports"]]
+        inside(parent_dir, e["file"]).read_text(encoding="utf-8") for e in manifest["dependency_lock"]["imports"]]
     kept = set(old) & set(new)
     status, before = inferred_supers(before_ttls, kept, timeout)
     if status != "ok":
@@ -151,7 +152,7 @@ def compare(parent_dir: Path, new_ontology_ttl: str, base_iri: str, *, imports: 
         for sc in exp["scenarios"]:
             if not sc.get("fixture"):
                 continue
-            fx = (parent_dir / sc["fixture"]).read_text(encoding="utf-8")
+            fx = inside(parent_dir, sc["fixture"]).read_text(encoding="utf-8")
             expect = sc.get("expect", sc.get("expected_rows"))
             before = run_oracle((parent_dir / "ontology/core.ttl").read_text(encoding="utf-8"), fx, query,
                                 exp["oracle"], expect)

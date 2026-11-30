@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.70 — 2026-11-30 — The names in a release's records never lead outside its folder
+- **Security fix.** A release or a publication names some of its own files (fixtures, imports, checksums). With a crafted one, such a name could lead outside its folder, and that file was read (BACKLOG 85). It was more serious than first noted: `obai release verify` and `obai publish verify` **showed the text** of an outside Turtle file in their report, because the bundle's own query chose what to return. This was reproduced with made-up text before the fix. Comparing with a release also read such files, but did not show their text in the cases tested. It affects every earlier version, including the notarized 0.1.65. Until you use a newer app, do not verify a release or a publication that comes from someone else, and compare releases only in your own projects.
+- A name that is absolute, contains `..`, goes through a link, or is not a file name is now refused before its file is read. A comparison with such a release, or preparing a release after it, stops with an error. Verification stops, reports the reason, and gives no scenario results; `WITHHELD.json` cannot hide the reason.
+- Verification also refuses any link inside the folder (Git's own `.git` folder is not read). The folder you choose can itself be reached through a link.
+- BACKLOG 85 is now fixed, not only covered by the 0.1.69 warnings. The warnings stay. 83 and 84 are still closed by warnings only.
+- Tests: `tests/test_release_names.py` (32 cases), with controls for real releases, comparisons and a folder reached through a link.
+- No new app is built yet. The notarized app is still 0.1.65, without the changes in 0.1.66 to 0.1.70.
+
 ## 0.1.69 — 2026-11-30 — Warnings before actions that can go wrong
 By the owner's decision, BACKLOG 83, 84 and 85 are closed with these warnings. **Their causes are not fixed.** The warnings inform; they never block anything.
 - **The same project in two places:** a banner in the app says when another window of the app, the terminal or an agent is also using the open project. It stays in view while you scroll. A terminal command warns on stderr (stdout does not change). An agent gets the warning in each tool reply, after the JSON result. While one of them uses a project, it holds a lock on a small file in `.obai`, separate from the write lock. The system releases it when the program ends, also after a crash.

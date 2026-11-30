@@ -423,6 +423,9 @@ class PublishMixin:
         from .release import verify_bundle
         root = Path(folder)
         rep = verify_bundle(root)
+        if rep.get("refused"):  # nothing more is read, and WITHHELD.json cannot hide why
+            return {"ok": False, "refused": True, "problems": rep["problems"], "scenarios": [], "formats": [],
+                    "languages": []}
         withheld = set(json.loads((root / "WITHHELD.json").read_text())["files"]) if (root / "WITHHELD.json").exists() else set()
         problems = [p for p in rep["problems"] if not any(p.endswith(": " + w) for w in withheld)]
         files = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*")

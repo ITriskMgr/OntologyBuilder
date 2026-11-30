@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
 from .service import run_oracle
-from .util import sha256_file
+from .util import ObaiError, inside, sha256_file
 
 
 def _event_number(event_id) -> int | None:
@@ -52,8 +53,29 @@ def _owner_keys(appr: dict) -> tuple[list[tuple[int, dict]], list[str]]:
     return keys, []
 
 
+def _refuse_links(root: Path) -> None:
+    """A folder from someone else: no link in it may lead to another file. Git's own folder is never read."""
+    for at, dirs, names in os.walk(root):
+        if Path(at) == root and ".git" in dirs:
+            dirs.remove(".git")
+        for name in sorted(dirs + names):
+            inside(root, (Path(at) / name).relative_to(root).as_posix())
+
+
 def verify_bundle(folder: str | Path) -> dict:
-    root = Path(folder).resolve()
+    """`folder` can come from someone else: a link in it, or a name in its records that leads outside it, stops the
+    verification before that file is read. The report then has `refused`, and no scenario results."""
+    root = Path(folder).resolve()  # the folder that the user names can itself be reached through a link
+    try:
+        _refuse_links(root)
+        return _verify(root)
+    except ObaiError as e:
+        if e.code != "policy_denied":
+            raise
+        return {"ok": False, "refused": True, "problems": [e.message], "scenarios": []}
+
+
+def _verify(root: Path) -> dict:
     problems: list[str] = []
     sums_path = root / "SHA256SUMS"
     if not sums_path.exists():
@@ -62,11 +84,12 @@ def verify_bundle(folder: str | Path) -> dict:
     for line in sums_path.read_text(encoding="utf-8").splitlines():
         h, _, rel = line.partition("  ")
         listed[rel] = h
+    paths = {rel: inside(root, rel) for rel in listed}  # every name is checked before the first file is read
     present = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()} - {"SHA256SUMS"}
     for rel in sorted(present - set(listed)):
         problems.append(f"unlisted file: {rel}")
     for rel, h in sorted(listed.items()):
-        p = root / rel
+        p = paths[rel]
         if not p.exists():
             problems.append(f"missing file: {rel}")
         elif sha256_file(p) != h:
@@ -85,7 +108,7 @@ def verify_bundle(folder: str | Path) -> dict:
             if sc["fixture"] is None:
                 res = {"status": "blocked_missing_data", "rows": None, "detail": sc.get("note", "")}
             else:
-                res = run_oracle(ontology, (root / sc["fixture"]).read_text(encoding="utf-8"), query,
+                res = run_oracle(ontology, inside(root, sc["fixture"]).read_text(encoding="utf-8"), query,
                                  exp["oracle"], sc.get("expect", sc.get("expected_rows")))
             ok = res["status"] == sc["expect_status"]
             if not ok:
