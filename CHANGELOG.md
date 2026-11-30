@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.75 — 2026-11-30 — The buttons of a term's detail act on the term shown
+- **Reject, Split and Deprecate in a term's detail now act on the term shown** (BACKLOG 88). Before, they used the row with the cursor, which the `j` and `k` keys, a filter or another page can move or hide. Reject used the ticked rows first. Reject in the detail now ignores the ticked rows, and leaves the other ones ticked.
+- **Save and the notes had a similar problem, found in the code:** for a short time after another term was opened, the old detail was still on screen, but these buttons already wrote to the new term. Each button now keeps the term it was drawn with. If several terms are opened quickly, the last one is shown, and a screen drawn while a term loads no longer mixes two terms.
+- **The detail no longer depends on the list.** When a filter or another page hides its term, it still shows the name, status and group, and Deprecate stays available for an approved term.
+- **Not changed:** Reject above the detail (in the list bar) and the `r` key still use the ticked rows, or else the row with the cursor. Merge still uses the ticked rows, also in the detail. Their windows list the terms: read them before you sign or merge. Two smaller points about ticked rows are the new BACKLOG 89.
+- Tests: the app's smoke check uses the real buttons, in French. Most cases first check that the cursor, the ticked row or the term that is loading is another one. With the test key, it signs one rejection and one deprecation, checks that only the term shown changed, and that exactly two signatures were asked for. The engine is not changed.
+- No new app is built yet. The notarized and installed app is still 0.1.72, without 0.1.73 to 0.1.75. With it, read the list in the Reject window before you sign, and check the term named in the Split and Deprecate windows.
+
 ## 0.1.74 — 2026-11-30 — Nothing incomplete is signed or approved
 - **An approval that was accepted before can now be refused** (BACKLOG 87). A term could be approved, which creates its permanent address, and then block every release. Confirmed in temporary projects: a term without evidence or text in a project language, a class with a domain or range, or a link to a term of the wrong kind. Proposals from the terminal, agents or model runs could be like this. An empty name or empty text could even be released.
 - **The check now comes before the signature.** Build / Review lists every problem of the group with its term, and Approve is not available until none is left. The engine refuses too, before it prepares anything to sign, so Touch ID does not open. It checks again when it approves. The terminal refuses before it asks for a confirmation. Nothing is recorded, and no address is created.

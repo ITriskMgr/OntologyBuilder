@@ -150,6 +150,7 @@ async function reopenTerm(pid: string): Promise<void> {
   if (!items().some((i) => i.id === pid)) { showOnly(pid); await showScreen("review", true); }
   cursorOn(pid);
   await loadDetail(pid, false);
+  if (rv.detailId !== pid) return; // another term was opened meanwhile: the text is not for that one
   for (const field of ["labels", "definitions"] as const) {
     for (const l of ["en", "fr"]) if (typed && rv.edit && typed[field][l] !== typed.orig[field][l]) rv.edit[field][l] = typed[field][l];
   }

@@ -569,7 +569,7 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
     check("the link is removed with no filter too", await waitFor(() => rv.detail?.id === c && listed().length === 3, 8000));
     await sleep(300);
     check("once, with no error", (await last(c)).revision === 2 && (await last(c)).payload.parent === undefined && $("error-box").hidden === true);
-    check("Reject and Split act on the term that is open", curItem()?.id === c);
+    check("the cursor is on the term that is open", curItem()?.id === c);
 
     rv.f = { status: "", group: "terms/smoke", kind: "object_property", q: "", changes: true, sort: "id" }; // hides both terms
     await showScreen("review", true);
@@ -615,6 +615,139 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
   rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.detailId = null; setError(null);
   await showScreen("overview");
   return { ...out, failed, ok: failed.length === 0 };
+};
+
+// The buttons of a detail act on the term it shows (BACKLOG 88), with the real buttons. Each case first checks that the
+// cursor or the ticked rows are on another term. With a stand-in key, one rejection and one deprecation are signed;
+// main counts the signatures.
+(window as any).smokeDetail = async (signer: boolean): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const lang = LANG;
+  const text = (id: string): string => $$(id)?.textContent ?? "";
+  const close = async (id: string): Promise<void> => { $$(id + "-close")?.click(); check(`${id} closes`, await waitFor(() => !$$(id))); }; // it leaves the page a little later
+  const state = async (pid: string): Promise<any> => (await window.obai.api("GET", "/api/proposals")).find((s: any) => s.proposal === pid);
+  const splits = async (what: string, pid: string, label: string): Promise<void> => {
+    $$("btn-split")?.click();
+    const first = document.querySelector("#dlg-split .subcard input[lang=en]") as HTMLInputElement | null;
+    check(`Split, ${what}`, text("dlg-split").includes(`${t("review.split_note")} ${pid} (`) && first?.value === label);
+    await close("dlg-split");
+  };
+  const rejects = async (what: string, start: () => void, pid: string): Promise<void> => {
+    check(`control: no window yet, ${what}`, !$$("dlg-reject"));
+    start();
+    await waitFor(() => !!$$("dlg-reject"));
+    const listed = Array.from(document.querySelectorAll("#dlg-reject li")).map((x) => (x.textContent ?? "").split(" ")[0]);
+    check(`Reject, ${what}`, listed.join() === pid);
+    await close("dlg-reject");
+  };
+  try {
+    LANG = "fr"; rv.view = "list"; reviewerMem = "Smoke Reviewer"; // the page was loaded again
+    rv.f = { status: "", group: "terms/detail", kind: "", q: "", changes: false, sort: "id" }; rv.offset = 0; rv.cur = 0; rv.detailId = null; rv.sel.clear();
+    const make = async (name: string): Promise<string> => (await window.obai.api("POST", "/api/proposals", {
+      payload: { kind: "class", name, labels: { en: name + " EN", fr: name + " FR" }, definitions: { en: "A.", fr: "Un." } },
+      evidence: [{ source: "SRC-001", block: 4, relation: "supports" }], group: "terms/detail", request_id: uid() })).proposal;
+    const a = await make("DetailShown"), b = await make("DetailCursor"), c = await make("DetailTicked");
+    await showScreen("review");
+    check("control: the three terms are listed", items().map((i) => i.id).join() === [a, b, c].join());
+    const open = async (pid: string): Promise<void> => { $$("row-" + pid)?.click(); check(`${pid} opens`, await waitFor(() => rv.detail?.id === pid && text("detail").includes(pid))); await sleep(100); };
+    const tick = (pid: string): void => { ($$("row-" + pid)?.querySelector("input[type=checkbox]") as HTMLElement | null)?.click(); };
+
+    await open(a);
+    press("j"); await waitFor(() => rv.cur === 1);
+    check("control: the cursor is on another term", curItem()?.id === b && rv.detailId === a && text("detail").includes(`${a} DetailShown`));
+    await splits("cursor on another term", a, "DetailShown EN");
+    if (signer) await rejects("cursor on another term", () => $$("btn-reject")?.click(), a);
+    tick(c);
+    check("control: another term is ticked", [...rv.sel].join() === c);
+    await splits("another term ticked", a, "DetailShown EN");
+    if (signer) {
+      await rejects("another term ticked", () => $$("btn-reject")?.click(), a);
+      await rejects("list bar, a ticked row", () => $$("btn-reject-top")?.click(), c);
+    } else check("control: no key, no Reject or Deprecate", $$("btn-reject")?.disabled === true && $$("btn-deprecate")?.disabled === true);
+    await rejects("keyboard, a ticked row", () => press("r"), c);
+    tick(c);
+    await rejects("keyboard, the cursor", () => press("r"), b);
+
+    rv.f.status = "rejected"; await showScreen("review", true);
+    check("control: a filter hides every term", items().length === 0 && curItem() === null);
+    check("the detail still shows its term", text("detail").includes(`${a} DetailShown`) && text("detail").includes(tv("pstatus.", "proposed")) && text("detail").includes("terms/detail"));
+    await splits("hidden by a filter", a, "DetailShown EN");
+    if (signer) await rejects("hidden by a filter", () => $$("btn-reject")?.click(), a);
+    rv.f.status = ""; await showScreen("review", true);
+
+    // another term is opened, and the old detail is still on screen while it loads
+    const loading = (pid: string): void => { $$("row-" + pid)?.click(); check("control: the other term is loading, the old one is on screen", rv.detailId === pid && !rv.detail && text("detail").includes(`${a} DetailShown`)); };
+    await open(a);
+    loading(b);
+    await splits("while another term loads", a, "DetailShown EN");
+    check("the other term opens", await waitFor(() => rv.detail?.id === b && text("detail").includes(`${b} DetailCursor`)));
+    if (signer) { await open(a); await rejects("while another term loads", () => { loading(b); $$("btn-reject")?.click(); }, a); }
+    await open(a);
+    setInput($$("edit-label-fr"), "Texte de A");
+    loading(b);
+    $$("btn-save-revision")?.click();
+    check("Save, while another term loads", await waitFor(() => rv.detail?.id === a && rv.detail.revisions.length === 2, 8000));
+    await sleep(300);
+    const sa = await state(a), sb = await state(b);
+    check("only the term shown is changed", sa.latest_revision === 2 && sa.labels.fr === "Texte de A" && sb.latest_revision === 1 && sb.labels.fr === "DetailCursor FR");
+    await open(a);
+    setInput($$("note-text"), "note for A");
+    loading(b);
+    $$("btn-add-note")?.click();
+    check("a note, while another term loads", await waitFor(() => rv.detail?.id === a && rv.notes.length === 1, 8000));
+    await sleep(300);
+    check("only the term shown gets it", (await state(a)).notes === 1 && (await state(b)).notes === 0);
+    await open(a);
+    const slow = loadDetail(b);
+    await renderScreen();
+    check("a screen drawn meanwhile shows no term under another name", rv.detailId === b && (rv.detail?.id === b || !$$("detail")));
+    const newer = loadDetail(c);
+    await slow; await newer;
+    check("the last term asked for is shown", rv.detailId === c && rv.detail?.id === c && rv.edit?.labels.en === "DetailTicked EN" && text("detail").includes(`${c} DetailTicked`));
+
+    if (signer) {
+      await open(a);
+      press("j"); await waitFor(() => rv.cur === 1);
+      tick(c);
+      check("control: the cursor and the ticked row are on other terms", curItem()?.id === b && [...rv.sel].join() === c && rv.detail?.id === a);
+      $$("btn-reject")?.click();
+      await waitFor(() => !!$$("dlg-reject"));
+      setInput($$("reject-reason"), "smoke: the term shown");
+      $$("btn-do-reject")?.click();
+      check("the rejection is signed", await waitFor(() => !$$("dlg-reject") && text("detail").includes(tv("pstatus.", "rejected")), 8000));
+      check("only the term shown is rejected", [(await state(a)).status, (await state(b)).status, (await state(c)).status].join() === "rejected,proposed,proposed");
+      check("the other row stays ticked", [...rv.sel].join() === c);
+      rv.sel.clear();
+
+      rv.f = { status: "approved", group: "terms/core", kind: "", q: "", changes: false, sort: "id" }; rv.cur = 0; rv.detailId = null;
+      await showScreen("review", true);
+      const [x, y] = items();
+      check("control: two approved terms", !!x?.term_id && !!y?.term_id && x.term_id !== y.term_id);
+      await open(x.id);
+      press("j"); await waitFor(() => rv.cur === 1);
+      const deprecates = async (what: string): Promise<void> => {
+        check(`control: Deprecate, ${what}`, curItem()?.id !== x.id && rv.detail?.id === x.id && $$("btn-deprecate")?.disabled === false);
+        $$("btn-deprecate")?.click();
+        await waitFor(() => !!$$("dlg-deprecate"));
+        check(`Deprecate, ${what}`, Array.from(document.querySelectorAll("#dlg-deprecate p")).some((p) => p.textContent === `${x.term_id} · ${x.name}`));
+      };
+      await deprecates("cursor on another term"); await close("dlg-deprecate");
+      rv.f.status = "rejected"; await showScreen("review", true);
+      await deprecates("hidden by a filter");
+      setInput($$("dep-note"), "smoke: the term shown");
+      $$("btn-do-deprecate")?.click();
+      check("the deprecation is signed", await waitFor(() => !$$("dlg-deprecate") && text("detail").includes(tv("pstatus.", "deprecated")), 8000));
+      check("only the term shown is deprecated", (await state(x.id)).status === "deprecated" && (await state(y.id)).status === "approved");
+    }
+    check("no error is shown", $("error-box").hidden === true);
+  } catch (e) { failed.push(String(e)); }
+  LANG = lang;
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.cur = 0; rv.detailId = null; rv.sel.clear(); setError(null);
+  await showScreen("overview");
+  return { failed, ok: failed.length === 0 };
 };
 
 // Warnings (0.1.69), with the real buttons. Only the engine's answer about work in progress is replaced here; the

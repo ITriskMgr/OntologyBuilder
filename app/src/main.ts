@@ -1057,6 +1057,9 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.add_term = await js("window.smokeAddTerm()");
   o.problems = await js(`window.smokeProblems(${SMOKE_APPROVALS})`);
   if (SMOKE_APPROVALS) o.problems_then_approved = await smokeApproveAfter(o.problems.terms ?? []);
+  const asked = signaturesAsked;
+  o.detail = await js(`window.smokeDetail(${SMOKE_APPROVALS})`);
+  o.detail_signatures = signaturesAsked - asked === (SMOKE_APPROVALS ? 2 : 0); // one rejection and one deprecation
 
   // the language: nothing above saved it; then each choice is saved, and is there after a plain reload (which reads
   // the file again, as a new start does)

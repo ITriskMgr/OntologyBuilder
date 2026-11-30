@@ -124,6 +124,12 @@ available until none is left. "Add evidence…" sends `POST /api/proposals/P-n/e
 In the smoke JSON, `projects.problems` goes through a whole repair with the real buttons, and `evidence_form_default` and
 `evidence_form_small` measure the form. In the approvals smoke, `problems_then_approved` counts the signatures asked for.
 
+## Which term a button acts on (0.1.75)
+In a term's detail, every button except Merge acts on the term shown. It keeps the term it was drawn with, even if a filter hides it or
+another term is loading. Reject in the list bar and the `r` key use the ticked rows, or else the row with the cursor. Merge always uses the
+ticked rows. In the smoke JSON, `projects.detail` covers this with the real buttons. In the approvals smoke it also signs one rejection and
+one deprecation, and `projects.detail_signatures` checks that exactly two signatures were asked for (none in the plain smoke).
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

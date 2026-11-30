@@ -54,14 +54,17 @@ screenLoaders.review = async () => {
 
 // ------------------------------------------------------------------ detail
 async function loadDetail(pid: string, rerender = true): Promise<void> {
-  rv.detailId = pid;
+  // while another term loads, nothing of the one before can be drawn under its name
+  if (rv.detailId !== pid) { rv.detailId = pid; rv.detail = null; rv.edit = null; rv.notes = []; rv.diff = null; }
   const [p, n] = await Promise.all([window.obai.api("GET", `/api/proposals/${pid}`), window.obai.api("GET", `/api/proposals/${pid}/notes`)]);
+  if (rv.detailId !== pid) return; // another term was opened meanwhile, or this one was closed
   rv.detail = p && !isErr(p) && Array.isArray(p.revisions) ? p : null;
   rv.detailMissing = !rv.detail;
   rv.notes = n && !isErr(n) ? n.notes ?? [] : [];
   let item = items().find((i) => i.id === pid);
   if (!item) {
     const f = await window.obai.api("GET", `/api/inbox?q=${encodeURIComponent(pid)}&limit=5`);
+    if (rv.detailId !== pid) return;
     item = !isErr(f) ? (f.items ?? []).find((i: any) => i.id === pid) : null;
   }
   const last = rv.detail ? rv.detail.revisions[rv.detail.revisions.length - 1] : null;
@@ -73,41 +76,45 @@ async function loadDetail(pid: string, rerender = true): Promise<void> {
   if (rerender) await renderScreen();
 }
 
-async function saveEdit(): Promise<void> {
-  if (!rv.detailId || !rv.edit) return;
+// What the open detail shows. It does not depend on the list: a filter, another page or the cursor can be elsewhere.
+// A button in the detail keeps the term that it was drawn with (BACKLOG 88).
+function shownTerm(): any {
+  const s = rv.detail?.state;
+  if (s) return { id: rv.detail.id, name: s.name, status: s.status, kind: s.kind, group: s.group, term_id: s.term_id, label_en: s.labels?.en, label_fr: s.labels?.fr };
+  return items().find((i) => i.id === rv.detailId) ?? { id: rv.detailId, name: "", status: "", kind: "", group: "" };
+}
+
+async function saveEdit(id: string, edit: NonNullable<typeof rv.edit>): Promise<void> {
   setError(null);
   const ch: any = {};
   for (const field of ["labels", "definitions"] as const) {
     const part: Record<string, string> = {};
-    for (const l of ["en", "fr"]) if (rv.edit[field][l] !== rv.edit.orig[field][l]) part[l] = rv.edit[field][l];
+    for (const l of ["en", "fr"]) if (edit[field][l] !== edit.orig[field][l]) part[l] = edit[field][l];
     if (Object.keys(part).length) ch[field] = part;
   }
   if (!Object.keys(ch).length) { setNotice(t("review.nothing_changed")); return; }
-  const r = await call("POST", `/api/proposals/${rv.detailId}/revise`, { changes: ch, request_id: uid(), expected_revision: rv.data?.revision });
+  const r = await call("POST", `/api/proposals/${id}/revise`, { changes: ch, request_id: uid(), expected_revision: rv.data?.revision });
   if (!r) return;
   setNotice(r.status === "unchanged" ? t("orsd.unchanged") : `${t("review.revised")} ${r.proposal} r${r.revision}`);
-  const id = rv.detailId;
   await showScreen("review", true);
   await loadDetail(id);
 }
 
-async function addNote(type: string, value: string, text: string): Promise<void> {
-  if (!rv.detailId) return;
+async function addNote(type: string, value: string, text: string, id = rv.detailId): Promise<void> {
+  if (!id) return;
   setError(null);
   const rn = reviewerName();
   if (!rn) { setError({ error: "schema_validation", message: t("review.reviewer_needed") }); return; }
-  const r = await call("POST", `/api/proposals/${rv.detailId}/notes`, { type, value, text, reviewer: rn, request_id: uid(), expected_revision: rv.data?.revision });
+  const r = await call("POST", `/api/proposals/${id}/notes`, { type, value, text, reviewer: rn, request_id: uid(), expected_revision: rv.data?.revision });
   if (!r) return;
   setNotice(`${t("review.note_added")} ${r.note}`);
-  const id = rv.detailId;
   await showScreen("review", true);
   await loadDetail(id);
 }
 
-async function runDiff2(a: number, b: number): Promise<void> {
-  if (!rv.detailId) return;
-  const r = await call("GET", `/api/proposals/${rv.detailId}/diff?a=${a}&b=${b}`);
-  if (!r) return;
+async function runDiff2(id: string, a: number, b: number): Promise<void> {
+  const r = await call("GET", `/api/proposals/${id}/diff?a=${a}&b=${b}`);
+  if (!r || rv.detailId !== id) return;
   rv.diff = r;
   await renderScreen();
 }
@@ -119,8 +126,7 @@ function partEditor(part: any, onRemove: (() => void) | null): HTMLElement {
     biField("review.label", part, "labels"), biField("review.definition", part, "definitions", true, 2));
 }
 
-function openSplit(): void {
-  const it = curItem();
+function openSplit(it: any = curItem()): void {
   if (!it) return;
   const rn = reviewerField();
   const rat = { text: "" };
@@ -161,8 +167,9 @@ function openMerge(): void {
   })(); }, { primary: true, id: "btn-do-merge" })], "dlg-merge");
 }
 
-async function openReject(): Promise<void> {
-  const ids = rv.sel.size ? [...rv.sel] : curItem() ? [curItem().id] : [];
+// From a detail: that term only. From the list bar or the `r` key: the ticked rows, or else the row with the cursor.
+async function openReject(only?: string): Promise<void> {
+  const ids: string[] = only ? [only] : rv.sel.size ? [...rv.sel] : curItem() ? [curItem().id] : [];
   if (!ids.length) return;
   const states = await call("GET", "/api/proposals"); // fresh revision and hash: the owner signs exactly what is shown
   if (!states) return;
@@ -178,12 +185,11 @@ async function openReject(): Promise<void> {
     const r = await window.obai.rejectProposals({ members: members.map((m) => ({ proposal: m.proposal, revision: m.revision, hash: m.hash })), reason: reason.text });
     if (isErr(r)) { setError(r); return; }
     dlg.close(); setNotice(`${t("review.rejected")} ${(r.rejected ?? []).join(", ")}`);
-    rv.sel.clear(); await showScreen("review", true);
+    ids.forEach((id) => rv.sel.delete(id)); await showScreen("review", true);
   })(); }, { primary: true, id: "btn-do-reject", disabled: !canApprove() })], "dlg-reject");
 }
 
-async function openDeprecate(): Promise<void> {
-  const it = curItem();
+async function openDeprecate(it: any = curItem()): Promise<void> {
   if (!it) return;
   if (it.status !== "approved" || !it.term_id) { setError({ error: "invalid_request", message: t("review.deprecate_only_approved") }); return; }
   const appr = await call("GET", "/api/inbox?status=approved&limit=200");
@@ -300,7 +306,7 @@ function inboxList(): HTMLElement {
 
 function detailPane(): HTMLElement | null {
   if (!rv.detailId || !rv.edit) return null;
-  const it = items().find((i) => i.id === rv.detailId) ?? { id: rv.detailId, name: "", status: "", kind: "", group: "" };
+  const it = shownTerm();
   const c = card("review.detail");
   c.id = "detail";
   const last = rv.detail ? rv.detail.revisions[rv.detail.revisions.length - 1] : null;
@@ -317,10 +323,10 @@ function detailPane(): HTMLElement | null {
   };
   const col = (lang: "en" | "fr") => el("div", {}, el("span", { class: "lang" }, lang.toUpperCase()), mk("labels", lang, false, `edit-label-${lang}`), mk("definitions", lang, true, `edit-def-${lang}`));
   c.append(el("div", { class: "bi" }, el("div", { class: "flabel" }, `${t("review.label")} / ${t("review.definition")}`), el("div", { class: "bicols" }, col("en"), col("fr"))),
-    el("div", { class: "actions" }, btn("btn.save_revision", () => { void saveEdit(); }, { id: "btn-save-revision", primary: true }),
-      btn("btn.split", openSplit, { id: "btn-split", ghost: true }), btn("btn.merge", openMerge, { id: "btn-merge", ghost: true, disabled: rv.sel.size < 2 }),
-      btn("btn.reject", () => { void openReject(); }, { id: "btn-reject", ghost: true, disabled: !canApprove() }),
-      btn("btn.deprecate", () => { void openDeprecate(); }, { id: "btn-deprecate", ghost: true, disabled: !canApprove() || it.status !== "approved" })));
+    el("div", { class: "actions" }, btn("btn.save_revision", () => { void saveEdit(it.id, e); }, { id: "btn-save-revision", primary: true }),
+      btn("btn.split", () => openSplit(it), { id: "btn-split", ghost: true }), btn("btn.merge", openMerge, { id: "btn-merge", ghost: true, disabled: rv.sel.size < 2 }),
+      btn("btn.reject", () => { void openReject(it.id); }, { id: "btn-reject", ghost: true, disabled: !canApprove() }),
+      btn("btn.deprecate", () => { void openDeprecate(it); }, { id: "btn-deprecate", ghost: true, disabled: !canApprove() || it.status !== "approved" })));
   // evidence: each anchor opens the source and its locator
   c.append(el("h3", {}, t("review.evidence")));
   const ev: any[] = last?.evidence ?? [];
@@ -334,7 +340,7 @@ function detailPane(): HTMLElement | null {
     c.append(el("div", { class: "actions" }, btn("addev.open", () => { void openAddEvidence(it.id, it.name ?? ""); }, { id: "btn-add-evidence", ghost: true })));
   }
   // notes
-  c.append(el("h3", {}, t("review.notes")), notesPanel());
+  c.append(el("h3", {}, t("review.notes")), notesPanel(it.id));
   // revision diff
   const nrev = rv.detail ? rv.detail.revisions.length : 1;
   if (nrev > 1) {
@@ -343,7 +349,7 @@ function detailPane(): HTMLElement | null {
     const sa = el("select", { id: "diff-a", "aria-label": t("diff.a"), onchange: () => { a.v = Number(sa.value); } }, ...opts(a.v));
     const sb = el("select", { id: "diff-b", "aria-label": t("diff.b"), onchange: () => { b.v = Number(sb.value); } }, ...opts(b.v));
     c.append(el("h3", {}, t("review.revdiff")), el("div", { class: "row" }, el("label", { class: "field" }, el("span", { class: "flabel" }, t("diff.a")), sa), el("label", { class: "field" }, el("span", { class: "flabel" }, t("diff.b")), sb),
-      btn("btn.diff", () => { void runDiff2(a.v, b.v); }, { id: "btn-rev-diff" })));
+      btn("btn.diff", () => { void runDiff2(it.id, a.v, b.v); }, { id: "btn-rev-diff" })));
   }
   if (rv.diff) c.append(diffView(rv.diff));
   return c;
@@ -358,7 +364,7 @@ function diffView(d: any): HTMLElement {
   return box;
 }
 
-function notesPanel(): HTMLElement {
+function notesPanel(id: string): HTMLElement {
   const wrap = el("div", { id: "notes-panel" });
   wrap.append(rv.notes.length ? el("ul", { class: "notes" }, ...rv.notes.map((n) => el("li", {},
     el("b", {}, tv("note.", n.type)), n.value ? ` · ${tv("grade.", n.value) || n.value}` : "", n.text ? ` — ${n.text}` : "",
@@ -377,7 +383,7 @@ function notesPanel(): HTMLElement {
   const rn = reviewerField();
   wrap.append(el("div", { class: "form" }, el("p", { class: "muted" }, t("review.unsigned_note")), el("div", { class: "row" }, rn.node, el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.note_type")), typeSel), valueHolder),
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.note_text")), ta),
-    btn("btn.add_note", () => { void addNote(st.type, st.value, st.text); }, { id: "btn-add-note", primary: true })));
+    btn("btn.add_note", () => { void addNote(st.type, st.value, st.text, id); }, { id: "btn-add-note", primary: true })));
   return wrap;
 }
 
@@ -419,7 +425,7 @@ async function loadPending(): Promise<void> { rv.pending = await call("GET", "/a
 function showOnly(id: string): void { // clears every other filter: each of them could hide the term
   rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: id, changes: false, sort: rv.f.sort }; rv.offset = 0; rv.cur = 0;
 }
-// Reject and Split act on the row with the cursor, so it must be on the term that is opened.
+// The list bar and the keyboard act on the row with the cursor, so it follows a term that a button opens.
 function cursorOn(id: string): void { rv.cur = Math.max(0, items().findIndex((i) => i.id === id)); }
 function openTerm(id: string): void {
   showOnly(id);
