@@ -673,12 +673,7 @@ screenRenderers.settings = async () => {
   if (restoreResult) {
     c.append(el("p", { id: "rs-result" }, `${t("backup.restored")}: `, mono(restoreResult.restored), ` · ${restoreResult.files} ${t("backup.files")}`),
       (restoreResult.event_problems ?? []).length ? el("p", { class: "warn" }, `${t("owner.problem")}: ${restoreResult.event_problems.length}`) : "",
-      btn("btn.open_restored", () => { void (async () => {
-        const r = await window.obai.openRestored();
-        if (isErr(r)) { setError(r); return; }
-        restoreResult = null; backupResult = null; setNotice(`${t("backup.opened")} ${r.opened}`);
-        await showScreen("overview", true);
-      })(); }, { id: "btn-open-restored", primary: true }));
+      btn("btn.open_restored", () => leaveThen(() => window.obai.openRestored({ lang: LANG })), { id: "btn-open-restored", primary: true }));
   }
   main.append(c);
 };

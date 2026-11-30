@@ -12,6 +12,7 @@ let lastError: { error: string; message: string } | null = null;
 // shared state
 let ownerInfo: any = null;
 let proj: any = null; // /api/status
+let projPath = ""; // folder of the open project
 let designs: any[] = [];
 let review: any = null;
 let pipelineJob: any = null;
@@ -173,6 +174,7 @@ async function loadShared(): Promise<void> {
   engineVersion = String(h.version ?? "");
   ownerInfo = await window.obai.ownerKeyInfo();
   if (isErr(ownerInfo)) { setError(ownerInfo); ownerInfo = null; }
+  projPath = String(h.project ?? "");
   if (!h.project) { proj = null; designs = []; review = null; return; }
   const [s, d, r] = await Promise.all([
     window.obai.api("GET", "/api/status"),
@@ -200,7 +202,9 @@ function renderChrome(): void {
     "aria-current": s === currentScreen ? "page" : null, onclick: () => { void showScreen(s); },
   }, t("nav." + s))));
   const origin = $("origin-banner");
-  origin.replaceChildren(el("b", {}, t("origin.label")), proj ? String(proj.data_origin ?? "?") : t("origin.none"));
+  // the open project is named on every screen, so a signature is never given in the wrong one
+  origin.replaceChildren(...(proj ? [el("div", { id: "open-project" }, el("b", {}, t("project.title")), `${proj.project} · ${projPath}`)] : []),
+    el("b", {}, t("origin.label")), proj ? String(proj.data_origin ?? "?") : t("origin.none"));
   const fx = $("fixture-badge");
   fx.hidden = !(proj && proj.fixture === true);
   fx.textContent = "⚠ " + t("fixture.warning");

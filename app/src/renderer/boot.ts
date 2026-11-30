@@ -1,14 +1,5 @@
 // Start-up and smoke mode. Runs last.
 
-async function openExample(): Promise<void> {
-  setError(null);
-  const r = await call("POST", "/api/example/open", {});
-  if (!r) return;
-  pipelineJob = null; pipelineVerify = null;
-  await showScreen(currentScreen);
-}
-
-
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function waitFor(cond: () => boolean, ms = 3000): Promise<boolean> {
   const end = Date.now() + ms;
@@ -248,7 +239,7 @@ async function smokePublishForm(): Promise<Record<string, any>> {
 
 // Accessibility pass (smoke only): main injects axe-core into this page, then calls this. Every screen in EN and FR,
 // the review views, the dialogs that need no native dialog, plus two checks axe does not make (focus style, html[lang]).
-(window as any).smokeA11y = async (): Promise<Record<string, any>> => {
+(window as any).smokeA11y = async (emptyProject = false): Promise<Record<string, any>> => {
   const axe = (window as any).axe;
   const res: Record<string, any> = { violations: {}, blocking: [], focus_failures: [], lang_ok: true, counts: {} };
   if (!axe) return { ok: false, error: "axe-core was not injected" };
@@ -285,7 +276,12 @@ async function smokePublishForm(): Promise<Record<string, any>> {
       await showScreen(s);
       if (document.documentElement.lang !== lang) res.lang_ok = false;
       await run(`${s}/${lang}`);
-      if (s === "review") {
+      if (s === "overview") {
+        openNewProject(); await run(`dialog-new-project/${lang}`); closeDialogs();
+        leaveThen(async () => ({})); await run(`dialog-leave/${lang}`); closeDialogs();
+      }
+      if (emptyProject && s === "requirements") { await newCq(); await run(`new-cq/${lang}`); cqEdit = null; }
+      if (s === "review" && !emptyProject) {
         rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.offset = 0; rv.limit = 50; rv.sel.clear(); rv.cur = 0;
         await showScreen("review", true);
         await loadDetail(items()[0]?.id ?? "P-0001");
@@ -306,6 +302,114 @@ async function smokePublishForm(): Promise<Record<string, any>> {
   LANG = orig; await showScreen("overview");
   res.ok = res.blocking.length === 0 && res.focus_failures.length === 0 && res.lang_ok;
   return res;
+};
+
+// ---- smoke, projects part: main calls these after the rest, around each page reload (see smokeProjects in main)
+(window as any).smokeBooted = (): Promise<boolean> => waitFor(() => booted, 10000);
+
+// Fill the New project dialog and press its button. expect: "" = it works (the page is then reloaded),
+// "projects.error" = the form's own message, anything else = the engine's error code, shown in the dialog.
+(window as any).smokeNewProject = async (name: string, iri: string, expect: string): Promise<boolean> => {
+  LANG = "fr"; // kept across the reload
+  await showScreen("overview");
+  document.getElementById("btn-new-project")?.click();
+  const dlg = document.getElementById("dlg-new-project");
+  const inputs = Array.from(dlg?.querySelectorAll("input[type=text]") ?? []);
+  setInput(inputs[0], name); setInput(inputs[1], iri); setInput(inputs[3], "Synthetic smoke data");
+  document.getElementById("btn-do-new-project")?.click();
+  if (!expect) return true;
+  const want = expect === "projects.error" ? t("project.needed") : expect;
+  const shown = await waitFor(() => (document.getElementById("new-project-error")?.textContent ?? "").startsWith(want), 5000);
+  const still = !!document.getElementById("dlg-new-project");
+  (dlg as HTMLDialogElement | null)?.close();
+  return shown && still;
+};
+
+// Every screen works on an empty project; then the first ORSD, question and design are made with the forms.
+(window as any).smokeStartProject = async (name: string, text: string): Promise<Record<string, any>> => {
+  const o: Record<string, any> = {};
+  o.french_kept = LANG === "fr";
+  o.notice = ($("notice-box").textContent ?? "") === `${t("project.opened")} ${name}`;
+  o.named = document.getElementById("project-name")?.textContent === name && ($("open-project").textContent ?? "").includes(`${name} · ${projPath}`);
+  const empty = await smokeRerender();
+  o.empty_screens = empty.rendered.length === SCREENS.length && empty.errors.length === 0;
+  if (!o.empty_screens) o.errors = empty.errors;
+  await showScreen("requirements");
+  const first = (): HTMLTextAreaElement | null => $("screen").querySelector('textarea[lang="en"]');
+  o.blank_form = first()?.value === "";
+  setInput(first(), text);
+  document.getElementById("btn-save-orsd")?.click();
+  o.orsd = await waitFor(() => orsdData?.latest?.revision === 1 && orsdDraftBase === 1 && first()?.value === text, 6000);
+  document.getElementById("btn-new-cq")?.click();
+  await waitFor(() => cqEdit?.revision === 0);
+  o.no_accept_before_save = cqEdit?.id === "CQ-001" && !document.getElementById("btn-accept-cq");
+  if (cqEdit) { cqEdit.cq.question.en = `Question of ${text}`; cqEdit.query = "SELECT ?s WHERE { ?s ?p ?o }"; }
+  document.getElementById("btn-save-cq")?.click();
+  o.cq = await waitFor(() => cqEdit?.revision === 1 && cqList.length === 1 && !!document.getElementById("btn-accept-cq"), 6000);
+  document.getElementById("btn-new-cq")?.click();
+  o.next_number = await waitFor(() => cqEdit?.id === "CQ-002");
+  await showScreen("design");
+  setInput($("screen").querySelector('input[lang="en"]'), `Design of ${text}`);
+  document.getElementById("btn-first-design")?.click();
+  o.design = await waitFor(() => designs.length === 1 && designs[0].revision === 1 && dsView?.design?.title?.en === `Design of ${text}` && !document.getElementById("btn-first-design"), 6000);
+  o.error = lastError;
+  o.ok = lastError === null && ["french_kept", "notice", "named", "empty_screens", "blank_form", "orsd", "no_accept_before_save", "cq", "next_number", "design"].every((k) => o[k] === true);
+  return o;
+};
+
+// Press a button that changes the project, then confirm. Close must have the focus, not the button that leaves.
+(window as any).smokeLeave = async (id: string): Promise<boolean> => {
+  document.getElementById(id)?.click();
+  const safe = document.activeElement?.id === "dlg-leave-close";
+  if (safe) document.getElementById("btn-do-leave")?.click();
+  return safe;
+};
+(window as any).smokeCancelLeave = async (): Promise<boolean> => {
+  document.getElementById("btn-open")?.click();
+  const asked = !!document.getElementById("dlg-leave");
+  document.getElementById("dlg-leave-close")?.click();
+  await sleep(500);
+  return asked && !document.getElementById("dlg-leave");
+};
+(window as any).smokeSameProject = async (text: string): Promise<boolean> => {
+  await showScreen("requirements");
+  const first = (): HTMLTextAreaElement | null => $("screen").querySelector('textarea[lang="en"]');
+  setInput(first(), text);
+  await (window as any).smokeLeave("btn-open");
+  const told = await waitFor(() => ($("notice-box").textContent ?? "").startsWith(t("project.already_open")), 5000);
+  await sleep(500);
+  return told && currentScreen === "requirements" && first()?.value === text;
+};
+
+(window as any).smokeOpenRefused = async (code: string): Promise<boolean> => {
+  await showScreen("overview");
+  await (window as any).smokeLeave("btn-open-project");
+  const shown = await waitFor(() => lastError?.error === code && !$("error-box").hidden, 5000);
+  setError(null);
+  return shown;
+};
+
+(window as any).smokeLeaveDraft = async (text: string): Promise<boolean> => {
+  await showScreen("requirements");
+  setInput($("screen").querySelector('textarea[lang="en"]'), text);
+  const kept = orsdDraft?.decision?.en === text;
+  await showScreen("overview");
+  return kept && document.querySelectorAll("#recent-projects li button:not([disabled])").length === 2; // the open project is not listed
+};
+
+(window as any).smokeClickRecent = (name: string): void => {
+  (Array.from(document.querySelectorAll("#recent-projects button")).find((b) => b.textContent === name) as HTMLElement | undefined)?.click();
+  document.getElementById("btn-do-leave")?.click();
+};
+
+(window as any).smokeCheckProject = async (name: string, text: string, absent: string[]): Promise<Record<string, any>> => {
+  const named = document.getElementById("project-name")?.textContent === name;
+  await showScreen("requirements");
+  const all = Array.from($("screen").querySelectorAll("textarea, input")).map((n) => (n as HTMLInputElement).value).join("\n") + ($("screen").textContent ?? "");
+  const own = ($("screen").querySelector('textarea[lang="en"]') as HTMLTextAreaElement | null)?.value === text;
+  const leaked = absent.filter((x) => all.includes(x));
+  await showScreen("overview");
+  return { named, own, leaked, ok: named && own && leaked.length === 0 && lastError === null };
 };
 
 // ---- smoke: drives the same bridge and the same screens a user session would
@@ -374,8 +478,8 @@ async function smoke(skipDraft: boolean): Promise<void> {
   try {
     const h = await window.obai.api("GET", "/api/health");
     out.engine_version = h.version;
-    const ex = await window.obai.api("POST", "/api/example/open", {});
-    out.example_opened = !isErr(ex) && ex.project !== undefined;
+    const ex = await window.obai.openExample({ lang: "en" });
+    out.example_opened = !isErr(ex) && typeof ex.opened === "string";
     const rv = await window.obai.api("GET", "/api/review/terms/core");
     out.review_items = isErr(rv) ? -1 : rv.items.length;
     out.renderer_has_node = typeof (window as any).require !== "undefined" || typeof (window as any).process !== "undefined";
@@ -389,6 +493,8 @@ async function smoke(skipDraft: boolean): Promise<void> {
       window.obai.api("POST", "/api/workbooks/export", { path: "/tmp/x.xlsx" }), window.obai.api("POST", "/api/workbooks/import", { path: "/etc/hosts" }),
       window.obai.api("POST", "/api/backup", { path: "/tmp/x.zip" }), window.obai.api("POST", "/api/restore", { zip: "a", dest: "b" }), window.obai.api("GET", "/api/inbox?evil=1"),
       window.obai.api("GET", "/api/graph?scope=x"), window.obai.api("GET", "/api/proposals/../owner/key"),
+      window.obai.api("POST", "/api/project/open", { path: "/" }), window.obai.api("POST", "/api/project/create", { path: "/tmp/x", name: "x", base_iri: "https://example.org/x/" }),
+      window.obai.api("POST", "/api/example/open", {}),
       window.obai.api("GET", "/api/providers/evil/probe"), window.obai.api("POST", "/api/providers/evil/configure", {}), window.obai.api("GET", "/api/imports/../owner/key/inventory"),
     ]);
     out.disallowed_path_refused = refusals.every((x) => isErr(x) && x.error === "path_not_allowed");
@@ -481,15 +587,19 @@ async function smokeRerender(): Promise<{ rendered: string[]; errors: string[]; 
 }
 (window as any).smokeRerender = smokeRerender;
 
+let booted = false; // the first screen is shown (smoke: main waits for it after each reload)
 async function boot(): Promise<void> {
   const [info, strings] = await Promise.all([window.obai.info(), window.obai.i18n()]);
   STR = strings; shellVersion = info.shellVersion;
-  $("btn-open").addEventListener("click", () => { void openExample(); });
+  $("btn-open").addEventListener("click", () => leaveThen(() => window.obai.openExample({ lang: LANG })));
   $("btn-refresh").addEventListener("click", () => { void showScreen(currentScreen); });
   $("lang-toggle").addEventListener("click", () => { LANG = LANG === "en" ? "fr" : "en"; void renderScreen(); });
   wireNav();
+  if (info.reloaded) LANG = info.reloaded.lang; // reloaded because another project was opened
   renderChrome();
   if (info.smoke) { await smoke(info.smokeApprovals); return; }
   await showScreen("overview");
+  if (info.reloaded) setNotice(`${t("project.opened")} ${info.reloaded.opened}`);
+  booted = true;
 }
 void boot();

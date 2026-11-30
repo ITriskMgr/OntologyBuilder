@@ -78,11 +78,12 @@ The shell starts `<repo>/.venv/bin/python -m obai.cli serve --workspace <ws> --s
   GET `/api/health`, `/status`, `/proposals`, `/design`, `/review/terms/core`, `/owner/key`, `/orsd`, `/orsd/<n>`, `/cqs`,
   `/cqs/CQ-<id>/<n>`, `/design/<id>/<n>`, `/design/<id>/diff?a=<n>&b=<n>`, `/trace`, `/quality`, `/releases`, `/imports`,
   `/imports/<id>/inventory`, `/sources`, `/providers`, `/providers/<id>/probe` (six known ids), `/runs`, `/prompts`,
-  `/reports/compare`, `/jobs/JOB-<hex>`; POST `/example/open`, `/jobs/pipeline`, `/orsd`, `/cqs`, `/design`, `/design/fork`, `/runs/plan`,
+  `/reports/compare`, `/jobs/JOB-<hex>`; POST `/jobs/pipeline`, `/orsd`, `/cqs`, `/design`, `/design/fork`, `/runs/plan`,
   `/providers/default`, `/providers/<id>/configure`, `/runs/RUN-<n>/cancel`. Source registration and run starts are not forwarded:
   `registerSource` (main opens the dialog, so the renderer never supplies a path), `confirmSourceMove` (main remembers the file) and
   `startRun` (main re-plans; a plan with a price needs a fresh owner signature of that plan and budget in the same call) build their
-  own bodies.
+  own bodies. `newProject`, `openProject`, `openRecent`, `openExample` and `openRestored` are not forwarded either: main opens the
+  dialog, or looks up an id in its own list (`<workspace>/recent-projects.json`), and reloads the page after each change of project.
   Everything else, in particular every other `/api/owner/*` route, is refused in main (`path_not_allowed`). Owner decisions
   (accept ORSD / CQ, approve design / group, enrol) exist only as dedicated IPC handlers that sign with the owner's key.
 - Key file: `$OBAI_OWNER_KEY_FILE` or `~/Library/Application Support/OntologyBuilder/owner-key.json`.
@@ -95,6 +96,11 @@ the help, split, merge, reject and deprecate dialogs. `a11y` in the smoke JSON l
 serious one fails the smoke. Two further checks: every Tab-reachable element has a visible focus style (outline or box-shadow, SVG graph
 nodes by stroke), and `html[lang]` follows the UI language. The page is light-only, so there is no dark-mode pass. The smoke time limit is
 300 s because the pass adds about 40 axe runs.
+
+## Smoke (projects, 0.1.64)
+`projects` in the smoke JSON runs last, because each switch reloads the page. Main replaces the native dialogs. The page's own buttons
+create two projects with the same revisions, start them with the forms, and switch between them, the example and a folder that is not a
+project. It checks for leaked drafts (with a control), the question asked before leaving, and that choosing the open project keeps its draft.
 
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.

@@ -68,8 +68,60 @@ function pipelineCard(): HTMLElement {
   return pl;
 }
 
+// ---- projects: new, open, recent. A switch that works reloads the page (done by main), so only errors come back here.
+let recents: { id: string; name: string; path: string; found: boolean }[] = [];
+async function switchTo(open: () => Promise<any>): Promise<void> {
+  setError(null);
+  const r = await open();
+  if (isErr(r)) { setError(r); return; }
+  if (r.same) { setNotice(`${t("project.already_open")} ${r.opened}`); await showScreen(currentScreen, true); }
+}
+// Leaving a project loses what is not saved in it: ask first. Close has the focus, so Enter does not leave.
+function leaveThen(open: () => Promise<any>): void {
+  if (!proj) { void switchTo(open); return; }
+  const dlg = openDialog("project.leave_title", el("div", { class: "form" }, el("p", {}, t("project.leave_text")), el("p", {}, el("b", {}, String(proj.project)))),
+    [btn("btn.leave_project", () => { dlg.close(); void switchTo(open); }, { primary: true, id: "btn-do-leave" })], "dlg-leave");
+  document.getElementById("dlg-leave-close")?.focus();
+}
+
+function openNewProject(): void {
+  const f = { name: "", base_iri: "", owner: "", data_origin: "" };
+  // in the dialog itself: the page's error box is behind it
+  const problem = el("p", { class: "bad", role: "alert", id: "new-project-error" });
+  const body = el("div", { class: "form" }, el("p", { class: "muted" }, t("project.new_note")),
+    proj ? el("p", { class: "warn" }, `${t("project.leave_text")} (${proj.project})`) : "",
+    textField("project.name", f, "name"), textField("project.base_iri", f, "base_iri"),
+    el("p", { class: "muted" }, t("project.base_iri_note")),
+    textField("project.owner", f, "owner"), textField("project.data_origin", f, "data_origin"),
+    el("p", { class: "muted" }, t("project.folder_note")), problem);
+  openDialog("project.new_title", body, [btn("btn.create_project", () => { void (async () => {
+    problem.textContent = "";
+    if (!f.name.trim() || !f.base_iri.trim()) { problem.textContent = t("project.needed"); return; }
+    const r = await window.obai.newProject({ ...f, lang: LANG });
+    if (isErr(r)) problem.textContent = `${r.error} — ${r.message}`;
+  })(); }, { primary: true, id: "btn-do-new-project" })], "dlg-new-project");
+}
+
+function projectCard(): HTMLElement {
+  const c = card("project.title");
+  c.append(proj
+    ? el("dl", { class: "facts" }, el("dt", {}, t("project.name")), el("dd", { id: "project-name" }, String(proj.project)),
+      el("dt", {}, t("project.folder")), el("dd", {}, projPath))
+    : el("p", { class: "muted" }, t("project.none")));
+  c.append(el("div", { class: "actions" },
+    btn("btn.new_project", () => openNewProject(), { id: "btn-new-project", primary: !proj }),
+    btn("btn.open_project", () => leaveThen(() => window.obai.openProject({ lang: LANG })), { id: "btn-open-project" })));
+  const others = recents.filter((r) => r.path !== projPath);
+  if (others.length) c.append(el("h3", {}, t("project.recent")), el("ul", { class: "recents", id: "recent-projects" }, ...others.map((r) => el("li", {},
+    el("button", { type: "button", class: "ghost", disabled: !r.found, onclick: () => leaveThen(() => window.obai.openRecent({ id: r.id, lang: LANG })) }, r.name),
+    el("span", { class: "muted" }, ` ${r.path}${r.found ? "" : ` (${t("project.missing")})`}`)))));
+  return c;
+}
+
+screenLoaders.overview = async () => { recents = await window.obai.recentProjects(); };
 screenRenderers.overview = () => {
   const main = $("screen");
+  main.append(projectCard());
   const p = card("progress.title");
   if (proj) {
     const counts = Object.entries(proj.proposals ?? {}).map(([k, v]) => `${k}: ${v}`).join(", ") || t("progress.none");

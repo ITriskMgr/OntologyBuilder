@@ -18,7 +18,8 @@ async function loadRequirements(): Promise<void> {
   if (isErr(c)) { setError(c); return; }
   orsdData = o; cqList = c;
   const latestRev = o.latest ? o.latest.revision : null;
-  if (!orsdDraft || orsdDraftBase !== latestRev) { orsdDraft = clone(o.latest); orsdDraftBase = latestRev; }
+  // a new project has no ORSD yet: the form starts empty
+  if (!orsdDraft || orsdDraftBase !== latestRev) { orsdDraft = clone(o.latest) ?? {}; orsdDraftBase = latestRev; }
 }
 screenLoaders.requirements = loadRequirements;
 
@@ -116,6 +117,17 @@ async function openCq(id: string, rev: number): Promise<void> {
   await renderScreen();
 }
 
+// A question that is not saved yet (revision 0), with the next free number.
+async function newCq(): Promise<void> {
+  const used = cqList.map((c) => Number(/^CQ-([0-9]+)$/.exec(c.cq)?.[1] ?? 0));
+  const id = `CQ-${String(Math.max(0, ...used) + 1).padStart(3, "0")}`;
+  cqEdit = {
+    id, revision: 0, status: "draft", digest: "", query: "", fixtures: [], scen: { text: "[]" }, bind: { text: "{}" },
+    cq: { id, question: { en: "", fr: "" }, use_cases: [], requirements: [], oracle: { kind: "rows", columns: [], ordered: false } },
+  };
+  await renderScreen();
+}
+
 async function saveCqDraft(): Promise<void> {
   if (!cqEdit) return;
   setError(null);
@@ -153,9 +165,11 @@ async function acceptCqRev(): Promise<void> {
 
 function cqForm(e: CqEdit): HTMLElement {
   const f = el("div", { class: "form" });
-  f.append(el("p", {}, `${e.id} · ${t("orsd.revision")} ${e.revision} · `, pill(e.status, tv("status.", e.status))));
+  f.append(e.revision ? el("p", {}, `${e.id} · ${t("orsd.revision")} ${e.revision} · `, pill(e.status, tv("status.", e.status)))
+    : el("p", {}, `${e.id} · ${t("cq.not_saved")}`));
   if (e.status !== "accepted") f.append(el("p", { class: "warn" }, t("draft.note")));
   f.append(biField("cq.question", e.cq, "question", true, 2));
+  f.append(el("div", { class: "row" }, listField("cq.use_cases", e.cq, "use_cases"), listField("cq.requirements", e.cq, "requirements")));
   const ta = el("textarea", { class: "mono", rows: 10, spellcheck: "false", "aria-label": t("cq.query"), oninput: () => { e.query = ta.value; } });
   ta.value = e.query;
   f.append(el("label", { class: "field" }, el("span", { class: "flabel" }, t("cq.query")), ta));
@@ -174,7 +188,7 @@ function cqForm(e: CqEdit): HTMLElement {
   fx.append(btn("btn.add_fixture", () => { e.fixtures.push({ name: `fixture-${e.fixtures.length + 1}.ttl`, text: "" }); void renderScreen(); }, { ghost: true }));
   f.append(fx);
   const row = el("div", { class: "actions" }, btn("btn.save_draft", () => { void saveCqDraft(); }, { primary: true, id: "btn-save-cq" }));
-  if (e.status !== "accepted") row.append(btn("btn.accept_revision_n", () => { void acceptCqRev(); }, { id: "btn-accept-cq", disabled: !canApprove(), suffix: " " + e.revision }));
+  if (e.revision && e.status !== "accepted") row.append(btn("btn.accept_revision_n", () => { void acceptCqRev(); }, { id: "btn-accept-cq", disabled: !canApprove(), suffix: " " + e.revision }));
   f.append(row, approveHint() ?? "");
   return f;
 }
@@ -204,13 +218,15 @@ screenRenderers.requirements = () => {
     c.pending_draft ? pill("in_review", t("cq.pending_draft")) : pill("approved", t("status.accepted")),
     btn("btn.edit", () => { void openCq(c.cq, c.latest_revision); }, { ghost: true, id: "btn-edit-" + c.cq }),
   ])));
+  cc.append(el("div", { class: "actions" }, btn("btn.new_cq", () => { void newCq(); }, { id: "btn-new-cq" })));
   const pend = cqList.filter((c) => c.pending_draft);
   if (pend.length) cc.append(el("p", { class: "warn" }, t("cq.pending_note")));
   if (cqEdit) {
     const info = cqList.find((c) => c.cq === cqEdit!.id);
     const sel = el("select", { "aria-label": t("cq.revision_pick"), onchange: () => { void openCq(cqEdit!.id, Number(sel.value)); } },
       ...(info?.revisions ?? []).map((r: any) => el("option", { value: String(r.revision), selected: r.revision === cqEdit!.revision }, `${r.revision} (${tv("status.", r.status)})`)));
-    cc.append(el("label", { class: "field" }, el("span", { class: "flabel" }, t("cq.revision_pick")), sel), cqForm(cqEdit));
+    if (cqEdit.revision) cc.append(el("label", { class: "field" }, el("span", { class: "flabel" }, t("cq.revision_pick")), sel));
+    cc.append(cqForm(cqEdit));
   }
   main.append(cc);
 };

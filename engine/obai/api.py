@@ -36,15 +36,38 @@ class EngineState:
     def __init__(self, workspace: Path, project: Path | None, session_token: str):
         self.workspace = Path(workspace).resolve()
         self.project = Path(project).resolve() if project else None
+        self.opened: tuple[str, str] | None = None  # folder and project_id of the last switch
         self.session_token = session_token
         self.jobs: dict[str, dict] = {}
+        self.threads: list[threading.Thread] = []  # jobs still at work (a crashed job's own state can stay "running")
         self.lock = threading.Lock()
 
     def svc(self):
         from .service import ApplicationService
         if self.project is None:
-            raise ObaiError("not_found", "no project is open; open the example first")
+            raise ObaiError("not_found", "no project is open; create or open one first")
         return ApplicationService(self.project)
+
+    def start(self, run) -> None:
+        with self.lock:
+            self.threads = [th for th in self.threads if th.is_alive()]
+            self.threads.append(threading.Thread(target=run, daemon=True))
+            self.threads[-1].start()
+
+    def switch(self, find) -> dict:
+        """Open another project. `find` returns its folder once it opened correctly; until then nothing changes.
+        `same` is true when this very project was already open: the page can then keep its unsaved work."""
+        from .service import ApplicationService
+        with self.lock:
+            if any(th.is_alive() for th in self.threads):
+                raise ObaiError("conflict", "a run or a build is still running in the open project; wait for it to "
+                                            "finish, or cancel the run, then try again")
+            root = find()
+            cfg = ApplicationService(root).config()
+            now = (str(root), cfg["project_id"])
+            same = self.opened == now and self.project == root
+            self.project, self.opened = root, now
+        return {"path": str(root), "name": str(cfg["name"]), "same": same}
 
 
 def create_app(state: EngineState) -> FastAPI:
@@ -68,8 +91,23 @@ def create_app(state: EngineState) -> FastAPI:
     @app.post("/api/example/open")
     def example_open():
         from .example import open_example
-        state.project = open_example(state.workspace)
-        return state.svc().status()
+        from .projects import open_project
+        return state.switch(lambda: open_project(str(open_example(state.workspace))))
+
+    @app.post("/api/project/create")
+    async def project_create(request: Request):
+        """Folder chosen by the owner in the main process's save dialog (not forwarded from the renderer)."""
+        from .projects import create_project
+        b = await request.json()
+        return state.switch(lambda: create_project(b.get("path"), name=b.get("name"), base_iri=b.get("base_iri"),
+                                                   owner=b.get("owner"), data_origin=b.get("data_origin")))
+
+    @app.post("/api/project/open")
+    async def project_open(request: Request):
+        """Folder chosen by the owner in the main process's open dialog, or opened before."""
+        from .projects import open_project
+        b = await request.json()
+        return state.switch(lambda: open_project(b.get("path")))
 
     @app.get("/api/status")
     def status():
@@ -493,7 +531,7 @@ def create_app(state: EngineState) -> FastAPI:
                 job["state"] = "done"
             except ObaiError as e:
                 job["state"], job["error"] = "failed", e.to_dict()
-        threading.Thread(target=run, daemon=True).start()
+        state.start(run)
         return {"job": jid}
 
     @app.get("/api/runs")
@@ -559,7 +597,7 @@ def create_app(state: EngineState) -> FastAPI:
                 for step in job["steps"]:
                     if step["status"] == "running":
                         step["status"] = "failed"
-        threading.Thread(target=run, daemon=True).start()
+        state.start(run)
         return {"job": jid}
 
     @app.get("/api/jobs/{jid}")

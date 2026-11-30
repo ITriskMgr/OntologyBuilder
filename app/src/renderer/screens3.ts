@@ -55,6 +55,28 @@ async function saveFork(): Promise<void> {
   await showScreen("design", true);
 }
 
+// The first design of a project: later ones are made from an existing revision (saveFork).
+const bi = (): any => ({ en: "", fr: "" });
+const dsFirst = {
+  title: bi(),
+  sections: { text: pretty({ purpose_and_scope: bi(), conceptual_model: { glossary: [] }, formal_design: { signatures: [] }, reuse_and_alignment: bi(),
+    evidence_and_review: bi(), constraint_and_query_catalog: [], publication_and_maintenance: bi() }) },
+  decisions: { text: "[]" }, trace: { text: "[]" },
+};
+async function saveFirstDesign(): Promise<void> {
+  setError(null);
+  const sections = parseJson("design.sections", dsFirst.sections, "object");
+  if (sections === null) return;
+  const decisions = parseJson("design.decisions", dsFirst.decisions, "array");
+  if (decisions === null) return;
+  const trace = parseJson("design.trace", dsFirst.trace, "array");
+  if (trace === null) return;
+  const r = await call("POST", "/api/design", { design: { id: "ODS-001", title: dsFirst.title, sections, decisions, trace }, request_id: uid() });
+  if (!r) return;
+  setNotice(`${t("design.forked")} ${r.design} ${r.revision}. ${t("design.first_saved")}`);
+  await showScreen("design", true);
+}
+
 async function runDiff(): Promise<void> {
   if (!dsView) return;
   const r = await call("GET", `/api/design/${encodeURIComponent(dsView.id)}/diff?a=${dsDiffA}&b=${dsDiffB}`);
@@ -87,6 +109,11 @@ screenRenderers.design = () => {
   ])));
   rc.append(approveHint() ?? "");
   main.append(rc);
+  if (!designs.length) {
+    main.append(card("design.first", el("p", { class: "muted" }, t("design.first_note")), biField("design.title_field", dsFirst, "title"),
+      jsonArea("design.sections", dsFirst.sections, 14), jsonArea("design.decisions", dsFirst.decisions, 8), jsonArea("design.trace", dsFirst.trace, 6),
+      el("div", { class: "actions" }, btn("btn.save_first_design", () => { void saveFirstDesign(); }, { primary: true, id: "btn-first-design" }))));
+  }
   if (dsView && dsFork) {
     const v = dsView;
     main.append(card("design.view", el("p", {}, `${v.id} r${v.revision} · ${t("design.digest")} `, mono(short(v.digest)), " · ", pill(v.status, tv("design.status.", v.status))),

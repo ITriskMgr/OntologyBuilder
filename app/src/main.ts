@@ -38,9 +38,9 @@ function readVersion(): string {
 
 // ---------------------------------------------------------------- engine
 
-function startEngine(projectDir?: string): Promise<void> {
+function startEngine(): Promise<void> {
   return new Promise((resolve, reject) => {
-    const serveArgs = ["serve", "--workspace", workspace, "--session-from-stdin", ...(projectDir ? ["--project-dir", projectDir] : [])];
+    const serveArgs = ["serve", "--workspace", workspace, "--session-from-stdin"];
     const [cmd, args, cwd] = PACKAGED
       ? [path.join(RES, "obai-engine", "obai-engine"), serveArgs, RES]
       : [path.join(REPO, ".venv", "bin", "python"), ["-m", "obai.cli", ...serveArgs], path.join(REPO, "engine")];
@@ -124,7 +124,7 @@ const GET_EXACT = new Set([
   "/api/sources", "/api/providers", "/api/runs", "/api/prompts", "/api/reports/compare",
   "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile", "/api/publication/metadata", "/api/safeguards",
 ]);
-const POST_EXACT = new Set(["/api/example/open", "/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork",
+const POST_EXACT = new Set(["/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork",
   "/api/runs/plan", "/api/providers/default", "/api/proposals/merge", "/api/reconcile", "/api/publication/metadata"]);
 const PROVIDER_IDS = "(?:claude|openai|google|omlx|ollama|lmstudio)";
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}";
@@ -165,7 +165,8 @@ const QUERY_RULES: Record<string, Record<string, RegExp>> = {
 };
 // Everything under /api/owner/ except the read-only key view stays refused: owner decisions go only
 // through the dedicated IPC handlers below, which sign with the owner's key. Workbook export/import, backup and
-// restore take their file paths from native dialogs in main, so they are not forwarded either.
+// restore take their file paths from native dialogs in main, so they are not forwarded either. The same goes for
+// everything that changes the open project (create, open, example): it also has to reset the window.
 
 function allowed(method: string, p: string): boolean {
   // smoke harness only: lets the renderer smoke create throw-away proposals to split, merge and edit
@@ -543,18 +544,119 @@ async function restoreProject(): Promise<any> {
   return r;
 }
 
-// Re-start the engine on the project that was just restored (same session token, new port).
-async function openRestored(): Promise<any> {
+async function openRestored(a: ObaiSwitchArgs): Promise<any> {
   if (!lastRestored) return { error: "invalid_request", message: "nothing was restored in this session" };
-  const dir = lastRestored;
-  stopEngine();
-  try {
-    await startEngine(dir);
-  } catch (e) {
-    return { error: "engine_unreachable", message: String((e as Error).message ?? e) };
-  }
-  return { opened: dir };
+  return switchProject("/api/project/open", { path: lastRestored }, a);
 }
+
+// ---------------------------------------------------------------- projects: new, open, recent, example (BACKLOG 73)
+
+// Folders come only from native dialogs and from main's own list of recent projects: the renderer sends no path.
+// The engine checks the new project before it replaces the open one, and refuses while a job is running.
+const RECENTS_MAX = 8;
+type Recent = { path: string; name: string };
+const recentId = (p: string): string => createHash("sha256").update(p).digest("hex").slice(0, 16);
+
+function readRecents(): Recent[] {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(workspace, "recent-projects.json"), "utf8"));
+    return (Array.isArray(v) ? v : []).filter((r: any) => r && isStr(r.path) && path.isAbsolute(r.path) && isStr(r.name))
+      .slice(0, RECENTS_MAX).map((r: any) => ({ path: r.path, name: r.name }));
+  } catch {
+    return []; // absent or unreadable: an empty list
+  }
+}
+
+function writeRecents(list: Recent[]): void {
+  try {
+    fs.mkdirSync(workspace, { recursive: true });
+    const file = path.join(workspace, "recent-projects.json");
+    fs.writeFileSync(file + ".tmp", JSON.stringify(list.slice(0, RECENTS_MAX), null, 2) + "\n");
+    fs.renameSync(file + ".tmp", file);
+  } catch (e) {
+    console.error("recent projects not saved:", (e as Error).message); // the project is open all the same
+  }
+}
+
+// What the reloaded page shows first. Kept here because the reload clears everything in the page.
+let afterReload: { lang: "en" | "fr"; opened: string } | null = null;
+let switching = false;
+
+async function switchProject(route: string, body: Record<string, unknown>, a: ObaiSwitchArgs): Promise<any> {
+  if (switching) return { error: "conflict", message: "another project is already being opened" };
+  switching = true;
+  try {
+    const r = await engineCall("POST", route, body);
+    if (isErr(r)) return r;
+    if (!isStr(r.path) || !isStr(r.name)) return { error: "bad_response", message: "the engine did not say which project is open" };
+    if (r.same === true) return { opened: r.name, same: true }; // already open: the page keeps its unsaved work
+    // nothing remembered for the previous project may be used in this one
+    pendingMove = null; lastRestored = null; lastFolderDest = null;
+    writeRecents([{ path: r.path, name: r.name }, ...readRecents().filter((x) => x.path !== r.path)]);
+    // Drafts, forms and results of the previous project live in the page: reload it, so none can be saved here.
+    // The first part of the smoke check drives the page without a reload; its last part checks the reload.
+    if (!SMOKE || smokeDone) {
+      afterReload = { lang: a && a.lang === "fr" ? "fr" : "en", opened: r.name };
+      win?.webContents.reload();
+    }
+    return { opened: r.name };
+  } finally {
+    switching = false;
+  }
+}
+
+// A folder name from the project name: no accents, spaces or separators.
+function slug(name: string): string {
+  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "").slice(0, 60) || "project";
+}
+
+let smokeOpenDir = ""; // smoke only: the folder the Open project dialog would have returned
+
+async function newProject(a: ObaiNewProjectArgs): Promise<any> {
+  const short = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
+  if (!a || !isStr(a.name) || !short(a.name, 120) || !isStr(a.base_iri) || !short(a.base_iri, 300) ||
+      !short(a.owner, 120) || !short(a.data_origin, 300)) {
+    return { error: "invalid_request", message: "a project name and a base address are required" };
+  }
+  let dir: string | null;
+  if (SMOKE) dir = path.join(smokeDir(), slug(a.name));
+  else {
+    // The home folder: Desktop and Documents are often synchronised, and macOS restricts Downloads.
+    const text = JSON.parse(fs.readFileSync(path.join(__dirname, "i18n", a.lang === "fr" ? "fr.json" : "en.json"), "utf8"));
+    const r = await dialog.showSaveDialog(win!, {
+      message: text["project.choose_folder"], buttonLabel: text["project.create"], nameFieldLabel: text["project.folder_name"],
+      defaultPath: path.join(os.homedir(), slug(a.name)), properties: ["createDirectory", "showOverwriteConfirmation"],
+    });
+    dir = r.canceled || !r.filePath ? null : r.filePath;
+  }
+  if (!dir) return { cancelled: true };
+  // only these fields: a project made here is never a fixture
+  return switchProject("/api/project/create", { path: dir, name: a.name, base_iri: a.base_iri, owner: a.owner, data_origin: a.data_origin }, a);
+}
+
+async function openProject(a: ObaiSwitchArgs): Promise<any> {
+  let dir: string | null;
+  if (SMOKE) dir = smokeOpenDir || null;
+  else {
+    const r = await dialog.showOpenDialog(win!, { defaultPath: os.homedir(), properties: ["openDirectory"] });
+    dir = r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+  }
+  if (!dir) return { cancelled: true };
+  return switchProject("/api/project/open", { path: dir }, a);
+}
+
+function recentProjects(): { id: string; name: string; path: string; found: boolean }[] {
+  return readRecents().map((r) => ({ id: recentId(r.path), name: r.name, path: r.path, found: fs.existsSync(path.join(r.path, "project.yaml")) }));
+}
+
+async function openRecent(a: ObaiSwitchArgs & { id: string }): Promise<any> {
+  const r = readRecents().find((x) => a && recentId(x.path) === a.id);
+  if (!r) return { error: "not_found", message: "this project is no longer in the list" };
+  return switchProject("/api/project/open", { path: r.path }, a);
+}
+
+const openExample = (a: ObaiSwitchArgs): Promise<any> => switchProject("/api/example/open", {}, a);
 
 // ---------------------------------------------------------------- publication (increment E)
 
@@ -675,15 +777,20 @@ function registerIpc(): void {
   ipcMain.handle("obai:import-workbook", () => importWorkbook());
   ipcMain.handle("obai:backup", (_e, a) => backupProject(a));
   ipcMain.handle("obai:restore", () => restoreProject());
-  ipcMain.handle("obai:open-restored", () => openRestored());
+  ipcMain.handle("obai:open-restored", (_e, a) => openRestored(a));
+  ipcMain.handle("obai:project-new", (_e, a) => newProject(a));
+  ipcMain.handle("obai:project-open", (_e, a) => openProject(a));
+  ipcMain.handle("obai:project-recent", (_e, a) => openRecent(a));
+  ipcMain.handle("obai:project-example", (_e, a) => openExample(a));
+  ipcMain.handle("obai:project-recents", () => recentProjects());
   ipcMain.handle("obai:owner-key-info", () => ownerKeyInfo());
   ipcMain.handle("obai:create-owner-key", () => createOwnerKey());
   ipcMain.handle("obai:enroll-owner-key", () => enrollOwnerKey());
-  ipcMain.handle("obai:info", () => ({
-    shellVersion: readVersion(),
-    smoke: SMOKE,
-    smokeApprovals: SMOKE_APPROVALS,
-  }));
+  ipcMain.handle("obai:info", () => {
+    const reloaded = afterReload;
+    afterReload = null;
+    return { shellVersion: readVersion(), smoke: SMOKE && !smokeDone, smokeApprovals: SMOKE_APPROVALS, reloaded };
+  });
   ipcMain.handle("obai:i18n", () => ({
     en: JSON.parse(fs.readFileSync(path.join(__dirname, "i18n", "en.json"), "utf8")),
     fr: JSON.parse(fs.readFileSync(path.join(__dirname, "i18n", "fr.json"), "utf8")),
@@ -800,12 +907,82 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   return out;
 }
 
+// Projects (BACKLOG 73), last because every switch reloads the page. The page drives its own buttons; main only
+// stands in for the native dialogs. A and B both have an ORSD revision 1: an unsaved draft must not follow the owner.
+async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
+  const o: Record<string, any> = {};
+  const wc = win!.webContents;
+  const js = (code: string): Promise<any> => wc.executeJavaScript(code);
+  // runs something that must reload the page, then waits for the new page to be ready
+  const reloads = async (code: string): Promise<boolean> => {
+    let timer: NodeJS.Timeout | undefined;
+    const loaded = new Promise<boolean>((res) => {
+      wc.once("did-finish-load", () => res(true));
+      timer = setTimeout(() => res(false), 15000);
+    });
+    js(code).catch(() => undefined); // the page goes away before it can answer
+    const ok = await loaded;
+    clearTimeout(timer);
+    return ok && (await js("window.smokeBooted()"));
+  };
+  const openNow = async (): Promise<string> => String((await engineCall("GET", "/api/health")).project ?? "");
+  const example = await openNow();
+  const dirA = path.join(smokeDir(), "projet-ete-a"), dirB = path.join(smokeDir(), "projet-b");
+
+  o.refused_empty_form = await js("window.smokeNewProject('', '', 'projects.error')");
+  o.refused_bad_iri = await js("window.smokeNewProject('Projet Été A', 'not an address', 'schema_validation')");
+  o.nothing_created = !fs.existsSync(dirA) && (await openNow()) === example;
+  o.a_reloaded = await reloads("window.smokeNewProject('Projet Été A', 'https://example.org/a/', '')");
+  o.a_folder = (await openNow()) === fs.realpathSync(dirA);
+  o.a_not_fixture = /^fixture: false$/m.test(fs.readFileSync(path.join(dirA, "project.yaml"), "utf8"));
+  o.a_start = await js("window.smokeStartProject('Projet Été A', 'TEXT-A')");
+  if (axeSource) {
+    await js(axeSource);
+    const a = await js("window.smokeA11y(true)");
+    o.a11y_empty = { ok: a.ok, blocking: a.blocking, focus_failures: a.focus_failures };
+  } else o.a11y_empty = { ok: true, skipped: true };
+  o.refused_existing = await js("window.smokeNewProject('Projet Été A', 'https://example.org/a2/', 'conflict')");
+  o.b_reloaded = await reloads("window.smokeNewProject('Projet B', 'https://example.org/b/', '')");
+  o.b_start = await js("window.smokeStartProject('Projet B', 'TEXT-B')");
+
+  // a folder that is not a project: an error, and B stays open
+  smokeOpenDir = workspace;
+  o.refused_folder = await js("window.smokeOpenRefused('not_found')");
+  o.leave_can_be_cancelled = (await js("window.smokeCancelLeave()")) && (await openNow()) === fs.realpathSync(dirB);
+  o.b_still_open = (await openNow()) === fs.realpathSync(dirB);
+
+  // leave an unsaved draft in B, then go back to A from the recent projects
+  o.recents = await js("window.smokeLeaveDraft('DRAFT-B')");
+  o.back_to_a_reloaded = await reloads("window.smokeClickRecent('Projet Été A')");
+  o.back_to_a = await js("window.smokeCheckProject('Projet Été A', 'TEXT-A', ['TEXT-B', 'DRAFT-B'])");
+  // control: the same check does find a text that is there
+  o.leak_check_finds = (await js("window.smokeCheckProject('Projet Été A', 'TEXT-A', ['TEXT-A', 'DRAFT-B'])")).leaked.join() === "TEXT-A";
+  // and back to B with Open project
+  smokeOpenDir = dirB;
+  o.back_to_b_reloaded = await reloads("window.smokeLeave('btn-open-project')");
+  o.back_to_b = await js("window.smokeCheckProject('Projet B', 'TEXT-B', ['TEXT-A', 'DRAFT-B'])");
+  o.example_reloaded = await reloads("window.smokeLeave('btn-open')");
+  o.example_open = (await openNow()) === example;
+  // choosing the project that is already open keeps its unsaved draft
+  let reloaded = false;
+  const onLoad = (): void => { reloaded = true; };
+  wc.on("did-finish-load", onLoad);
+  o.same_project_keeps_draft = (await js("window.smokeSameProject('DRAFT-EXAMPLE')")) && !reloaded;
+  wc.removeListener("did-finish-load", onLoad);
+  o.recents_file = readRecents().map((x) => x.name);
+  const good = (v: any): boolean => v === true || (v && typeof v === "object" && !Array.isArray(v) && v.ok === true);
+  o.failed = Object.entries(o).filter(([k, v]) => k !== "recents_file" && !good(v)).map(([k]) => k);
+  o.ok = o.failed.length === 0 && o.recents_file.length === 3;
+  return o;
+}
+
 async function finishSmoke(r: Record<string, any>): Promise<void> {
   if (smokeDone) return;
   smokeDone = true;
   const approvals = SMOKE_APPROVALS ? await smokeApprovalChain() : { ran: false };
   // accessibility pass: axe-core is a dev dependency, read from node_modules and injected only here, in smoke mode
   let a11y: any = { ok: false, error: "not run" };
+  let axeSource = "";
   if (PACKAGED) {
     // axe-core is a dev dependency and is not shipped; the accessibility pass runs in the development smoke
     a11y = { ok: true, skipped: "packaged app: axe-core is not bundled; see the development smoke" };
@@ -814,10 +991,13 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
       const axeFile = path.join(__dirname, "..", "node_modules", "axe-core", "axe.min.js");
       // the window is hidden in smoke: emulate page focus so :focus-visible styles can be measured
       try { win.webContents.debugger.attach("1.3"); await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }); } catch { /* measured without it */ }
-      await win.webContents.executeJavaScript(fs.readFileSync(axeFile, "utf8"));
+      axeSource = fs.readFileSync(axeFile, "utf8") + "\n;undefined";
+      await win.webContents.executeJavaScript(axeSource);
       a11y = await win.webContents.executeJavaScript("window.smokeA11y()");
     } catch (e) { a11y = { ok: false, error: String((e as Error).message ?? e) }; }
   }
+  let projects: any;
+  try { projects = await smokeProjects(axeSource); } catch (e) { projects = { ok: false, error: String((e as Error).message ?? e) }; }
   const prefs = win ? (win.webContents as any).getLastWebPreferences?.() ?? {} : {};
   const result = {
     engine_version: r.engine_version ?? null,
@@ -843,9 +1023,11 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     renderer_error: r.renderer_error ?? null,
     approvals,
     a11y,
+    projects,
   };
   const ok =
     result.a11y?.ok === true &&
+    result.projects?.ok === true &&
     typeof result.engine_version === "string" &&
     result.ui_loaded &&
     result.helper_present &&
