@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.63 — 2026-11-29 — Opening a project never changes files outside it
+- **Security fix.** Opening a project finishes any interrupted change found in `meta/txn`. The paths listed there were not checked, so a crafted project folder or backup could write outside the project when it was opened or restored. A link in place of `meta/txn` could also make the engine delete folders elsewhere, and a link inside `.obai` could make it write to another file. It affects every earlier version (BACKLOG 74). Until you use 0.1.63, open and restore only projects and backups that you made.
+- Every path of an interrupted change is now checked before its first file moves, and a manifest that is not a list of paths is refused.
+- A project is refused if `project.yaml`, `meta`, `meta/txn`, `.obai`, or anything directly in `.obai` or in an interrupted change is a link. This is checked when a project is opened and before each write.
+- Tests: `tests/test_open_safety.py` (19 cases), with traps built only in temporary folders, plus controls for a normal interrupted change and a normal restore.
+
 ## 0.1.62 — 2026-11-29 — The cloud live run asks for the source-rights signature
 - `scripts/live-run.sh cloud` now runs `obai safeguards sign` after your key is enrolled and before the paid run is planned (BACKLOG 72). Since 0.1.56 a cloud run needs your signature on the source rights, but the script never asked for it, so on a new project the run would have been refused before anything was sent to the model. The step asks nothing when the rights, quality rules and migration notes are already signed as they are.
 - A new project now needs three signatures: your key, the source rights, and this run. The US$1 cap and the authorization of the exact plan are unchanged.

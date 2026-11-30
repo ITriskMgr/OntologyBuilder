@@ -144,8 +144,31 @@ class ProjectStore:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
     # ---------- recovery ----------
+    def _check_layout(self) -> None:
+        """A project can come from someone else (a folder, a clone, a backup). The store writes and deletes in these
+        folders, so a link there could make it change files outside the project: refuse before touching anything."""
+        def inside(d: Path) -> list[Path]:
+            try:
+                return [] if d.is_symlink() else list(d.iterdir())
+            except (FileNotFoundError, NotADirectoryError):  # absent, or another writer just finished with it
+                return []
+        obai, jdir = self.root / ".obai", self.root / JOURNAL_DIR
+        suspects = [self.root / "project.yaml", obai, *inside(obai), jdir.parent]
+        if not jdir.parent.is_symlink():
+            suspects.append(jdir)
+            for txn in inside(jdir):
+                suspects += [txn, *inside(txn)]
+                if not txn.is_symlink():
+                    suspects += inside(txn / "files")
+        for p in suspects:
+            if p.is_symlink():
+                raise ObaiError("policy_denied", f"{p.relative_to(self.root).as_posix()} is a link; OntologyBuilder does "
+                                                 f"not use the project at {self.root}, because it could change files "
+                                                 "outside it")
+
     def recover(self) -> list[str]:
         """Finish committed journals, discard uncommitted ones."""
+        self._check_layout()
         done = []
         jdir = self.root / JOURNAL_DIR
         if not jdir.is_dir():
@@ -153,8 +176,15 @@ class ProjectStore:
         for txn in sorted(jdir.iterdir()):
             manifest = txn / "manifest.json"
             if (txn / "COMMITTED").exists() and manifest.exists():
-                files = json.loads(manifest.read_text(encoding="utf-8"))
-                for i, rel in enumerate(files):
+                try:
+                    files = json.loads(manifest.read_text(encoding="utf-8"))
+                except ValueError:
+                    files = None
+                if not isinstance(files, list) or not all(isinstance(rel, str) for rel in files):
+                    raise ObaiError("schema_validation", f"the interrupted change {txn.name} in {self.root} cannot be "
+                                                         "read; nothing was changed")
+                files = [self.safe_rel(rel) for rel in files]
+                for i, rel in enumerate(files):  # every path was checked before the first file moves
                     staged = txn / "files" / str(i)
                     if staged.exists():
                         dest = self.root / rel
