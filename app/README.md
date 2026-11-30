@@ -130,6 +130,11 @@ another term is loading. Reject in the list bar and the `r` key use the ticked r
 ticked rows. In the smoke JSON, `projects.detail` covers this with the real buttons. In the approvals smoke it also signs one rejection and
 one deprecation, and `projects.detail_signatures` checks that exactly two signatures were asked for (none in the plain smoke).
 
+## Focus in the smoke (0.1.76)
+The smoke window is hidden, so both smokes, development and packaged, emulate page focus. Without it, focus events are not sent and
+the forms do not bring the field in use into view. `focus_emulated` in the smoke JSON is `true`, or the reason why it did not work (the
+smoke then fails).
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

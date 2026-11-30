@@ -1091,6 +1091,16 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
   if (smokeDone) return;
   smokeDone = true;
   const approvals = SMOKE_APPROVALS ? await smokeApprovalChain() : { ran: false };
+  // The window is hidden in smoke, so Chromium sends no focus events (the forms use them) and shows no :focus-visible
+  // style. Emulate page focus, in the packaged app too (BACKLOG 90); without it, the smoke fails and says why.
+  let focusEmulated: true | string = "no window";
+  if (win) {
+    try {
+      win.webContents.debugger.attach("1.3");
+      await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+      focusEmulated = true;
+    } catch (e) { focusEmulated = String((e as Error).message ?? e); }
+  }
   // accessibility pass: axe-core is a dev dependency, read from node_modules and injected only here, in smoke mode
   let a11y: any = { ok: false, error: "not run" };
   let axeSource = "";
@@ -1100,8 +1110,6 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
   } else if (win) {
     try {
       const axeFile = path.join(__dirname, "..", "node_modules", "axe-core", "axe.min.js");
-      // the window is hidden in smoke: emulate page focus so :focus-visible styles can be measured
-      try { win.webContents.debugger.attach("1.3"); await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }); } catch { /* measured without it */ }
       axeSource = fs.readFileSync(axeFile, "utf8") + "\n;undefined";
       await win.webContents.executeJavaScript(axeSource);
       a11y = await win.webContents.executeJavaScript("window.smokeA11y()");
@@ -1133,10 +1141,12 @@ async function finishSmoke(r: Record<string, any>): Promise<void> {
     workspace,
     renderer_error: r.renderer_error ?? null,
     approvals,
+    focus_emulated: focusEmulated,
     a11y,
     projects,
   };
   const ok =
+    result.focus_emulated === true &&
     result.a11y?.ok === true &&
     result.projects?.ok === true &&
     typeof result.engine_version === "string" &&

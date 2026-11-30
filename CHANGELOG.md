@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.76 — 2026-11-30 — The packaged app's smoke check simulates a window in use
+- **Only the smoke check changes** (BACKLOG 90); this code does not run in normal use. The first 0.1.75 build stopped at the packaged smoke check: in the "Add a term…" form, in French, two fields in use were not fully in view. It failed the same way in 4 runs.
+- **Cause:** the smoke check's window is hidden, so Chromium sends no focus events, and the form uses one to bring the field in use into view. The development smoke check simulated a window in use, but the packaged one did not. This check of the form is from 0.1.73, and 0.1.75 was the first app built since 0.1.72. As a control, the development smoke check without the simulation fails on the same two fields.
+- Both smoke checks now simulate it. If that does not work, the check fails and gives the reason (`focus_emulated`); before, this error was ignored. The form's check is not relaxed. A trial build of 0.1.75 with this change passed.
+
 ## 0.1.75 — 2026-11-30 — The buttons of a term's detail act on the term shown
 - **Reject, Split and Deprecate in a term's detail now act on the term shown** (BACKLOG 88). Before, they used the row with the cursor, which the `j` and `k` keys, a filter or another page can move or hide. Reject used the ticked rows first. Reject in the detail now ignores the ticked rows, and leaves the other ones ticked.
 - **Save and the notes had a similar problem, found in the code:** for a short time after another term was opened, the old detail was still on screen, but these buttons already wrote to the new term. Each button now keeps the term it was drawn with. If several terms are opened quickly, the last one is shown, and a screen drawn while a term loads no longer mixes two terms.
