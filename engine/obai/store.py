@@ -5,7 +5,7 @@ Every mutation goes through ProjectStore.transaction(), which
   * checks the caller's expected project revision,
   * returns the recorded result when a request ID is replayed,
   * stages all files, marks the journal committed, then replaces files,
-  * recovers an interrupted transaction all-old or all-new on open.
+  * recovers an interrupted transaction all-old or all-new, on open and before each write, always under the lock.
 
 Nothing authoritative lives in .obai/ (index and lock only); deleting it is safe.
 """
@@ -70,7 +70,7 @@ class ProjectStore:
         self.root = Path(root).resolve()
         if not (self.root / "project.yaml").exists():
             raise ObaiError("not_found", f"no OntologyBuilder project at {self.root}")
-        self.recover()
+        self._recover_on_open()
         cfg = self.project()
         if int(cfg.get("schema_version", 0)) > SCHEMA_VERSION:
             raise ObaiError("unsupported_construct", "project schema is newer than this engine; open read-only")
@@ -174,15 +174,25 @@ class ProjectStore:
 
     # ---------- locking ----------
     @contextmanager
-    def _lock(self) -> Iterator[None]:
+    def _lock(self, wait: bool = True) -> Iterator[bool]:
+        """The project's write lock, for threads and processes. With wait=False: False when someone else has it.
+        Each call opens the file again, so a thread that already has the lock must not wait for it."""
+        self._check_layout()  # first: opening the lock file could create or change a file elsewhere through a link
         lock_dir = self.root / ".obai"
         lock_dir.mkdir(exist_ok=True)
-        with open(lock_dir / "lock", "a+") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+        fd = os.open(lock_dir / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o666)
+        try:
             try:
-                yield
-            finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+                fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+            else:
+                try:
+                    yield True
+                finally:  # not left to close(): a process started meanwhile may still have a copy of the descriptor
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
     # ---------- recovery ----------
     def _check_layout(self) -> None:
@@ -207,8 +217,21 @@ class ProjectStore:
                                                  f"not use the project at {self.root}, because it could change files "
                                                  "outside it")
 
+    def _recover_on_open(self) -> None:
+        """Opening a project must not touch a change that is still being written (BACKLOG 76). A journal whose writer
+        is gone can be recovered at once: the system released its lock. If the lock is taken, leave the journal alone:
+        its writer finishes it, or the writer that has the lock recovers it first. Opening never waits, and without
+        a journal it neither takes the lock nor creates its file."""
+        self._check_layout()
+        jdir = self.root / JOURNAL_DIR
+        if jdir.is_dir() and any(jdir.iterdir()):
+            with self._lock(wait=False) as held:
+                if held:
+                    self.recover()
+
     def recover(self) -> list[str]:
-        """Finish committed journals, discard uncommitted ones."""
+        """Finish committed journals, discard uncommitted ones. The caller has the project lock: without it, this
+        could remove or finish a change that is still being written."""
         self._check_layout()
         done = []
         jdir = self.root / JOURNAL_DIR
