@@ -151,6 +151,7 @@ progress { width: 100%; height: 14px; }
 .linklike:hover:not(:disabled) { box-shadow: none; transform: none; }
 .evidence, .notes, .checks { list-style: none; padding: 0; margin: 4px 0 8px; }
 .evidence li, .notes li, .checks li { padding: 3px 0; border-bottom: 1px dotted var(--rule); }
+#detail, #group-problems, #group-digest { scroll-margin-top: 56px; } /* below the sticky warning, when it is shown */
 dialog.app-dialog { border: 3px solid var(--ink); background: var(--paper); color: var(--ink); max-width: min(760px, 94vw); width: 94vw; padding: 16px 20px; max-height: 88vh; overflow: auto; }
 /* Long forms that sign nothing (New project, Add a term): only the fields scroll, and the buttons stay in view
    (BACKLOG 82). The other dialogs scroll as a whole: in those that sign a decision, the button stays after what is signed. */

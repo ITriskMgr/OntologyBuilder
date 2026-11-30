@@ -309,6 +309,7 @@ function detailPane(): HTMLElement | null {
   const it = shownTerm();
   const c = card("review.detail");
   c.id = "detail";
+  c.setAttribute("aria-label", `${t("review.detail")} ${it.id} ${it.name ?? ""}`);
   const last = rv.detail ? rv.detail.revisions[rv.detail.revisions.length - 1] : null;
   c.append(el("p", {}, el("b", {}, `${it.id} ${it.name ?? ""}`), ` · ${it.kind ?? ""} · `, pill("in_review", tv("pstatus.", it.status ?? "")), ` · ${it.group ?? ""}`, it.term_id ? ` · ${it.term_id}` : "",
     last ? ` · r${last.revision}` : it.latest_revision ? ` · r${it.latest_revision}` : ""));
@@ -405,7 +406,7 @@ function listView(main: HTMLElement): void {
       review.items.map((i: any) => [i.proposal, String(i.revision), String(i.kind), String(i.name), String(i.labels?.en ?? ""), String(i.labels?.fr ?? ""), mono(short(i.hash))])));
     const problems: any[] = review.problems ?? [];
     if (problems.length) gv.append(problemList(problems));
-    gv.append(el("p", {}, `${t("review.digest")}: `, mono(short(review.approval_digest))));
+    gv.append(el("p", { id: "group-digest" }, `${t("review.digest")}: `, mono(short(review.approval_digest))));
     gv.append(btn("btn.approve_group", () => { void (async () => {
       setError(null);
       if (!review || !review.design) { setError({ error: "missing_dependency", message: t("review.need_design") }); return; }
@@ -427,9 +428,23 @@ function showOnly(id: string): void { // clears every other filter: each of them
 }
 // The list bar and the keyboard act on the row with the cursor, so it follows a term that a button opens.
 function cursorOn(id: string): void { rv.cur = Math.max(0, items().findIndex((i) => i.id === id)); }
-function openTerm(id: string): void {
+// Moves the page and the focus to a part that was drawn again, or to a text field in it (BACKLOG 91). Never to a
+// button: a key that is still held down would press it, and could remove another link or ask for Touch ID.
+function moveTo(part: string, field = ""): void {
+  const p = document.getElementById(part), f = field ? document.getElementById(field) : null;
+  if (!p) return;
+  p.scrollIntoView({ block: "start" });
+  if (f) { f.focus({ preventScroll: true }); f.scrollIntoView({ block: "nearest" }); return; }
+  p.tabIndex = -1; // only while it has the focus: otherwise a click in it would take the arrow keys from the list
+  p.addEventListener("blur", () => p.removeAttribute("tabindex"), { once: true });
+  p.focus({ preventScroll: true });
+}
+function openTerm(id: string, field = ""): void {
   showOnly(id);
-  void (async () => { await showScreen("review", true); cursorOn(id); await loadDetail(id); })();
+  void (async () => {
+    await showScreen("review", true); cursorOn(id); await loadDetail(id);
+    if (rv.detailId === id) moveTo("detail", field); // unless another term was opened meanwhile
+  })();
 }
 
 function scopeBar(): HTMLElement {

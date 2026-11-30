@@ -141,6 +141,11 @@ smoke then fails).
 the next one does not start from old data. In the smoke JSON, `projects.authority` covers this with the real buttons, and
 `projects.authority_signs_nothing` checks that no signature was asked for.
 
+## Where the page goes after a button (0.1.80)
+`moveTo` (`screens6.ts`) moves the page and the focus: to a term's detail or the text to complete, or, after a change made from the list of
+problems, to that list (or the approval digest when no problem is left). It never gives a button the focus. In the smoke JSON,
+`projects.problems` checks where the page and the focus are.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

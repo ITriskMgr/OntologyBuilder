@@ -144,7 +144,8 @@ async function openAddTerm(): Promise<void> {
 }
 
 // Shows a term again after a change to it. If it was already open, text typed there and not saved yet is kept.
-async function reopenTerm(pid: string): Promise<void> {
+// After a change made from the list of problems, the page stays at what is left there; otherwise it shows the term.
+async function reopenTerm(pid: string, fromList: boolean): Promise<void> {
   const typed = rv.detailId === pid ? rv.edit : null;
   await showScreen("review", true);
   if (!items().some((i) => i.id === pid)) { showOnly(pid); await showScreen("review", true); }
@@ -155,10 +156,11 @@ async function reopenTerm(pid: string): Promise<void> {
     for (const l of ["en", "fr"]) if (typed && rv.edit && typed[field][l] !== typed.orig[field][l]) rv.edit[field][l] = typed[field][l];
   }
   await renderScreen();
+  moveTo(!fromList ? "detail" : document.getElementById("group-problems") ? "group-problems" : "group-digest");
 }
 
 // Add passages to an existing proposal (BACKLOG 87). It makes a new revision; nothing is signed here.
-async function openAddEvidence(pid: string, name: string): Promise<void> {
+async function openAddEvidence(pid: string, name: string, fromList = false): Promise<void> {
   setError(null);
   const sources = await usableSources();
   if (!sources) return;
@@ -177,7 +179,7 @@ async function openAddEvidence(pid: string, name: string): Promise<void> {
     if (isErr(r)) { problem.textContent = `${r.error} — ${r.message}`; return; }
     dlg.close();
     setNotice(r.status === "unchanged" ? t("addev.unchanged") : `${t("addev.done")} ${r.proposal} r${r.revision}`);
-    await reopenTerm(pid);
+    await reopenTerm(pid, fromList);
   })(); }, { primary: true, id: "btn-do-add-evidence" })], "dlg-add-evidence");
   fitDialog(dlg, problem);
   document.getElementById("term-source")?.focus();
@@ -200,13 +202,14 @@ function problemList(problems: any[]): HTMLElement {
     const r = await call("POST", `/api/proposals/${p.proposal}/revise`, { changes: { [p.field]: null }, request_id: uid(), expected_revision: rv.data?.revision });
     if (!r) { removing = false; return; } // after a success, the list is drawn again
     setNotice(`${t("problem.link_removed")} ${r.proposal} r${r.revision}`);
-    await reopenTerm(p.proposal);
+    await reopenTerm(p.proposal, true);
   };
   const wayOut = (p: any, i: number): HTMLElement | string => {
     const more = { id: "fix-" + i, ghost: true, suffix: ` (${p.proposal})` };
     if (["not_for_class", "unknown", "wrong_kind", "undeclared", "not_approved"].includes(p.code)) return btn("problem.remove_link", () => { void removeLink(p); }, more);
-    if (p.field === "evidence") return btn("addev.open", () => { void openAddEvidence(p.proposal, p.name); }, more);
-    if (/^(labels|definitions)\.(en|fr)$/.test(p.field)) return btn("problem.open", () => openTerm(p.proposal), more);
+    if (p.field === "evidence") return btn("addev.open", () => { void openAddEvidence(p.proposal, p.name, true); }, more);
+    const text = /^(labels|definitions)\.(en|fr)$/.exec(p.field); // open it at the text to complete
+    if (text) return btn("problem.open", () => openTerm(p.proposal, `edit-${text[1] === "labels" ? "label" : "def"}-${text[2]}`), more);
     return el("span", { class: "row" }, el("span", { class: "muted" }, t("problem.reject_only")), btn("problem.see", () => openTerm(p.proposal), more));
   };
   return el("div", { id: "group-problems", role: "status" }, el("p", { class: "warn" }, t("problem.title")),

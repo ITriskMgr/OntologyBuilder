@@ -544,6 +544,11 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
     .find((b) => b.textContent === `${t(key)} (${pid})`);
   const last = async (pid: string): Promise<any> => { const p = await window.obai.api("GET", `/api/proposals/${pid}`); return p.revisions[p.revisions.length - 1]; };
   const refresh = async (): Promise<void> => { await showScreen("overview"); await showScreen("review"); };
+  // BACKLOG 91: where the page and the focus are
+  const inView = (e: Element | null | undefined): boolean => { if (!e) return false; const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; };
+  const atTop = (id: string): boolean => { const r = $$(id)?.getBoundingClientRect(); return !!r && r.top >= 0 && r.top < innerHeight / 2; };
+  const focused = (): string => document.activeElement?.id ?? "";
+  const toEnd = async (): Promise<void> => { window.scrollTo(0, document.documentElement.scrollHeight); await sleep(150); };
   try {
     LANG = "fr"; rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.detailId = null; rv.sel.clear();
     await showScreen("review");
@@ -567,10 +572,13 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
     check("Approve is not available", approve()?.disabled === true);
 
     check("control: the cursor is on another term of the list", rv.cur === 0 && curItem()?.id !== c && items().some((i) => i.id === c));
+    await toEnd();
     const twice = fix(c, "problem.remove_link");
+    check("control: its button is in view, and no term is open", inView(twice) && !$$("detail"));
     twice?.click(); twice?.click(); // a double click
     check("the link is removed with no filter too", await waitFor(() => rv.detail?.id === c && listed().length === 3, 8000));
     await sleep(300);
+    check("after a change from the list, the page stays at the list, with no button in focus", inView($$("fix-0")) && focused() === "group-problems" && !!$$("detail") && !atTop("detail"));
     check("once, with no error", (await last(c)).revision === 2 && (await last(c)).payload.parent === undefined && $("error-box").hidden === true);
     check("the cursor is on the term that is open", curItem()?.id === c);
 
@@ -584,10 +592,13 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
     const linked = await last(b);
     check("only the link changed", linked.revision === 2 && linked.payload.parent === undefined && linked.payload.labels.fr === fr.labels.fr && linked.evidence.length === 1);
 
+    await toEnd();
+    check("control: its button is in view, and the field to complete is not", inView(fix(a, "problem.open")) && !inView($$("edit-label-fr")));
     fix(a, "problem.open")?.click();
     check("the incomplete term opens", await waitFor(() => rv.detail?.id === a && !!$$("edit-label-fr") && !!$$("btn-add-evidence"), 8000));
     await sleep(300);
     check("the cursor follows", curItem()?.id === a);
+    check("the page shows the term, and the focus is in the field to complete", atTop("detail") && inView($$("edit-label-fr")) && focused() === "edit-label-fr");
     setInput($$("edit-label-fr"), "Fumée incomplète"); // typed, and not saved yet
     $$("btn-add-evidence")?.click();
     check("the evidence form opens", await waitFor(() => !!$$("dlg-add-evidence") && !!$$("term-source")));
@@ -602,11 +613,38 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
     await sleep(300);
     const proved = await last(a);
     check("once, and only the evidence changed", proved.revision === 2 && proved.evidence.length === 1 && proved.evidence[0].anchor.source === "SRC-001" && proved.payload.labels.fr === undefined);
+    check("the page shows the term and its new evidence, with no button in focus", atTop("detail") && inView($$("ev-0")) && focused() === "detail");
     check("the notice names it", ($("notice-box").textContent ?? "") === `${t("addev.done")} ${a} r2`);
     check("the text not saved yet is kept", $$("edit-label-fr")?.value === "Fumée incomplète");
     check("one problem is left", listed().join() === `${a}:missing:labels.fr` && approve()?.disabled === true);
     $$("btn-save-revision")?.click();
     check("then none, and Approve is as before", await waitFor(() => listed().length === 0 && !$$("group-problems") && !!approve() && approve().disabled === !signer, 8000));
+    // 91: the last problem is solved from the list, evidence is added from the list, and the tree opens a term
+    const d = await make("SmokeLastLink", { ...fr, parent: other.proposal }, []);
+    await refresh(); await toEnd();
+    check("control: two problems are back", listed().sort().join() === [`${d}:missing:evidence`, `${d}:not_approved:parent`].sort().join() && inView(fix(d, "addev.open")));
+    fix(d, "addev.open")?.click();
+    check("the form opens from the list", await waitFor(() => !!$$("dlg-add-evidence") && !!$$("term-source")));
+    const from = $$("term-source"); from.value = "SRC-001"; from.dispatchEvent(new Event("change"));
+    await waitFor(() => document.querySelectorAll("#term-passages [data-block]").length > 1);
+    (document.querySelector("#term-passages [data-block]") as HTMLElement | null)?.click();
+    $$("btn-do-add-evidence")?.click();
+    check("evidence is added", await waitFor(() => !$$("dlg-add-evidence") && listed().join() === `${d}:not_approved:parent` && rv.detail?.id === d, 8000));
+    await sleep(300);
+    check("evidence added from the list: the page stays at the list", inView($$("fix-0")) && focused() === "group-problems");
+    fix(d, "problem.remove_link")?.click();
+    check("no problem is left", await waitFor(() => listed().length === 0 && !$$("group-problems") && rv.detail?.id === d, 8000));
+    await sleep(300);
+    check("the page is at the approval, and Approve is not in focus", inView($$("btn-approve-group")) && focused() === "group-digest");
+    $$("group-digest")?.blur();
+    check("it takes the focus only once", !$$("group-digest")?.hasAttribute("tabindex"));
+    rv.view = "tree"; rv.scope = "preview"; await showScreen("review", true);
+    const inTree = Array.from(document.querySelectorAll("#tree-classes button")).find((x) => (x.textContent ?? "").includes(d)) as HTMLElement | undefined;
+    inTree?.click();
+    check("the tree opens a term", !!inTree && (await waitFor(() => rv.view === "list" && rv.detail?.id === d && !!$$("detail"), 8000)));
+    await sleep(300);
+    check("the page shows it", atTop("detail") && focused() === "detail" && ($$("detail")?.getAttribute("aria-label") ?? "").includes(d));
+
     check("all the changes are there", (await last(a)).payload.labels.fr === "Fumée incomplète" && (await last(a)).evidence.length === 1);
     for (const bad of ["/api/proposals/P-0001/evidence?x=1", "/api/proposals/../evidence", "/api/proposals/P-0001/evidence/x"]) {
       check(`not forwarded: ${bad}`, (await window.obai.api("POST", bad, {})).error === "path_not_allowed");

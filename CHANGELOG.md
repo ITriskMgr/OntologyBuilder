@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.80 — 2026-11-30 — The page moves to the term that a button opens
+- **"Open and complete" now shows the term** (BACKLOG 91), with the cursor in the text to complete. Before, the page stayed at the list of problems, at the bottom, so nothing seemed to happen.
+- **"Open", the tree, the graph and a term that was just added** also move the page to the term's detail.
+- **After "Remove this link" or "Add evidence…" in the list of problems, the page stays at the list**, where the remaining problems are. When none is left, it shows the approval digest, with Approve below it. After "Add evidence…" in a term's detail, it stays at the detail.
+- **The focus moves with the page, but never to a button.** A key that is still held down could otherwise press it, and remove another link or ask for Touch ID. It goes to the text to complete, the detail, the list of problems or the approval digest. The detail now has an accessible name with its term.
+- **Not changed:** messages can still be off-screen (BACKLOG 67). The notice after an added term or a removed link stays at the top of the page.
+- Tests: the app's smoke check uses the real buttons, in French. It scrolls to the end of the page first. For "Open and complete", it also checks that the field to complete is out of view before the click. It then checks where the page and the focus are after "Open and complete", after changes from the list and from the detail, when no problem is left, and from the tree. "Open", the graph and a term that was just added use the same function as "Open and complete" and the tree, but their position is not checked separately. The engine is not changed.
+- No 0.1.79 app was built. The notarized and installed app is 0.1.76, without 0.1.77 to 0.1.80.
+
 ## 0.1.79 — 2026-11-30 — The smoke check waits for the new Design screen
 - **Only the smoke check changes** (BACKLOG 93); this code does not run in normal use. The first 0.1.78 build stopped at the packaged smoke check: in Design, the comparison of two revisions was not shown. It failed in 1 of 4 runs of the same app.
 - **Cause:** after a new revision is saved, the old screen stays for a moment while the new one loads. The check could go on too early: it accepted that no revision was loaded yet, and the old Compare button was still there. Its click then did nothing.
