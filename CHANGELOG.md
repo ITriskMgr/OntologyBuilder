@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.71 — 2026-11-30 — Links in a publication's pages never look outside it
+- **Security fix, the rest of BACKLOG 85.** `obai publish verify`, and the same check in the app's Publish screen, looked for the files that a publication's documentation pages link to, also outside its folder. With a crafted page, the report showed whether a file existed elsewhere on this Mac, but not its content. Reproduced before the fix.
+- Such a link is now reported as leading outside the publication, without looking for the file. The answer is the same whether the file exists or not. Links between the publication's own folders still work.
+- Tests: 3 more cases in `tests/test_release_names.py`. One shows that a tampered previous release stops both the comparison and the next release.
+- No new app is built yet. The notarized app is still 0.1.65, without the changes in 0.1.66 to 0.1.71.
+
 ## 0.1.70 — 2026-11-30 — The names in a release's records never lead outside its folder
 - **Security fix.** A release or a publication names some of its own files (fixtures, imports, checksums). With a crafted one, such a name could lead outside its folder, and that file was read (BACKLOG 85). It was more serious than first noted: `obai release verify` and `obai publish verify` **showed the text** of an outside Turtle file in their report, because the bundle's own query chose what to return. This was reproduced with made-up text before the fix. Comparing with a release also read such files, but did not show their text in the cases tested. It affects every earlier version, including the notarized 0.1.65. Until you use a newer app, do not verify a release or a publication that comes from someone else, and compare releases only in your own projects.
 - A name that is absolute, contains `..`, goes through a link, or is not a file name is now refused before its file is read. A comparison with such a release, or preparing a release after it, stops with an error. Verification stops, reports the reason, and gives no scenario results; `WITHHELD.json` cannot hide the reason.

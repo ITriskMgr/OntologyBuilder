@@ -163,3 +163,32 @@ def test_real_releases_and_a_folder_reached_through_a_link_still_verify(made, tm
     assert verify_bundle(path)["ok"] and svc.release_diff()["classification"] == "none"
     (tmp_path / "latest").symlink_to(path)  # the folder that the user names can itself be a link
     assert verify_bundle(tmp_path / "latest")["ok"]
+
+
+@pytest.mark.parametrize("which", ["absolute", "up"])
+def test_links_in_publication_pages_do_not_tell_whether_an_outside_file_exists(bundle, which):
+    root, secret, _ = bundle
+    base = str(secret.parent) if which == "absolute" else "../../../outside"
+    (root / "docs").mkdir(exist_ok=True)
+    page = root / "docs/index-en.html"
+    page.write_text(f'<a href="{base}/secret.ttl">a</a><a href="{base}/not-there.ttl">b</a>'
+                    '<a href="../ontology/core.ttl">c</a><a href="..">d</a><a href="missing.html">e</a>')
+    about = [p for p in PublishMixin.verify_publication(root)["problems"] if "index-en.html links" in p]
+    outside = [p for p in about if "outside the publication" in p]
+    assert [p.rsplit("/", 1)[-1] for p in outside] == ["secret.ttl", "not-there.ttl"]  # the same answer for both
+    assert [p for p in about if p not in outside] == ["docs/index-en.html links to missing missing.html"]  # controls
+
+
+def test_a_tampered_previous_release_stops_the_next_one_and_the_comparison(tmp_path):
+    svc = build_demo(tmp_path / "p")
+    svc.build()
+    first = Path(svc.prepare_release()["path"])
+    (tmp_path / "outside.ttl").write_text(f'<http://x/s> <http://x/p> "{CANARY}" .')
+    svc.set_version("0.2.0", request_id="v2")
+    assert svc.release_diff()["classification"] == "none"  # control
+    _set_fixture(first, "../../../outside.ttl")
+    for use in (svc.release_diff, svc.prepare_release):
+        with pytest.raises(ObaiError) as e:
+            use()
+        assert e.value.code == "policy_denied" and "outside" in e.value.message and CANARY not in str(e.value.to_dict())
+    assert not svc.store.path("releases/0.2.0").exists()

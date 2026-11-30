@@ -21,6 +21,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import posixpath
 import re
 import shutil
 import socket
@@ -28,7 +29,7 @@ from pathlib import Path
 
 from . import gitlite
 from .docs import digest_files
-from .util import ObaiError, check_id, dump_yaml, pretty_json, scan_text, sha256_bytes
+from .util import ObaiError, check_id, dump_yaml, inside, pretty_json, scan_text, sha256_bytes
 
 PUB_DIR = "publications"           # authoritative records (states, receipts)
 WORK = "release-staging/publication"  # generated trees (rebuildable)
@@ -447,7 +448,15 @@ class PublishMixin:
         for lang in ("en", "fr"):
             html = files.get(f"docs/index-{lang}.html", b"").decode("utf-8", "replace")
             for href in re.findall(r'href="([^"#:?]+)"', html):
-                if not (root / "docs" / href).exists():
+                target = posixpath.normpath(posixpath.join("docs", href))
+                if target == ".":
+                    continue  # the publication's own folder
+                try:  # the page can come from someone else: never look for a file outside the publication
+                    there = inside(root, target).exists()
+                except ObaiError:
+                    problems.append(f"docs/index-{lang}.html links to a place outside the publication: {href}")
+                    continue
+                if not there:
                     problems.append(f"docs/index-{lang}.html links to missing {href}")
         return {"ok": not problems and all(s.get("ok", True) for s in rep["scenarios"]), "problems": problems, "scenarios": rep["scenarios"],
                 "formats": sorted(formats) + ["ontology/core.ttl"], "languages": ["en", "fr"]}
