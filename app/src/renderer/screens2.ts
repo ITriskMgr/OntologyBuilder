@@ -84,7 +84,7 @@ async function saveOrsdDraft(): Promise<void> {
   const r = await call("POST", "/api/orsd", { orsd: body, request_id: uid() });
   if (!r) return;
   orsdDraftBase = null; // reload from the engine so the editor shows what was stored
-  setNotice(r.status === "unchanged" ? t("orsd.unchanged") : `${t("orsd.saved")} ${r.orsd_revision} (${tv("status.", r.status)}). ${t("draft.note")}`);
+  setNotice(r.status === "unchanged" ? t("orsd.unchanged") : `${t("orsd.saved")} ${r.orsd_revision} (${tv("status.", r.status)}).`);
   await showScreen("requirements", true);
 }
 
@@ -147,7 +147,7 @@ async function saveCqDraft(): Promise<void> {
   cqEdit.fixtures.forEach((f) => { fixtures[f.name.trim()] = f.text; });
   const r = await call("POST", "/api/cqs", { cq, query: cqEdit.query, fixtures, request_id: uid() });
   if (!r) return;
-  setNotice(r.status === "unchanged" ? t("orsd.unchanged") : `${t("cq.saved")} ${r.cq} ${r.revision} (${tv("status.", r.status)}). ${t("draft.note")}`);
+  setNotice(r.status === "unchanged" ? t("orsd.unchanged") : `${t("cq.saved")} ${r.cq} ${r.revision} (${tv("status.", r.status)}).`);
   const id = cqEdit.id;
   await showScreen("requirements", true);
   await openCq(id, r.revision);
@@ -187,7 +187,7 @@ function cqForm(e: CqEdit): HTMLElement {
   });
   fx.append(btn("btn.add_fixture", () => { e.fixtures.push({ name: `fixture-${e.fixtures.length + 1}.ttl`, text: "" }); void renderScreen(); }, { ghost: true }));
   f.append(fx);
-  const row = el("div", { class: "actions" }, btn("btn.save_draft", () => { void saveCqDraft(); }, { primary: true, id: "btn-save-cq" }));
+  const row = el("div", { class: "actions" }, btn("btn.save_cq", () => { void saveCqDraft(); }, { primary: true, id: "btn-save-cq", suffix: " " + e.id }));
   if (e.revision && e.status !== "accepted") row.append(btn("btn.accept_revision_n", () => { void acceptCqRev(); }, { id: "btn-accept-cq", disabled: !canApprove(), suffix: " " + e.revision }));
   f.append(row, approveHint() ?? "");
   return f;
@@ -200,7 +200,7 @@ screenRenderers.requirements = () => {
   // (a) ORSD
   const oc = card("orsd.title");
   if (orsdDraft) oc.append(orsdForm(orsdDraft));
-  oc.append(el("div", { class: "actions" }, btn("btn.save_draft", () => { void saveOrsdDraft(); }, { primary: true, id: "btn-save-orsd" })));
+  oc.append(el("div", { class: "actions" }, btn("btn.save_orsd", () => { void saveOrsdDraft(); }, { primary: true, id: "btn-save-orsd" })));
   main.append(oc);
   const revs = (orsdData?.revisions ?? []) as any[];
   const rc = card("orsd.revisions");

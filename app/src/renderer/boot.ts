@@ -285,6 +285,9 @@ async function smokePublishForm(): Promise<Record<string, any>> {
         const real = readActivity;
         readActivity = async () => ({ working: true, also_used_by: ["agent", "app", "terminal"] });
         await checkActivity(); await run(`banner/${lang}`);
+        setError(SAMPLE_CONFLICT); setNotice("Sample"); await run(`messages/${lang}`);
+        warnThen("trust.backup_title", "trust.backup", () => undefined); setError(SAMPLE_CONFLICT); await run(`dialog-message/${lang}`); closeDialogs();
+        conflictFiles = null; setError(null);
         await whenIdle("screen", () => undefined); await run(`dialog-work/${lang}`); closeDialogs();
         readActivity = real; await checkActivity();
       }
@@ -383,6 +386,107 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
   "unknown:parent", "wrong_kind:range", "undeclared:parent", "not_approved:parent"].map((x) => {
   const [code, field] = x.split(":"); return { proposal: "P-0001", name: "Sample", code, field, target: "P-0002" };
 });
+// A conflict whose list is long enough to fill a small window.
+const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { external_changes: Array.from({ length: 12 }, (_, i) => ({ change: "changed", file: `src/proposals/P-${1000 + i}.yaml` })) } };
+// Messages stay in view and cover nothing (BACKLOG 67), with the real buttons, at a given window height, in French.
+(window as any).smokeMessages = async (height: number): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const lang = LANG, real = readActivity, filters = { ...rv.f };
+  const inside = (e: Element | null | undefined, box: { top: number; bottom: number }): boolean => {
+    if (!e) return false;
+    const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + Math.min(20, r.width / 2), r.top + r.height / 2);
+    return r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && !!at && (at === e || e.contains(at)); // nothing covers it
+  };
+  const seen = (id: string): boolean => inside($$(id), { top: 0, bottom: innerHeight });
+  const stack = (): DOMRect => $("messages").getBoundingClientRect();
+  const far = async (): Promise<void> => {
+    scrollTo(0, document.documentElement.scrollHeight); await sleep(150);
+    check("control: the top of the page is out of view", document.querySelector(".masthead")!.getBoundingClientRect().bottom < 0);
+  };
+  const space = (): string => document.documentElement.style.getPropertyValue("--messages");
+  const type = (n: any, v: string): void => { if (n) { n.value = v; n.dispatchEvent(new Event("input", { bubbles: true })); } };
+  try {
+    check("the window has this height", await waitFor(() => Math.abs(innerHeight - height) <= 1));
+    LANG = "fr"; orsdDraftBase = null; // an earlier step left text that is not saved: read the draft again, so nothing changes
+    await showScreen("requirements");
+    check("control: no message, and no space for one", stack().height === 0 && space() === "0px");
+
+    await far(); $$("btn-save-orsd")?.click(); // unchanged: nothing new is recorded
+    check("the ORSD confirmation is in view", await waitFor(() => $("notice-box").textContent === t("orsd.unchanged") && seen("notice-box"), 8000));
+    $$("btn-edit-CQ-001")?.click();
+    check("the CQ opens", await waitFor(() => cqEdit?.id === "CQ-001" && !!$$("btn-save-cq")));
+    const labels = ["btn-save-orsd", "btn-save-cq"].map((id) => $$(id)?.textContent ?? "");
+    check("each save button says what it saves", labels[0].includes("ORSD") && labels[1].includes("CQ-001") && labels[0] !== labels[1]);
+    setNotice(null); await far();
+    const edited = cqEdit; $$("btn-save-cq")?.click();
+    check("the CQ confirmation is in view", await waitFor(() => $("notice-box").textContent === t("orsd.unchanged") && seen("notice-box"), 8000));
+    check("the CQ is read again after it", await waitFor(() => !!cqEdit && cqEdit !== edited && !!$$("btn-save-cq"), 8000)); // or the text below is lost
+    await sleep(300);
+
+    const box = (): any => $("screen").querySelector(`textarea[aria-label="${t("cq.scenarios")}"]`);
+    const good = box()?.value ?? "";
+    type(box(), good + " not json"); await far(); $$("btn-save-cq")?.click();
+    check("an error is in view", await waitFor(() => lastError?.error === "invalid_json" && seen("error-box")));
+    check("the earlier confirmation is gone", $("notice-box").hidden === true && $("notice-bar").hidden === true);
+    type(box(), good);
+    check("it has a button to close it, in view", seen("error-close") && $$("error-close").getAttribute("aria-label") === "Fermer cette erreur");
+    $$("error-close")?.click();
+    check("closing it gives its space back", lastError === null && stack().height === 0 && space() === "0px" && document.activeElement?.id === "screen-title");
+
+    // all four at once
+    setError(SAMPLE_CONFLICT); setNotice("Sample");
+    readActivity = async () => ({ working: true, also_used_by: ["agent", "app", "terminal"] }); await checkActivity();
+    await far();
+    check("all four messages are shown", ["error-box", "notice-box", "conflict-box", "activity-box"].every((id) => !$(id).hidden));
+    check("they stay at the top, and leave more than half of the window", Math.abs(stack().top) <= 1 && stack().height > 0 && stack().height <= innerHeight * 0.45 + 1);
+    check("their space is known", space() === `${$("messages").offsetHeight}px`);
+    check("the error is first, and in view", seen("error-box"));
+    check("control: the others need scrolling", $("messages").scrollHeight > $("messages").clientHeight + 1);
+    check("the menu is below them", innerWidth <= 760 || $("nav").getBoundingClientRect().top >= stack().bottom - 1);
+    $$("nav-settings")?.focus();
+    check("and its last button can be reached", inside($$("nav-settings"), { top: stack().bottom, bottom: innerHeight }));
+    $$("btn-reconcile")?.focus();
+    check("the conflict's button can be reached", inside($$("btn-reconcile"), stack()));
+    $("activity-box").scrollIntoView({ block: "end" });
+    check("so can the last message", Math.abs($("activity-box").getBoundingClientRect().bottom - stack().bottom) <= 1);
+    setError({ error: "sample", message: "Another" });
+    check("a new error is in view at once", seen("error-box") && ($("error-box").textContent ?? "").includes("Another"));
+    await far();
+    const field = $("screen").querySelector("textarea") as HTMLElement; // near the top of the page
+    check("control: the field is out of view", field.getBoundingClientRect().bottom < stack().bottom);
+    field.focus(); await sleep(150);
+    check("a field in use is not covered", document.activeElement === field && field.getBoundingClientRect().top >= stack().bottom - 1);
+
+    // an opened term (0.1.80), and errors in a window
+    const revision = proj.revision;
+    openTerm("P-0001");
+    check("a term opens", await waitFor(() => currentScreen === "review" && rv.detail?.id === "P-0001" && !!$$("btn-split"), 8000)); await sleep(300);
+    check("its detail is below the messages", stack().height > 0 && $$("detail").getBoundingClientRect().top >= stack().bottom - 1 && $$("detail").getBoundingClientRect().top < innerHeight);
+    const refused = async (what: string, dlg: string, button: string): Promise<void> => {
+      check(`${what}: no message at first`, await waitFor(() => !!$$(dlg)) && $$(dlg).querySelector(".dialog-message").hidden);
+      $$(button)?.click();
+      const said = (): any => $$(dlg)?.querySelector(".dialog-message");
+      check(`${what}: the error is in the window, in view`, await waitFor(() => !!said() && !said().hidden && said().textContent === $("error-box").textContent && inside(said(), $$(dlg).getBoundingClientRect())));
+      check(`${what}: once`, !!lastError && ($$(dlg)?.textContent ?? "").split(lastError.error).length === 2);
+      setError(null);
+      check(`${what}: the next action clears it`, said()?.hidden === true);
+      $$(dlg + "-close")?.click(); await waitFor(() => !$$(dlg));
+    };
+    $$("btn-split")?.click(); await refused("Split", "dlg-split", "btn-do-split");
+    if (canApprove()) { $$("btn-reject")?.click(); await refused("Reject without a reason", "dlg-reject", "btn-do-reject"); }
+    await showScreen("review", true);
+    check("nothing was changed", proj.revision === revision);
+  } catch (e) { failed.push(String(e)); }
+  LANG = lang; readActivity = real; conflictFiles = null; cqEdit = null;
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  rv.f = filters; rv.cur = 0; rv.detailId = null;
+  await checkActivity(); setError(null);
+  await showScreen("overview");
+  check("no space is kept without a message", stack().height === 0 && space() === "0px");
+  return { failed, with_key: canApprove(), ok: failed.length === 0 };
+};
 (window as any).smokeFormFits = async (which: string, height: number): Promise<Record<string, any>> => {
   const form = FIT_FORMS[which];
   const res: Record<string, any> = { resized: await waitFor(() => Math.abs(innerHeight - height) <= 1, 3000), inner: innerHeight, failed: [] as string[] };
@@ -546,7 +650,10 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
   const refresh = async (): Promise<void> => { await showScreen("overview"); await showScreen("review"); };
   // BACKLOG 91: where the page and the focus are
   const inView = (e: Element | null | undefined): boolean => { if (!e) return false; const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; };
-  const atTop = (id: string): boolean => { const r = $$(id)?.getBoundingClientRect(); return !!r && r.top >= 0 && r.top < innerHeight / 2; };
+  const atTop = (id: string): boolean => { // below the messages, which stay at the top
+    const r = $$(id)?.getBoundingClientRect(), m = $("messages").getBoundingClientRect();
+    return !!r && r.top >= (m.height ? m.bottom - 1 : 0) && r.top < innerHeight / 2;
+  };
   const focused = (): string => document.activeElement?.id ?? "";
   const toEnd = async (): Promise<void> => { window.scrollTo(0, document.documentElement.scrollHeight); await sleep(150); };
   try {

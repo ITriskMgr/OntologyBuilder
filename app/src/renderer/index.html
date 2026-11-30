@@ -21,10 +21,18 @@
   </header>
   <div id="origin-banner" class="origin" role="status"></div>
   <div id="fixture-badge" class="fixture" role="alert" hidden></div>
-  <div id="activity-box" class="activitybox" role="alert" hidden></div>
-  <div id="notice-box" class="noticebox" role="status" aria-live="polite" hidden></div>
-  <div id="conflict-box" class="conflictbox" role="alert" hidden></div>
-  <div id="error-box" class="errorbox" role="alert" hidden></div>
+  <div id="messages" class="messages">
+    <div id="error-bar" class="msgbar errorbox" hidden>
+      <div id="error-box" role="alert" hidden></div>
+      <button id="error-close" type="button" class="ghost"></button>
+    </div>
+    <div id="notice-bar" class="msgbar noticebox" hidden>
+      <div id="notice-box" role="status" aria-live="polite" hidden></div>
+      <button id="notice-close" type="button" class="ghost"></button>
+    </div>
+    <div id="conflict-box" class="conflictbox" role="alert" hidden></div>
+    <div id="activity-box" class="activitybox" role="alert" hidden></div>
+  </div>
   <div class="layout">
     <nav id="nav" class="nav"></nav>
     <main id="screen"></main>

@@ -137,12 +137,12 @@ function openSplit(it: any = curItem()): void {
       btn("btn.add", () => { parts.push({ name: "", labels: { en: "", fr: "" }, definitions: { en: "", fr: "" } }); draw(); }, { ghost: true }));
   };
   draw();
-  const msg = el("p", { class: "bad", id: "split-error" });
   const body = el("div", { class: "form" }, el("p", { class: "muted" }, `${t("review.split_note")} ${it.id} (${it.name})`), rn.node, holder,
-    el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.rationale")), (() => { const ta = el("textarea", { rows: 2, oninput: () => { rat.text = ta.value; } }); return ta; })()), msg);
+    el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.rationale")), (() => { const ta = el("textarea", { rows: 2, oninput: () => { rat.text = ta.value; } }); return ta; })()));
   const dlg = openDialog("review.split_title", body, [btn("btn.split", () => { void (async () => {
+    setError(null);
     const r = await window.obai.api("POST", `/api/proposals/${it.id}/split`, { parts, reviewer: rn.get(), rationale: rat.text, request_id: uid(), expected_revision: rv.data?.revision });
-    if (isErr(r)) { msg.textContent = `${r.error}: ${r.message}`; setError(r); return; }
+    if (isErr(r)) { setError(r); return; }
     dlg.close(); setNotice(`${t("review.split_done")} ${(r.into ?? []).join(", ")}`);
     rv.detailId = null; await showScreen("review", true);
   })(); }, { primary: true, id: "btn-do-split" })], "dlg-split");
@@ -155,13 +155,13 @@ function openMerge(): void {
   const state = { into: chosen[0].id, rationale: "" };
   const sel = el("select", { id: "merge-into", "aria-label": t("review.merge_into"), onchange: () => { state.into = sel.value; } }, ...chosen.map((c) => el("option", { value: c.id }, `${c.id} ${c.name}`)));
   const ta = el("textarea", { rows: 2, oninput: () => { state.rationale = ta.value; } });
-  const msg = el("p", { class: "bad" });
   const body = el("div", { class: "form" }, el("p", { class: "muted" }, t("review.merge_note")), el("p", {}, chosen.map((c) => `${c.id} ${c.name}`).join(" · ")),
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.merge_into")), sel), rn.node,
-    el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.rationale")), ta), msg);
+    el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.rationale")), ta));
   const dlg = openDialog("review.merge_title", body, [btn("btn.merge", () => { void (async () => {
+    setError(null);
     const r = await window.obai.api("POST", "/api/proposals/merge", { pids: chosen.map((c) => c.id), into: state.into, reviewer: rn.get(), rationale: state.rationale, request_id: uid(), expected_revision: rv.data?.revision });
-    if (isErr(r)) { msg.textContent = `${r.error}: ${r.message}`; setError(r); return; }
+    if (isErr(r)) { setError(r); return; }
     dlg.close(); setNotice(`${t("review.merge_done")} ${r.into}`);
     rv.sel.clear(); rv.detailId = null; await showScreen("review", true);
   })(); }, { primary: true, id: "btn-do-merge" })], "dlg-merge");
@@ -181,6 +181,7 @@ async function openReject(only?: string): Promise<void> {
     el("ul", {}, ...members.map((m) => el("li", {}, `${m.proposal} r${m.revision} ${m.name} (${tv("pstatus.", m.status)})`))),
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.reason")), ta), approveHint() ?? "");
   const dlg = openDialog("review.reject_title", body, [btn("btn.reject", () => { void (async () => {
+    setError(null);
     if (!reason.text.trim()) { setError({ error: "schema_validation", message: t("review.reason_needed") }); return; }
     const r = await window.obai.rejectProposals({ members: members.map((m) => ({ proposal: m.proposal, revision: m.revision, hash: m.hash })), reason: reason.text });
     if (isErr(r)) { setError(r); return; }
@@ -203,6 +204,7 @@ async function openDeprecate(it: any = curItem()): Promise<void> {
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.replacement")), sel),
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.dep_note")), ta), approveHint() ?? "");
   const dlg = openDialog("review.deprecate_title", body, [btn("btn.deprecate", () => { void (async () => {
+    setError(null);
     if (!st.note.trim()) { setError({ error: "schema_validation", message: t("review.note_needed") }); return; }
     const r = await window.obai.deprecateTerm({ term: it.term_id, replacement: st.replacement || null, note: st.note });
     if (isErr(r)) { setError(r); return; }
@@ -602,6 +604,7 @@ function openApply(): void {
       el("input", { type: "checkbox", checked: true, "data-row": String(r.sheet_row), onchange: (ev: Event) => { const on = (ev.target as HTMLInputElement).checked; if (on) chosen.add(r.sheet_row); else chosen.delete(r.sheet_row); } }),
       `${r.proposal} · ${tv("wb.action.", r.action)} · ${r.reviewer}${r.comment ? " — " + r.comment : ""}`)))), approveHint() ?? "");
   const dlg = openDialog("wb.apply_title", body, [btn("btn.apply", () => { void (async () => {
+    setError(null);
     if (!chosen.size) { setError({ error: "invalid_request", message: t("wb.pick_rows") }); return; }
     const all = chosen.size === valid.length;
     const r = await window.obai.applyImport(all ? { import: imp.id } : { import: imp.id, rows: [...chosen].sort((a, b) => a - b) });
@@ -667,6 +670,7 @@ async function openReconcile(): Promise<void> {
     (p.event_problems ?? []).length ? el("div", {}, el("h3", {}, t("owner.problem")), el("ul", { class: "findings" }, ...p.event_problems.map((x: any) => el("li", { class: "warn" }, typeof x === "string" ? x : JSON.stringify(x))))) : null,
     p.can_accept ? null : el("p", { class: "bad", id: "reconcile-blocked" }, t("conflict.cannot_accept")));
   const dlg = openDialog("conflict.dialog", body, [btn("btn.accept_changes", () => { void (async () => {
+    setError(null);
     const r = await call("POST", "/api/reconcile", { request_id: uid() });
     if (!r) return;
     dlg.close(); conflictFiles = null; renderConflictBanner();

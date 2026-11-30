@@ -52,11 +52,24 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 let conflictFiles: any[] | null = null; // external_changes from the last conflict
+// Called after each change to a message, and at once: no observer or timer, so what comes next has the right height.
+function layoutMessages(): void {
+  document.documentElement.style.setProperty("--messages", `${$("messages").offsetHeight}px`);
+}
+window.addEventListener("resize", layoutMessages);
+function showMessage(kind: "notice" | "error", text: string): void {
+  $(`${kind}-box`).textContent = text;
+  for (const part of ["box", "bar"]) $(`${kind}-${part}`).hidden = !text;
+  layoutMessages();
+}
+// setError(null) is how an action starts: what an earlier action said must not stand next to its result.
 function setError(e: any): void {
   lastError = e && e.error ? { error: String(e.error), message: String(e.message ?? "") } : null;
-  const box = $("error-box");
-  box.hidden = !lastError;
-  box.textContent = lastError ? `${t("error.label")}: ${lastError.error} — ${lastError.message}` : "";
+  const text = lastError ? `${t("error.label")}: ${lastError.error} — ${lastError.message}` : "";
+  showMessage("error", text);
+  if (lastError) $("messages").scrollTop = 0; // the error comes first
+  else showMessage("notice", "");
+  dialogMessage(text);
   // conflict recovery: files edited outside the app, or a second writer
   const ext = e && e.error === "conflict" && e.details && Array.isArray(e.details.external_changes) ? e.details.external_changes : null;
   if (ext) conflictFiles = ext;
@@ -69,11 +82,12 @@ function setError(e: any): void {
 function renderConflictBanner(): void {
   const b = $("conflict-box");
   b.hidden = !conflictFiles;
-  if (!conflictFiles) { b.replaceChildren(); return; }
+  if (!conflictFiles) { b.replaceChildren(); layoutMessages(); return; }
   b.replaceChildren(el("b", {}, t("conflict.title")), " ", t("conflict.text"),
     el("ul", {}, ...conflictFiles.slice(0, 8).map((f: any) => el("li", { class: "mono" }, `${f.change}: ${f.file}`)),
       conflictFiles.length > 8 ? el("li", {}, `+${conflictFiles.length - 8}`) : null),
     el("button", { type: "button", id: "btn-reconcile", class: "primary", onclick: () => { void whenIdle("files", () => { void openReconcile(); }); } }, t("conflict.review")));
+  layoutMessages();
 }
 // ---- activity: a run or a build at work, and who else uses the project (BACKLOG 83 and 84). The banner stays in view.
 type Activity = { working: boolean; also_used_by: string[] };
@@ -97,6 +111,7 @@ function renderActivity(): void {
   box.dataset.shown = lines.join("\n");
   box.hidden = !lines.length;
   box.replaceChildren(...lines.map((x) => el("p", {}, x)));
+  layoutMessages();
 }
 // Ask before an action that can show wrong information while a run or a build is at work. Close has the focus.
 async function whenIdle(kind: "screen" | "files", go: () => void): Promise<void> {
@@ -112,10 +127,12 @@ function warnThen(titleKey: string, textKey: string, go: () => void): void {
     [btn("btn.continue", () => { dlg.close(); go(); }, { id: "btn-do-warned" })], "dlg-warn");
   document.getElementById("dlg-warn-close")?.focus();
 }
-function setNotice(msg: string | null): void {
-  const box = $("notice-box");
-  box.hidden = !msg;
-  box.textContent = msg ?? "";
+function setNotice(msg: string | null): void { showMessage("notice", msg ?? ""); }
+// Close a notice or an error. A conflict and a warning about work in progress stay for as long as they are true.
+function closeMessage(kind: "notice" | "error"): void {
+  if (kind === "error") lastError = null;
+  showMessage(kind, "");
+  document.getElementById("screen-title")?.focus({ preventScroll: true }); // the button is gone
 }
 
 // engine call through the narrow bridge; shows an error and returns null on failure
@@ -238,6 +255,10 @@ function renderChrome(): void {
     type: "button", id: "nav-" + s, class: "navbtn" + (s === currentScreen ? " current" : ""),
     "aria-current": s === currentScreen ? "page" : null, onclick: () => { void whenIdle("screen", () => { void showScreen(s); }); },
   }, t("nav." + s))));
+  for (const kind of ["notice", "error"] as const) {
+    const b = $(`${kind}-close`) as HTMLButtonElement;
+    b.textContent = t("btn.close"); b.setAttribute("aria-label", t("msg.close_" + kind)); b.onclick = () => closeMessage(kind);
+  }
   renderActivity(); // in the language now shown
   const origin = $("origin-banner");
   // the open project is named on every screen, so a signature is never given in the wrong one
@@ -295,11 +316,20 @@ function openDialog(titleKey: string, body: HTMLElement, actions: HTMLElement[],
   document.querySelectorAll("dialog.app-dialog").forEach((d) => d.remove());
   const dlg = el("dialog", { class: "app-dialog", id, "aria-label": t(titleKey) },
     el("h2", {}, t(titleKey)), body,
+    el("p", { class: "bad dialog-message", role: "alert", hidden: "" }),
     el("div", { class: "actions" }, ...actions, el("button", { type: "button", class: "ghost", id: id + "-close", onclick: () => dlg.close() }, t("btn.close"))));
   dlg.addEventListener("close", () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
   return dlg;
+}
+// An open window covers the page: show the error in it too, next to its buttons (a refusal, a cancelled Touch ID).
+function dialogMessage(text: string): void {
+  const p = document.querySelector("dialog.app-dialog[open] > .dialog-message") as HTMLElement | null;
+  if (!p) return;
+  p.hidden = !text;
+  p.textContent = text;
+  if (text) p.scrollIntoView({ block: "nearest" });
 }
 // A long form that signs nothing: only its fields scroll (styles.css), so its buttons and `problem` stay in view.
 function fitDialog(dlg: HTMLDialogElement, problem: HTMLElement): void {

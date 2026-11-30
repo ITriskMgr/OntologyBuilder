@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.81 — 2026-11-30 — Messages stay in view
+- **Errors, confirmations and conflicts now stay at the top of the window when the page scrolls** (BACKLOG 67). Before, only the warning about work in progress did. After a save at the bottom of a long form, the confirmation could be far above the window, and an error could be missed.
+- **They cover nothing you use.** Together they take at most 45% of the window's height, and scroll if they need more; the error comes first. The menu, a field that gets the focus and an opened term stay below them. In a small window with many messages, the menu scrolls too.
+- **An error or a confirmation can be closed.** A conflict and a warning about work in progress stay for as long as they are true.
+- **When a window is open, an error is also shown in it,** next to its buttons: Split, Merge, Reject, Deprecate, applying workbook rows and accepting outside changes. Before, Reject, Deprecate, applying rows and accepting changes showed it only on the page behind the window. This includes a cancelled Touch ID, which uses the same path as the other errors, but was not tried.
+- **Each action that starts by clearing the last error now clears the last confirmation too,** so "saved" does not stand next to a new error. Those six windows now do this too, so an old error no longer stands next to their success.
+- **In Requirements,** the two "Save draft" buttons now say what they save: "Save the ORSD draft" and, for example, "Save the draft of CQ-001". Their confirmations no longer repeat the sentence about drafts that is always shown on the screen.
+- Tests: the app's smoke check runs in French at two window heights (the default, and 600 px). It checks that the top of the page is out of view, then uses the real buttons for both saves, an error and its Close button. It checks that nothing covers these messages. It also shows all four messages at once, with a list of 12 conflicts, and checks the menu, a field in use, an opened term and errors in windows. No signature is asked for. With the test key, it also tries Reject without a reason. The accessibility checks include all the messages together and an error in a window. These checks found that the menu could go under the messages in a small window: fixed before this version.
+- The engine is not changed. No 0.1.80 app was built. The notarized and installed app is 0.1.76, without 0.1.77 to 0.1.81.
+
 ## 0.1.80 — 2026-11-30 — The page moves to the term that a button opens
 - **"Open and complete" now shows the term** (BACKLOG 91), with the cursor in the text to complete. Before, the page stayed at the list of problems, at the bottom, so nothing seemed to happen.
 - **"Open", the tree, the graph and a term that was just added** also move the page to the term's detail.

@@ -146,6 +146,12 @@ the next one does not start from old data. In the smoke JSON, `projects.authorit
 problems, to that list (or the approval digest when no problem is left). It never gives a button the focus. In the smoke JSON,
 `projects.problems` checks where the page and the focus are.
 
+## Messages (0.1.81)
+`#messages` holds the error, the notice, the conflict and the warning about work, in that order. It is sticky and takes at most 45% of the
+window's height. `layoutMessages` writes its height to `--messages`, for the menu's position and the page's `scroll-padding-top`.
+`setError` also writes to the `.dialog-message` of the open window. In the smoke JSON, `projects.messages_default` and `messages_small` (600 px)
+cover this; `messages_sign_nothing` checks that no signature was asked for, and `messages_with_key` that Reject was tried in the approvals smoke.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

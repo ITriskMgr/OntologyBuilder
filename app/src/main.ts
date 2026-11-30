@@ -1048,10 +1048,15 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.form_default = await js(`window.smokeFormFits("project", ${h})`);
   o.term_form_default = await js(`window.smokeFormFits("term", ${h})`);
   o.evidence_form_default = await js(`window.smokeFormFits("evidence", ${h})`);
+  const askedFirst = signaturesAsked;
+  o.messages_default = await js(`window.smokeMessages(${h})`);
   win!.setContentSize(w, 600);
   o.form_small = await js('window.smokeFormFits("project", 600)');
   o.term_form_small = await js('window.smokeFormFits("term", 600)');
   o.evidence_form_small = await js('window.smokeFormFits("evidence", 600)');
+  o.messages_small = await js("window.smokeMessages(600)");
+  o.messages_sign_nothing = signaturesAsked === askedFirst;
+  o.messages_with_key = [o.messages_default, o.messages_small].every((m) => m.with_key === SMOKE_APPROVALS);
   o.form_small_scrolls = [o.form_small, o.term_form_small].every((f) => f.scrolls_fr === true && f.scrolls_en === true); // control
   win!.setContentSize(w, h);
 
