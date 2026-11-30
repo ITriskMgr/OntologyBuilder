@@ -6,7 +6,7 @@ const rv: {
   view: ReviewView;
   f: { status: string; group: string; kind: string; q: string; changes: boolean; sort: string };
   offset: number; limit: number;
-  data: any; sel: Set<string>; cur: number;
+  data: any; sel: Set<string>; unticked: number; cur: number;
   detailId: string | null; detail: any; detailMissing: boolean; notes: any[];
   edit: { labels: Record<string, string>; definitions: Record<string, string>; orig: { labels: Record<string, string>; definitions: Record<string, string> } } | null;
   diff: any; showHelp: boolean; focusList: boolean;
@@ -14,7 +14,7 @@ const rv: {
   imports: any[]; imp: any; wbResult: any; wbAudience: string; wbGroup: string;
 } = {
   view: "list", f: { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }, offset: 0, limit: 50,
-  data: null, sel: new Set(), cur: 0, detailId: null, detail: null, detailMissing: false, notes: [], edit: null,
+  data: null, sel: new Set(), unticked: 0, cur: 0, detailId: null, detail: null, detailMissing: false, notes: [], edit: null,
   diff: null, showHelp: false, focusList: false, scope: "preview", graph: null, tree: null, pending: null, release: null,
   imports: [], imp: null, wbResult: null, wbAudience: "internal", wbGroup: "",
 };
@@ -37,10 +37,30 @@ async function loadInbox(): Promise<void> {
   if (r) {
     rv.data = r;
     if (rv.cur >= r.items.length) rv.cur = Math.max(0, r.items.length - 1);
+    for (const id of [...rv.sel]) { // a filter, another page or a change took the row away: what is not seen is not ticked
+      if (!r.items.some((i: any) => i.id === id)) { rv.sel.delete(id); rv.unticked += 1; }
+    }
   }
 }
 const items = (): any[] => rv.data?.items ?? [];
 const curItem = (): any | null => items()[rv.cur] ?? null;
+// Ticked and in the list (BACKLOG 89). Always use this, not rv.sel: an old row can still be ticked while a new list loads.
+const ticked = (): string[] => items().filter((i) => rv.sel.has(i.id)).map((i) => i.id);
+const tickText = (): string => `${t("review.selected")}: ${ticked().length}${rv.unticked ? ` — ${t("review.unticked")}: ${rv.unticked}` : ""}`;
+// Updates what depends on the ticks and draws nothing again: a note being typed, the focus and the list's position are kept.
+function setTick(id: string, on: boolean): void {
+  if (on) rv.sel.add(id); else rv.sel.delete(id);
+  rv.unticked = 0;
+  const box = document.querySelector(`#row-${id} input[type=checkbox]`) as HTMLInputElement | null;
+  if (box) box.checked = on;
+  const count = document.getElementById("tick-count");
+  if (count) count.textContent = tickText();
+  const n = ticked().length;
+  for (const [button, off] of [["btn-merge-top", n < 2], ["btn-merge", n < 2], ["btn-reject-top", !canApprove() || (!n && !curItem())]] as const) {
+    const b = document.getElementById(button) as HTMLButtonElement | null;
+    if (b) b.disabled = off;
+  }
+}
 
 screenLoaders.review = async () => {
   if (!proj) return;
@@ -149,7 +169,7 @@ function openSplit(it: any = curItem()): void {
 }
 
 function openMerge(): void {
-  const chosen = items().filter((i) => rv.sel.has(i.id));
+  const chosen = items().filter((i) => ticked().includes(i.id));
   if (chosen.length < 2) { setError({ error: "invalid_request", message: t("review.merge_need_two") }); return; }
   const rn = reviewerField();
   const state = { into: chosen[0].id, rationale: "" };
@@ -167,9 +187,9 @@ function openMerge(): void {
   })(); }, { primary: true, id: "btn-do-merge" })], "dlg-merge");
 }
 
-// From a detail: that term only. From the list bar or the `r` key: the ticked rows, or else the row with the cursor.
+// From a detail: that term only. From the list bar or the `r` key: the ticked rows in the list, or else the row with the cursor.
 async function openReject(only?: string): Promise<void> {
-  const ids: string[] = only ? [only] : rv.sel.size ? [...rv.sel] : curItem() ? [curItem().id] : [];
+  const ids: string[] = only ? [only] : ticked().length ? ticked() : curItem() ? [curItem().id] : [];
   if (!ids.length) return;
   const states = await call("GET", "/api/proposals"); // fresh revision and hash: the owner signs exactly what is shown
   if (!states) return;
@@ -243,7 +263,7 @@ document.addEventListener("keydown", (ev) => {
   const it = curItem();
   if (!it) return;
   if (k === "Enter" && onBody) { ev.preventDefault(); rv.focusList = true; void loadDetail(it.id); return; }
-  if (k === "x") { ev.preventDefault(); if (rv.sel.has(it.id)) rv.sel.delete(it.id); else rv.sel.add(it.id); rv.focusList = true; void renderScreen(); return; }
+  if (k === "x") { ev.preventDefault(); setTick(it.id, !rv.sel.has(it.id)); return; }
   if (k === "c") { ev.preventDefault(); void (async () => { if (rv.detailId !== it.id) await loadDetail(it.id); (document.getElementById("note-text") as HTMLElement | null)?.focus(); })(); return; }
   if (k === "e") { ev.preventDefault(); void (async () => { if (rv.detailId !== it.id) await loadDetail(it.id); (document.getElementById("edit-label-en") as HTMLElement | null)?.focus(); })(); return; }
   if (k === "r") { ev.preventDefault(); void openReject(); return; }
@@ -297,7 +317,7 @@ function inboxList(): HTMLElement {
   list.append(el("table", {}, el("thead", {}, el("tr", {}, ...["", "review.col.proposal", "review.col.name", "review.col.kind", "review.status", "review.group", "review.col.en", "review.col.fr", "review.notes"].map((k) => el("th", { scope: "col" }, k ? t(k) : t("review.select"))))),
     el("tbody", {}, ...its.map((i, idx) => {
       const tr = el("tr", { id: "row-" + i.id, "aria-current": idx === rv.cur ? "true" : null, class: (idx === rv.cur ? "cur " : "") + (rv.detailId === i.id ? "open" : ""), onclick: () => { rv.cur = idx; rv.focusList = true; void loadDetail(i.id); } },
-        el("td", {}, el("input", { type: "checkbox", checked: rv.sel.has(i.id), "aria-label": `${t("review.select")} ${i.id}`, onclick: (ev: Event) => { ev.stopPropagation(); if ((ev.target as HTMLInputElement).checked) rv.sel.add(i.id); else rv.sel.delete(i.id); } })),
+        el("td", {}, el("input", { type: "checkbox", checked: rv.sel.has(i.id), "aria-label": `${t("review.select")} ${i.id}`, onclick: (ev: Event) => { ev.stopPropagation(); setTick(i.id, (ev.target as HTMLInputElement).checked); } })),
         el("td", { class: "mono" }, i.id), el("td", {}, i.name), el("td", {}, i.kind), el("td", {}, pill(i.status === "approved" ? "approved" : i.status === "proposed" ? "in_review" : "draft", tv("pstatus.", i.status))),
         el("td", {}, i.group), el("td", {}, i.label_en ?? ""), el("td", {}, i.label_fr ?? ""),
         el("td", {}, `${i.notes}`, i.changes_requested ? el("span", { class: "chip bad" }, t("review.changes_flag")) : null, ...(i.recommended ?? []).map((r: string) => el("span", { class: "chip" }, tv("rec.", r)))));
@@ -327,7 +347,7 @@ function detailPane(): HTMLElement | null {
   const col = (lang: "en" | "fr") => el("div", {}, el("span", { class: "lang" }, lang.toUpperCase()), mk("labels", lang, false, `edit-label-${lang}`), mk("definitions", lang, true, `edit-def-${lang}`));
   c.append(el("div", { class: "bi" }, el("div", { class: "flabel" }, `${t("review.label")} / ${t("review.definition")}`), el("div", { class: "bicols" }, col("en"), col("fr"))),
     el("div", { class: "actions" }, btn("btn.save_revision", () => { void saveEdit(it.id, e); }, { id: "btn-save-revision", primary: true }),
-      btn("btn.split", () => openSplit(it), { id: "btn-split", ghost: true }), btn("btn.merge", openMerge, { id: "btn-merge", ghost: true, disabled: rv.sel.size < 2 }),
+      btn("btn.split", () => openSplit(it), { id: "btn-split", ghost: true }), btn("btn.merge", openMerge, { id: "btn-merge", ghost: true, disabled: ticked().length < 2 }),
       btn("btn.reject", () => { void openReject(it.id); }, { id: "btn-reject", ghost: true, disabled: !canApprove() }),
       btn("btn.deprecate", () => { void openDeprecate(it); }, { id: "btn-deprecate", ghost: true, disabled: !canApprove() || it.status !== "approved" })));
   // evidence: each anchor opens the source and its locator
@@ -395,9 +415,9 @@ function listView(main: HTMLElement): void {
   const c = card("review.inbox", filtersBar(), countsBar(), inboxList(), pager(),
     el("div", { class: "actions" }, btn("addterm.open", () => { void openAddTerm(); }, { id: "btn-add-term", primary: true }),
       el("button", { type: "button", id: "btn-help", class: "ghost", onclick: openHelp }, t("kb.hint")),
-      btn("btn.merge", openMerge, { id: "btn-merge-top", ghost: true, disabled: rv.sel.size < 2 }),
-      btn("btn.reject", () => { void openReject(); }, { id: "btn-reject-top", ghost: true, disabled: !canApprove() || (!rv.sel.size && !curItem()) }),
-      el("span", { class: "muted" }, `${t("review.selected")}: ${rv.sel.size}`)));
+      btn("btn.merge", openMerge, { id: "btn-merge-top", ghost: true, disabled: ticked().length < 2 }),
+      btn("btn.reject", () => { void openReject(); }, { id: "btn-reject-top", ghost: true, disabled: !canApprove() || (!ticked().length && !curItem()) }),
+      el("span", { class: "muted", id: "tick-count", role: "status" }, tickText())));
   main.append(c);
   const d = detailPane();
   if (d) main.append(d);

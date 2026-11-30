@@ -241,7 +241,7 @@ async function smokePublishForm(): Promise<Record<string, any>> {
 // the review views, the dialogs that need no native dialog, plus two checks axe does not make (focus style, html[lang]).
 (window as any).smokeA11y = async (emptyProject = false): Promise<Record<string, any>> => {
   const axe = (window as any).axe;
-  const res: Record<string, any> = { violations: {}, blocking: [], focus_failures: [], lang_ok: true, counts: {} };
+  const res: Record<string, any> = { violations: {}, blocking: [], focus_failures: [], gaps: {}, close_buttons: [], lang_ok: true, counts: {} };
   if (!axe) return { ok: false, error: "axe-core was not injected" };
   const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"];
   const tabbables = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]"))
@@ -261,7 +261,18 @@ async function smokePublishForm(): Promise<Record<string, any>> {
       (e as HTMLElement).blur();
     }
   };
+  // the space between the buttons of the open window and what is above them (BACKLOG 94)
+  const gapCheck = (label: string): void => {
+    const actions = document.querySelector("dialog.app-dialog[open] > .actions");
+    if (!actions) return;
+    let above = actions.previousElementSibling;
+    while (above && above.getBoundingClientRect().height === 0) above = above.previousElementSibling;
+    const bottom = Math.max(0, ...[above, ...Array.from(above?.querySelectorAll("textarea, input, select, p, li") ?? [])].map((e) => e?.getBoundingClientRect().bottom ?? 0)
+      .filter((y) => y <= (above?.getBoundingClientRect().bottom ?? 0) + 1));
+    res.gaps[label] = Math.round(actions.firstElementChild!.getBoundingClientRect().top - bottom);
+  };
   const run = async (label: string): Promise<void> => {
+    gapCheck(label);
     const r = await axe.run(document, { runOnly: { type: "tag", values: tags } });
     res.violations[label] = r.violations.map((v: any) => ({ rule: v.id, impact: v.impact, nodes: v.nodes.length, target: String(v.nodes[0]?.target?.[0] ?? "").slice(0, 120) }));
     res.counts[label] = r.violations.length;
@@ -326,7 +337,10 @@ async function smokePublishForm(): Promise<Record<string, any>> {
         for (const v of ["graph", "tree", "pending", "workbooks"] as const) { rv.view = v; await showScreen("review", true); await run(`review-${v}/${lang}`); }
         rv.view = "list"; rv.detailId = null; await showScreen("review", true);
         openHelp(); await run(`dialog-help/${lang}`); closeDialogs();
-        rv.cur = 0; openSplit(); await run(`dialog-split/${lang}`); closeDialogs();
+        rv.cur = 0; openSplit(); await run(`dialog-split/${lang}`);
+        (document.querySelector("dialog.app-dialog[open] > .actions") as HTMLElement).style.marginTop = "0"; // control: the measure sees that the space is missing
+        gapCheck("control"); res.gap_control = res.gaps.control; delete res.gaps.control;
+        closeDialogs();
         rv.sel.clear(); items().slice(0, 2).forEach((i) => rv.sel.add(i.id)); await renderScreen();
         openMerge(); await run(`dialog-merge/${lang}`); closeDialogs();
         rv.cur = 0; await openReject(); await run(`dialog-reject/${lang}`); closeDialogs();
@@ -337,7 +351,8 @@ async function smokePublishForm(): Promise<Record<string, any>> {
     }
   }
   LANG = orig; await showScreen("overview");
-  res.ok = res.blocking.length === 0 && res.focus_failures.length === 0 && res.lang_ok;
+  res.close_buttons = Object.entries(res.gaps).filter(([, gap]) => (gap as number) < 8).map(([label]) => label);
+  res.ok = res.blocking.length === 0 && res.focus_failures.length === 0 && res.close_buttons.length === 0 && res.lang_ok && (emptyProject || res.gap_control < 8);
   return res;
 };
 
@@ -464,18 +479,21 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
     openTerm("P-0001");
     check("a term opens", await waitFor(() => currentScreen === "review" && rv.detail?.id === "P-0001" && !!$$("btn-split"), 8000)); await sleep(300);
     check("its detail is below the messages", stack().height > 0 && $$("detail").getBoundingClientRect().top >= stack().bottom - 1 && $$("detail").getBoundingClientRect().top < innerHeight);
-    const refused = async (what: string, dlg: string, button: string): Promise<void> => {
+    const refused = async (what: string, dlg: string, button: string, long: boolean): Promise<void> => {
       check(`${what}: no message at first`, await waitFor(() => !!$$(dlg)) && $$(dlg).querySelector(".dialog-message").hidden);
+      const buttons = (): boolean => [button, dlg + "-close"].every((id) => inside($$(id), $$(dlg).getBoundingClientRect()));
+      check(`${what}: control: the buttons ${long ? "are out of view" : "are in view"} before`, buttons() === !long);
       $$(button)?.click();
       const said = (): any => $$(dlg)?.querySelector(".dialog-message");
       check(`${what}: the error is in the window, in view`, await waitFor(() => !!said() && !said().hidden && said().textContent === $("error-box").textContent && inside(said(), $$(dlg).getBoundingClientRect())));
+      check(`${what}: the buttons are in view with it`, buttons());
       check(`${what}: once`, !!lastError && ($$(dlg)?.textContent ?? "").split(lastError.error).length === 2);
       setError(null);
       check(`${what}: the next action clears it`, said()?.hidden === true);
       $$(dlg + "-close")?.click(); await waitFor(() => !$$(dlg));
     };
-    $$("btn-split")?.click(); await refused("Split", "dlg-split", "btn-do-split");
-    if (canApprove()) { $$("btn-reject")?.click(); await refused("Reject without a reason", "dlg-reject", "btn-do-reject"); }
+    $$("btn-split")?.click(); await refused("Split", "dlg-split", "btn-do-split", true);
+    if (canApprove()) { $$("btn-reject")?.click(); await refused("Reject without a reason", "dlg-reject", "btn-do-reject", false); }
     await showScreen("review", true);
     check("nothing was changed", proj.revision === revision);
   } catch (e) { failed.push(String(e)); }
@@ -984,6 +1002,97 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
     check("no error is shown", $("error-box").hidden === true);
   } catch (e) { failed.push(String(e)); }
   LANG = lang; Object.assign(regForm, form); regLast = null;
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  setError(null);
+  await showScreen("overview");
+  return { failed, ok: failed.length === 0 };
+};
+
+// Ticked rows (BACKLOG 89), with the real controls: a tick counts only while its row is in the list. Nothing is signed.
+(window as any).smokeTicks = async (signer: boolean): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const lang = LANG, limit = rv.limit;
+  const shown = (): string => Array.from(document.querySelectorAll("#inbox-list tbody tr")).map((r) => r.id.slice(4)).join(); // only after it is drawn
+  const box = (pid: string): any => $$("row-" + pid)?.querySelector("input[type=checkbox]");
+  const says = (n: number, dropped = 0): boolean => $$("tick-count")?.textContent === `sélectionnées: ${n}${dropped ? ` — décochées, car absentes de cette liste: ${dropped}` : ""}`;
+  const canMerge = (on: boolean): boolean => ["btn-merge-top", "btn-merge"].every((id) => $$(id)?.disabled === !on);
+  const search = (text: string): void => { const q = $$("f-q"); q.value = text; q.dispatchEvent(new Event("change")); };
+  const closes = async (id: string): Promise<void> => { $$(id + "-close")?.click(); check(`${id} closes`, await waitFor(() => !$$(id))); };
+  const rejects = async (what: string, pid: string): Promise<void> => {
+    for (const start of [() => press("r"), ...(signer ? [() => $$("btn-reject-top")?.click()] : [])]) {
+      check(`control: no window yet, ${what}`, !$$("dlg-reject"));
+      start();
+      check(`the window opens, ${what}`, await waitFor(() => !!$$("dlg-reject")));
+      check(`Reject, ${what}`, Array.from(document.querySelectorAll("#dlg-reject li")).map((x) => (x.textContent ?? "").split(" ")[0]).join() === pid);
+      await closes("dlg-reject");
+    }
+  };
+  try {
+    LANG = "fr"; rv.view = "list"; rv.limit = 50; rv.offset = 0; rv.cur = 0; rv.detailId = null; rv.sel.clear(); rv.unticked = 0;
+    rv.f = { status: "", group: "terms/ticks", kind: "", q: "", changes: false, sort: "id" };
+    const make = async (name: string): Promise<string> => (await window.obai.api("POST", "/api/proposals", {
+      payload: { kind: "class", name, labels: { en: name, fr: name }, definitions: { en: "A.", fr: "Un." } },
+      evidence: [{ source: "SRC-001", block: 4, relation: "supports" }], group: "terms/ticks", request_id: uid() })).proposal;
+    const a = await make("TickFirst"), b = await make("TickSecond"), c = await make("TickThird");
+    await showScreen("review");
+    const revision = proj.revision;
+    check("control: the three terms are listed", shown() === [a, b, c].join());
+    $$("row-" + a)?.click();
+    check("a detail opens", await waitFor(() => rv.detail?.id === a && ($$("detail")?.textContent ?? "").includes(a) && !!$$("note-text"))); await sleep(150);
+    setInput($$("note-text"), "not saved yet");
+    check("control: nothing is ticked", says(0) && canMerge(false));
+
+    const first = box(a);
+    first.focus(); first.click();
+    check("a mouse tick is counted at once", says(1) && canMerge(false));
+    box(b).click();
+    check("two ticks make Merge available at once", says(2) && canMerge(true));
+    box(b).click();
+    check("and one does not", says(1) && canMerge(false));
+    box(b).click();
+    check("nothing is drawn again", box(a) === first && document.activeElement === first && $$("note-text")?.value === "not saved yet");
+    press("x"); // the cursor is on a
+    check("the x key does the same", !first.checked && says(1) && canMerge(false) && box(a) === first && $$("note-text")?.value === "not saved yet");
+    press("x");
+    check("both ways", first.checked && says(2) && canMerge(true));
+    $$("btn-merge-top")?.click();
+    const merged = $$("dlg-merge")?.textContent ?? "";
+    check("Merge lists the ticked rows", merged.includes(a) && merged.includes(b) && !merged.includes(c));
+    await closes("dlg-merge");
+
+    search("TickFirst");
+    check("a filter hides the second row", await waitFor(() => shown() === a) && !items().some((i) => i.id === b));
+    check("it is unticked, and the count says so", [...rv.sel].join() === a && says(1, 1) && canMerge(false));
+    await rejects("with a hidden row", a);
+    search("TickThird");
+    check("a filter hides both ticked rows", await waitFor(() => shown() === c) && curItem()?.id === c);
+    check("none is ticked", rv.sel.size === 0 && says(0, 2) && canMerge(false));
+    await rejects("with no tick left, the cursor", c);
+    rv.sel.add(a); // as if an old row had been ticked while this list was loading
+    check("control: a tick that is not in the list", rv.sel.has(a) && !items().some((i) => i.id === a));
+    await rejects("with a tick that is not in the list", c);
+    rv.sel.delete(a);
+    box(c).click();
+    check("a new tick clears the explanation", says(1));
+    search("");
+    check("without the filter, only what was still in the list is ticked", await waitFor(() => shown() === [a, b, c].join()) && box(c).checked && !box(a).checked && !box(b).checked && says(1));
+
+    rv.limit = 2; rv.sel.clear(); await showScreen("review", true);
+    check("control: two rows on this page", shown() === [a, b].join());
+    box(a).click(); box(b).click();
+    check("control: both are ticked", says(2) && canMerge(true));
+    $$("btn-next-page")?.click();
+    check("the next page unticks them", await waitFor(() => shown() === c) && rv.sel.size === 0 && says(0, 2) && canMerge(false));
+    await rejects("on the next page", c);
+    $$("btn-prev-page")?.click();
+    check("going back does not tick them again", await waitFor(() => shown() === [a, b].join()) && !box(a).checked && !box(b).checked);
+    await showScreen("review", true);
+    check("nothing was changed", proj.revision === revision && $("error-box").hidden === true);
+  } catch (e) { failed.push(String(e)); }
+  LANG = lang; rv.limit = limit; rv.offset = 0; rv.cur = 0; rv.detailId = null; rv.sel.clear(); rv.unticked = 0;
+  rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" };
   document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
   setError(null);
   await showScreen("overview");

@@ -570,6 +570,7 @@
   "review.unsigned_note": "Les notes sont nommées mais non signées : elles n'ont aucune autorité et le nom n'est pas vérifié.",
   "btn.add_note": "Ajouter la note",
   "review.selected": "sélectionnées",
+  "review.unticked": "décochées, car absentes de cette liste",
   "review.scope": "Portée",
   "review.scope.preview": "Aperçu (approuvé + en attente)",
   "review.scope.approved": "Approuvé seulement",

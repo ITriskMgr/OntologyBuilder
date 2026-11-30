@@ -1067,6 +1067,8 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.detail = await js(`window.smokeDetail(${SMOKE_APPROVALS})`);
   o.detail_signatures = signaturesAsked - asked === (SMOKE_APPROVALS ? 2 : 0); // one rejection and one deprecation
   const askedBefore = signaturesAsked;
+  o.ticks = await js(`window.smokeTicks(${SMOKE_APPROVALS})`);
+  o.ticks_sign_nothing = signaturesAsked === askedBefore;
   o.authority = await js("window.smokeAuthority()");
   o.authority_signs_nothing = signaturesAsked === askedBefore;
 

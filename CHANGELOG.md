@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.82 — 2026-11-30 — Only the ticked rows that are shown count
+- **In Build / Review, a tick counts only while its row is in the list** (BACKLOG 89). Before, Reject in the list bar and the `r` key also included ticked rows that a filter or another page had hidden, while Merge left them out. Now Reject, `r`, Merge and the count all use the same rows.
+- **Ticks are now removed when their row leaves the list:** after a filter, another page, a change to the term, or a button that opens another term (it filters the list). They do not come back on their own, so rows can no longer be ticked across several pages. A text next to the count says how many were unticked. Scrolling the list keeps the ticks.
+- **If no tick is left, Reject in the list bar and `r` use the row with the cursor, as before.** The window lists its terms: read them before you sign.
+- **A tick made with the mouse now updates the count, Merge and Reject at once.** Nothing is drawn again, so a note being typed is kept, and so are the focus and the list's position. The `x` key now does the same; before, it drew the screen again, and a note being typed was lost.
+- **In windows, the buttons have space above them again, and stay in view with an error** (BACKLOG 94). In Split and Merge, they touched the field above since 0.1.81. An error could push a window's buttons partly out of view; the window now shows the error and the buttons. The long forms, which sign nothing, already had this space and do not change.
+- Tests: the app's smoke check uses the real controls, in French: mouse ticks, `x`, filters, both page buttons, Merge and `r`. With the test key, it also uses Reject in the list bar. It first checks that each hidden row is really out of the list, and also tries a tick on a row that is not in the list. Nothing is changed or signed. At two window heights, the check with an error in Split first confirms that its buttons are out of view. The accessibility checks measure the space above the buttons of every window they open, in both languages (12 px or more). As a control, without this space, the measure sees 0 px in Split. The engine is not changed.
+- No new app is built yet. The notarized and installed app is 0.1.81, without these fixes.
+
 ## 0.1.81 — 2026-11-30 — Messages stay in view
 - **Errors, confirmations and conflicts now stay at the top of the window when the page scrolls** (BACKLOG 67). Before, only the warning about work in progress did. After a save at the bottom of a long form, the confirmation could be far above the window, and an error could be missed.
 - **They cover nothing you use.** Together they take at most 45% of the window's height, and scroll if they need more; the error comes first. The menu, a field that gets the focus and an opened term stay below them. In a small window with many messages, the menu scrolls too.

@@ -143,6 +143,7 @@ html { scroll-padding-top: calc(var(--messages, 0px) + 8px); }
 .msgbar[hidden] { display: none; }
 .msgbar > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dialog-message { margin: 10px 0 0; overflow-wrap: anywhere; }
+dialog.app-dialog:not(.fit) > .actions { margin-top: 12px; scroll-margin-bottom: 8px; } /* the long forms have their own space */
 .activitybox { background: var(--amber-bg); color: var(--ink); border-bottom: 3px solid var(--amber); padding: 8px 32px; font-weight: 600; }
 .activitybox p { margin: 0; }
 .activitybox p + p { margin-top: 6px; }

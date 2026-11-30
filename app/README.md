@@ -127,7 +127,8 @@ In the smoke JSON, `projects.problems` goes through a whole repair with the real
 ## Which term a button acts on (0.1.75)
 In a term's detail, every button except Merge acts on the term shown. It keeps the term it was drawn with, even if a filter hides it or
 another term is loading. Reject in the list bar and the `r` key use the ticked rows, or else the row with the cursor. Merge always uses the
-ticked rows. In the smoke JSON, `projects.detail` covers this with the real buttons. In the approvals smoke it also signs one rejection and
+ticked rows. Since 0.1.82, a tick counts only while its row is in the list (`ticked`, `projects.ticks` in the smoke JSON;
+`ticks_sign_nothing` checks that no signature was asked for). In the smoke JSON, `projects.detail` covers this with the real buttons. In the approvals smoke it also signs one rejection and
 one deprecation, and `projects.detail_signatures` checks that exactly two signatures were asked for (none in the plain smoke).
 
 ## Focus in the smoke (0.1.76)
@@ -149,7 +150,8 @@ problems, to that list (or the approval digest when no problem is left). It neve
 ## Messages (0.1.81)
 `#messages` holds the error, the notice, the conflict and the warning about work, in that order. It is sticky and takes at most 45% of the
 window's height. `layoutMessages` writes its height to `--messages`, for the menu's position and the page's `scroll-padding-top`.
-`setError` also writes to the `.dialog-message` of the open window. In the smoke JSON, `projects.messages_default` and `messages_small` (600 px)
+`setError` also writes to the `.dialog-message` of the open window, and shows its buttons with it. In the accessibility results, `gaps` is the
+space above the buttons of each window (at least 8 px), and `gap_control` is the same measure without it. In the smoke JSON, `projects.messages_default` and `messages_small` (600 px)
 cover this; `messages_sign_nothing` checks that no signature was asked for, and `messages_with_key` that Reject was tried in the approvals smoke.
 
 ## Smoke (increment E)

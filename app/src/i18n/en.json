@@ -570,6 +570,7 @@
   "review.unsigned_note": "Notes are named but unsigned: they carry no authority and the name is not verified.",
   "btn.add_note": "Add note",
   "review.selected": "selected",
+  "review.unticked": "unticked, because they are no longer in this list",
   "review.scope": "Scope",
   "review.scope.preview": "Preview (approved + pending)",
   "review.scope.approved": "Approved only",

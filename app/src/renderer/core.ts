@@ -329,7 +329,10 @@ function dialogMessage(text: string): void {
   if (!p) return;
   p.hidden = !text;
   p.textContent = text;
-  if (text) p.scrollIntoView({ block: "nearest" });
+  if (text) { // the error pushes the buttons down: show them, then the error above them
+    p.parentElement!.querySelector(":scope > .actions")!.scrollIntoView({ block: "nearest" });
+    p.scrollIntoView({ block: "nearest" });
+  }
 }
 // A long form that signs nothing: only its fields scroll (styles.css), so its buttons and `problem` stay in view.
 function fitDialog(dlg: HTMLDialogElement, problem: HTMLElement): void {
