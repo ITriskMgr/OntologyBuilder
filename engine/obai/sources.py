@@ -25,6 +25,7 @@ REGISTRY = "sources/registry.tsv"
 REGISTRY_FIELDS = ["source_id", "revision", "title", "type", "format", "origin", "sha256", "language", "rights",
                    "confidential", "authority", "normalizer", "status", "duplicate_of", "perm_retain", "perm_quote",
                    "perm_transmit", "perm_redistribute", "retrieved", "note"]
+AUTHORITIES = ("primary", "secondary", "tertiary", "internal")  # what a correction accepts; older records can differ
 RIGHTS = {"reusable", "quote-limited", "identifiers-only", "private", "unknown"}
 PRESETS = {
     "reusable": {"perm_retain": "yes", "perm_quote": "yes", "perm_transmit": "any", "perm_redistribute": "yes"},

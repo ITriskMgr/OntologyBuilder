@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.78 — 2026-11-30 — A source's authority can be seen and corrected
+- **The Sources table now shows each source's authority**, next to its title (BACKLOG 92). Click it to correct it: choose the right value, then Save. This is how to correct a URL that was recorded as "secondary" by mistake before 0.1.77 (BACKLOG 71).
+- **A correction changes only the authority and the note of the source's current revision.** The note keeps the old value. Earlier revisions, the content and the rights do not change. Nothing is signed or sent. A test shows that the owner's signature of the source rights still holds, and that a new source, as a control, does need a new one.
+- **In the terminal:** `obai source list` shows the authority, and `obai source authority SRC-n --authority VALUE` corrects it. The value must be given. Adding a source without one still records "primary". Agents can see the authority, as before, but have no tool to change it.
+- **"internal" can now be chosen too,** also when adding a source. It is in the specification and in the example project, but the app did not offer it. A correction accepts only primary, secondary, tertiary and internal. Another value, recorded earlier, is shown as it is, and the window then has nothing chosen in advance.
+- **A correction is refused if the project has changed since the window was opened,** and the window explains what to do. It closes only once the screen is up to date. In a first version, the approvals smoke check opened the next window before the screen was up to date, and that correction was refused. Nothing wrong was saved.
+- **Not changed:** adding a URL or a file again without a change in its content still keeps the recorded authority. The Sources table has one more column, and tables can already be too wide (BACKLOG 68).
+- Tests: `tests/test_source_authority.py` (37 cases). The app's smoke check uses the real buttons, in French. It corrects a source and opens the next window without a pause, checks the refusals, and puts the value back. It also adds a URL as a lead, so nothing is fetched, and corrects it. It checks that no signature is asked for. The accessibility checks include the new window.
+- No new app is built yet. The notarized and installed app is 0.1.76, without 0.1.77 and 0.1.78.
+
 ## 0.1.77 — 2026-11-30 — The authority chosen for a URL source is recorded
 - **The authority chosen for a URL in Sources is now recorded** (BACKLOG 71). Before, every URL added in the app was recorded as "secondary": the app sent the choice, but the engine's `/api/sources/url` route did not pass it on. This also applied to leads. Files, folders and the terminal (`obai source url --authority`) were not affected. Without a choice, a URL is still "secondary".
 - **What this value does today:** it is recorded in the source registry and shown to agents (`list_sources`). From the code, no check, release, publication or workbook uses it, and it is not part of what the owner signs.

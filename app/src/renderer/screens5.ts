@@ -2,6 +2,7 @@
 // Paths and run starts never come from the renderer: main opens the file dialogs and builds the bodies.
 
 const RIGHTS = ["reusable", "quote-limited", "identifiers-only", "private", "unknown"];
+const AUTHORITIES = ["primary", "secondary", "tertiary", "internal"];
 const SECRET_NAME: Record<string, string> = { claude: "anthropic", openai: "openai", google: "google", omlx: "omlx" };
 
 // ------------------------------------------------------------------ Sources
@@ -39,6 +40,45 @@ async function doConfirmMove(src: string): Promise<void> {
   regLast = r;
   setNotice(`${t("sources.moved_confirmed")} ${src}`);
   await showScreen("sources", true);
+}
+
+// Correct the authority recorded for a source (BACKLOG 92). Nothing is signed. The old value stays in the source's note.
+function openAuthority(r: any): void {
+  setError(null);
+  const revision = proj?.revision; // what is shown: a change made elsewhere since then is refused
+  const known = AUTHORITIES.includes(r.authority);
+  const st = { value: known ? String(r.authority) : "" }; // another value is never replaced by the first choice
+  const sel = el("select", { id: "authority-value", "aria-label": t("fixauth.value"), onchange: () => { st.value = sel.value; } },
+    ...(known ? [] : [el("option", { value: "" }, t("fixauth.choose"))]),
+    ...AUTHORITIES.map((x) => el("option", { value: x, selected: x === st.value }, tv("authority.", x))));
+  const problem = el("p", { class: "bad", role: "alert", id: "authority-error" });
+  const body = el("div", { class: "form" }, el("p", {}, el("b", {}, `${r.source_id} ${r.title}`)),
+    el("p", { id: "authority-now" }, `${t("fixauth.now")} ${tv("authority.", r.authority) || "—"} (r${r.revision})`),
+    el("p", { class: "muted" }, t("fixauth.note")),
+    el("label", { class: "field" }, el("span", { class: "flabel" }, t("fixauth.value")), sel), problem);
+  let sending = false;
+  const dlg = openDialog("fixauth.title", body, [btn("fixauth.save", () => { void (async () => {
+    if (sending) return; // a double click
+    problem.textContent = "";
+    if (!st.value) { problem.textContent = t("fixauth.missing"); return; }
+    sending = true;
+    const res = await window.obai.api("POST", `/api/sources/${r.source_id}/authority`, { authority: st.value, request_id: uid(), expected_revision: revision });
+    if (isErr(res)) {
+      sending = false;
+      problem.textContent = res.error === "stale_revision" ? t("fixauth.stale") : `${res.error} — ${res.message}`;
+      return;
+    }
+    setNotice(res.status === "unchanged" ? t("fixauth.unchanged") : `${t("fixauth.done")} ${res.source} (${tv("authority.", res.authority)})`);
+    await showScreen("sources", true); // before closing: a window opened on the old data would be refused
+    dlg.close();
+    document.getElementById("authority-" + r.source_id)?.focus(); // the list is drawn again: stay on this source
+  })(); }, { primary: true, id: "btn-do-authority" })], "dlg-authority");
+  sel.focus();
+}
+function authorityCell(r: any): HTMLElement {
+  const value = tv("authority.", r.authority) || "—";
+  return el("button", { type: "button", class: "linklike", id: "authority-" + r.source_id, "aria-label": `${value}. ${t("fixauth.open")} ${r.source_id}`,
+    onclick: () => openAuthority(r) }, value);
 }
 
 function guideFor(group: string, item: any): { c: string; a: string } | null {
@@ -90,7 +130,7 @@ screenRenderers.sources = () => {
   const rightsSel = el("select", { id: "reg-rights", "aria-label": t("sources.rights"), onchange: () => { regForm.rights = rightsSel.value; } },
     ...RIGHTS.map((x) => el("option", { value: x, selected: regForm.rights === x }, tv("rights.", x))));
   const authSel = el("select", { id: "reg-authority", "aria-label": t("sources.authority"), onchange: () => { regForm.authority = authSel.value; } },
-    ...["primary", "secondary", "tertiary"].map((x) => el("option", { value: x, selected: regForm.authority === x }, tv("authority.", x))));
+    ...AUTHORITIES.map((x) => el("option", { value: x, selected: regForm.authority === x }, tv("authority.", x))));
   const urlIn = el("input", { type: "text", id: "reg-url", value: regForm.url, placeholder: "https://", "aria-label": t("sources.url"), oninput: () => { regForm.url = urlIn.value; } });
   const rc = card("sources.add",
     el("p", { class: "muted" }, t("sources.rights_note")),
@@ -110,9 +150,10 @@ screenRenderers.sources = () => {
   const sc = card("sources.title", el("p", { class: "muted" }, `${t("sources.registered")}: ${rows.length}`));
   const focusNote = srcFocus ? el("p", { class: "focusnote", id: "src-focus-note" }, `${t("sources.focus")}: ${srcFocus.source} · ${t("sources.locator")}: ${JSON.stringify(srcFocus.locator ?? {})}`) : null;
   if (focusNote) sc.append(focusNote);
-  sc.append(rows.length ? table(["sources.id", "orsd.revision", "sources.name", "sources.type", "sources.format", "src.status", "sources.rights", "sources.confidential",
+  if (rows.length) sc.append(el("p", { class: "muted" }, t("fixauth.hint")));
+  sc.append(rows.length ? table(["sources.id", "orsd.revision", "sources.name", "sources.authority", "sources.type", "sources.format", "src.status", "sources.rights", "sources.confidential",
     "perm.retain", "perm.quote", "perm.transmit", "perm.redistribute", "sources.duplicate", "sources.note", "sources.language"],
-    rows.map((r) => [r.source_id, String(r.revision), r.title, r.type, r.format, tv("src.st.", r.status), r.rights, r.confidential, r.perm_retain, r.perm_quote, r.perm_transmit, r.perm_redistribute, r.duplicate_of || "—", r.note || "", r.language || ""]), "wide")
+    rows.map((r) => [r.source_id, String(r.revision), r.title, authorityCell(r), r.type, r.format, tv("src.st.", r.status), r.rights, r.confidential, r.perm_retain, r.perm_quote, r.perm_transmit, r.perm_redistribute, r.duplicate_of || "—", r.note || "", r.language || ""]), "wide")
     : el("p", { class: "muted" }, t("sources.none")));
   if (srcFocus) {
     const want = srcFocus.source;

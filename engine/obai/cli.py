@@ -319,18 +319,24 @@ def cmd_source(args):
     svc = _svc(args)
     if args.action == "list":
         return [{k: r[k] for k in ("source_id", "revision", "title", "type", "format", "status", "rights",
-                                   "confidential", "perm_transmit", "sha256")} for r in svc.sources()]
+                                   "authority", "confidential", "perm_transmit", "sha256")} for r in svc.sources()]
     if args.action == "report":
         return svc.source_report()
+    if args.action == "authority":
+        if not args.path or args.authority is None:  # never the default below: that could record a wrong value
+            raise ObaiError("schema_validation", "give the source and its authority, for example: "
+                                                 "obai source authority SRC-001 --authority primary")
+        return svc.set_source_authority(args.path, args.authority, **_w(args, svc))
+    authority = "primary" if args.authority is None else args.authority
     if args.action == "root":
         return svc.register_root(args.path, rights=args.rights, confidential=args.confidential,
-                                 authority=args.authority, request_id=_w(args, svc)["request_id"])
+                                 authority=authority, request_id=_w(args, svc)["request_id"])
     if args.action == "url":
         return svc.register_url(args.path, title=args.title or args.path, rights=args.rights,
-                                confidential=args.confidential, authority=args.authority, acquire=not args.lead,
+                                confidential=args.confidential, authority=authority, acquire=not args.lead,
                                 discovered_from=args.discovered_from or "", **_w(args, svc))
     return svc.register_source(args.path, title=args.title or Path(args.path).stem, rights=args.rights,
-                               confidential=args.confidential, authority=args.authority,
+                               confidential=args.confidential, authority=authority,
                                confirm_move=args.confirm_move, **_w(args, svc))
 
 
@@ -894,15 +900,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_cq)
 
     p = sub.add_parser("source")
-    p.add_argument("action", choices=["add", "root", "url", "list", "report"])
-    p.add_argument("path", nargs="?", help="file (add), folder (root) or URL (url)")
+    p.add_argument("action", choices=["add", "root", "url", "list", "report", "authority"])
+    p.add_argument("path", nargs="?", help="file (add), folder (root), URL (url) or source ID (authority)")
     p.add_argument("--title")
     p.add_argument("--rights", default="unknown", help="reusable | quote-limited | identifiers-only | private | unknown")
     p.add_argument("--lead", action="store_true", help="url: record as a lead without fetching")
     p.add_argument("--discovered-from")
     p.add_argument("--confirm-move", help="add: owner confirms the file moved; keep this source ID")
     p.add_argument("--confidential", action="store_true")
-    p.add_argument("--authority", default="primary")
+    p.add_argument("--authority", help="primary | secondary | tertiary | internal (add, root, url: primary if not "
+                                       "given; authority: the corrected value)")
     p.set_defaults(fn=cmd_source)
 
     p = sub.add_parser("design")

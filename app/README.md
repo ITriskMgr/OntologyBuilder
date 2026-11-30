@@ -135,6 +135,12 @@ The smoke window is hidden, so both smokes, development and packaged, emulate pa
 the forms do not bring the field in use into view. `focus_emulated` in the smoke JSON is `true`, or the reason why it did not work (the
 smoke then fails).
 
+## A source's authority (0.1.78)
+`GET /api/sources` includes the authority. In the Sources table it is a button that opens a small window, which sends
+`POST /api/sources/SRC-n/authority` with the project revision that was shown. The window closes only after the screen is drawn again, so that
+the next one does not start from old data. In the smoke JSON, `projects.authority` covers this with the real buttons, and
+`projects.authority_signs_nothing` checks that no signature was asked for.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

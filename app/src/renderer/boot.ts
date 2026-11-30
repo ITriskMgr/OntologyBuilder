@@ -288,6 +288,9 @@ async function smokePublishForm(): Promise<Record<string, any>> {
         await whenIdle("screen", () => undefined); await run(`dialog-work/${lang}`); closeDialogs();
         readActivity = real; await checkActivity();
       }
+      if (s === "sources" && !emptyProject) {
+        openAuthority({ ...srcData.sources[0], authority: "another value" }); await run(`dialog-authority/${lang}`); closeDialogs();
+      }
       if (s === "review") {
         termDraft = emptyTerm();
         await openAddTerm(); await run(`dialog-add-term/${lang}${emptyProject ? "/no source" : ""}`);
@@ -746,6 +749,98 @@ const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld
   LANG = lang;
   document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
   rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.cur = 0; rv.detailId = null; rv.sel.clear(); setError(null);
+  await showScreen("overview");
+  return { failed, ok: failed.length === 0 };
+};
+
+// A source's authority (BACKLOG 71, 92), with the real buttons. The URL is added only as a lead, so nothing is fetched.
+(window as any).smokeAuthority = async (): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const lang = LANG, form = clone(regForm);
+  const rows = async (): Promise<any[]> => (await window.obai.api("GET", "/api/sources")).sources;
+  const row = async (sid: string): Promise<any> => (await rows()).find((r) => r.source_id === sid);
+  const cell = (sid: string): string => $$("authority-" + sid)?.textContent ?? "";
+  const shows = (sid: string, value: string): boolean => cell(sid) === tv("authority.", value);
+  const open = async (sid: string, value: string): Promise<void> => {
+    check(`no window yet (${sid})`, !$$("dlg-authority"));
+    $$("authority-" + sid)?.click();
+    check(`the window names ${sid} and its value`, ($$("dlg-authority")?.textContent ?? "").includes(sid)
+      && ($$("authority-now")?.textContent ?? "").includes(tv("authority.", value)) && $$("authority-value")?.value === value);
+  };
+  const save = async (sid: string, value: string): Promise<void> => {
+    setInput($$("authority-value"), value);
+    $$("btn-do-authority")?.click(); $$("btn-do-authority")?.click(); // a double click
+    const done = await waitFor(() => !$$("dlg-authority") && shows(sid, value), 8000);
+    check(`${sid} is ${value} ${$$("authority-error")?.textContent ?? ""}`, done); // no pause: the next window can be opened at once
+  };
+  try {
+    LANG = "fr"; await showScreen("sources");
+    const before = await rows(), other = JSON.stringify(await row("SRC-001"));
+    check("every source shows its authority, in French", before.length >= 2 && before.every((r) => shows(r.source_id, r.authority))
+      && cell("SRC-001") === "primaire" && cell("SRC-002") === "interne");
+
+    await open("SRC-002", "internal"); // a value that the list did not offer before is kept
+    await save("SRC-002", "internal");
+    check("the same value changes nothing, and says so", JSON.stringify(await rows()) === JSON.stringify(before) && $("notice-box").textContent === t("fixauth.unchanged"));
+
+    await open("SRC-002", "internal");
+    setInput($$("authority-value"), "primary");
+    $$("dlg-authority-close")?.click();
+    check("closing changes nothing", await waitFor(() => !$$("dlg-authority")) && JSON.stringify(await rows()) === JSON.stringify(before));
+
+    await open("SRC-002", "internal");
+    await save("SRC-002", "secondary");
+    const fixed = await row("SRC-002"), was = before.find((r) => r.source_id === "SRC-002");
+    check("it is corrected once, and only that", JSON.stringify({ ...fixed, authority: "", note: "" }) === JSON.stringify({ ...was, authority: "", note: "" })
+      && fixed.authority === "secondary" && fixed.note.split("authority corrected from internal to secondary").length === 2);
+    check("the other source does not change", JSON.stringify(await row("SRC-001")) === other);
+    check("the notice names it", $("notice-box").textContent === `${t("fixauth.done")} SRC-002 (secondaire)`);
+    check("the focus stays on this source", document.activeElement?.id === "authority-SRC-002");
+
+    openAuthority({ ...fixed, authority: "another value" });
+    check("another value is shown as it is, with nothing chosen", ($$("authority-now")?.textContent ?? "").includes("another value") && $$("authority-value")?.value === "");
+    $$("btn-do-authority")?.click();
+    check("a choice is needed", $$("authority-error")?.textContent === t("fixauth.missing") && (await row("SRC-002")).authority === "secondary");
+    $$("dlg-authority-close")?.click();
+    check("it closes", await waitFor(() => !$$("dlg-authority")));
+
+    proj.revision -= 1; // as if the project had changed since it was shown
+    await open("SRC-002", "secondary");
+    setInput($$("authority-value"), "tertiary"); $$("btn-do-authority")?.click();
+    check("an older view is refused in the window", await waitFor(() => $$("authority-error")?.textContent === t("fixauth.stale")));
+    $$("dlg-authority-close")?.click();
+    await waitFor(() => !$$("dlg-authority"));
+    await showScreen("sources");
+    check("nothing changed", shows("SRC-002", "secondary") && (await row("SRC-002")).authority === "secondary");
+    await open("SRC-002", "secondary");
+    await save("SRC-002", "internal"); // as it was
+
+    // 71: the authority chosen for a URL is recorded; 92: it can then be corrected
+    setInput($$("reg-url"), "https://example.invalid/smoke-authority");
+    setInput($$("reg-authority"), "tertiary");
+    if (!$$("reg-lead").checked) $$("reg-lead").click();
+    $$("btn-add-url")?.click();
+    const known = before.map((r) => r.source_id);
+    check("the URL is listed", await waitFor(() => (srcData?.sources ?? []).length === before.length + 1 && !!document.querySelector("#screen h1"), 8000));
+    await sleep(300);
+    const url = (await rows()).find((r) => !known.includes(r.source_id));
+    check("as a lead, with the authority that was chosen", url?.type === "url" && url?.status === "lead" && url?.authority === "tertiary" && shows(url.source_id, "tertiary"));
+    await open(url.source_id, "tertiary");
+    await save(url.source_id, "primary");
+    check("then corrected", (await row(url.source_id)).authority === "primary");
+
+    for (const bad of ["/api/sources/SRC-001/authority?x=1", "/api/sources/../authority", "/api/sources/SRC-001/authority/x", "/api/sources/file/authority", "/api/sources/SRC-001/rights"]) {
+      check(`not forwarded: ${bad}`, (await window.obai.api("POST", bad, {})).error === "path_not_allowed");
+    }
+    check("another value is refused by the engine", (await window.obai.api("POST", "/api/sources/SRC-001/authority", { authority: "x", request_id: uid() })).error === "schema_validation");
+    check("an unknown source too", (await window.obai.api("POST", "/api/sources/SRC-999/authority", { authority: "primary", request_id: uid() })).error === "not_found");
+    check("no error is shown", $("error-box").hidden === true);
+  } catch (e) { failed.push(String(e)); }
+  LANG = lang; Object.assign(regForm, form); regLast = null;
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  setError(null);
   await showScreen("overview");
   return { failed, ok: failed.length === 0 };
 };

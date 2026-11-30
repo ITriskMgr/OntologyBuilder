@@ -226,7 +226,7 @@ def create_app(state: EngineState) -> FastAPI:
     def sources_list():
         svc = state.svc()
         rows = [{k: r.get(k, "") for k in ("source_id", "revision", "title", "type", "format", "status", "rights",
-                                          "confidential", "perm_retain", "perm_quote", "perm_transmit",
+                                          "authority", "confidential", "perm_retain", "perm_quote", "perm_transmit",
                                           "perm_redistribute", "duplicate_of", "note", "language")}
                 for r in svc.sources()]
         return {"sources": rows, "report": svc.source_report()}
@@ -267,6 +267,12 @@ def create_app(state: EngineState) -> FastAPI:
                                         authority=b.get("authority", "secondary"), acquire=not b.get("lead", False),
                                         discovered_from=b.get("discovered_from", ""), request_id=b["request_id"],
                                         expected_revision=b.get("expected_revision"))
+
+    @app.post("/api/sources/{sid}/authority")
+    async def source_authority(sid: str, request: Request):
+        b = await request.json()
+        return state.svc().set_source_authority(sid, b.get("authority"), request_id=b["request_id"],
+                                                expected_revision=b.get("expected_revision"))
 
     @app.get("/api/imports")
     def imports():

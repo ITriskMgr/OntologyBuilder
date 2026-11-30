@@ -208,7 +208,7 @@ def test_a_lead_takes_the_authority_chosen_when_it_is_fetched(tmp_path, server):
 
 @pytest.mark.parametrize("lead,status", [(True, "lead"), (False, "unchanged")])
 def test_adding_a_url_again_does_not_change_a_recorded_authority(tmp_path, server, lead, status):
-    """BACKLOG 92 (open): so this does not correct a source that was recorded before 0.1.77."""
+    """So this does not correct a source recorded before 0.1.77: that is `set_source_authority` (BACKLOG 92)."""
     svc = project(tmp_path, allow_local_urls=True)
     body = {"url": server + "/page.html", "lead": lead}
     _add(tmp_path, svc, "url", {**body, "authority": "secondary", "request_id": "a"})

@@ -327,6 +327,29 @@ class CorpusMixin:
                     "blocks": len(norm["blocks"]), "snapshot": perms["perm_retain"] == "yes"}
         return self.mutate("source.url", request_id, expected_revision, fn)
 
+    def set_source_authority(self, sid: str, authority: str, *, request_id: str,
+                             expected_revision: int | None = None) -> dict:
+        """Correct the authority recorded for a source's current revision (BACKLOG 92). The source's note keeps the
+        old value. Its content, its rights and what the owner signed do not change."""
+        if not isinstance(authority, str) or authority not in S.AUTHORITIES:
+            raise ObaiError("schema_validation", f"the authority must be one of: {', '.join(S.AUTHORITIES)}")
+
+        def fn(tx):
+            rows = S.read_registry(self.store)
+            row = next((r for r in reversed(rows) if r["source_id"] == sid), None)  # the current one, as in sources()
+            if row is None:
+                raise ObaiError("not_found", f"no source {sid}")
+            old = row.get("authority") or ""
+            out = {"source": sid, "revision": int(row["revision"]), "authority": authority}
+            if old == authority:
+                return {**out, "status": "unchanged"}
+            change = f"authority corrected from {old or 'none'} to {authority}"
+            row["authority"] = authority
+            row["note"] = f"{row['note']}; {change}" if row.get("note") else change  # a "moved" note must stay first
+            tx.write(S.REGISTRY, S.registry_bytes(rows))
+            return {**out, "status": "corrected", "previous": old}
+        return self.mutate("source.authority", request_id, expected_revision, fn)
+
     # ------------------------------------------------------------------ passages and availability
     def _origin_bytes(self, row: dict) -> bytes | None:
         if row["type"] == "url":

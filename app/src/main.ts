@@ -150,6 +150,7 @@ const POST_PATTERNS = [
   new RegExp(`^/api/providers/${PROVIDER_IDS}/configure$`),
   /^\/api\/runs\/RUN-[0-9]{1,6}\/cancel$/,
   new RegExp(`^/api/proposals/${PID}/(?:revise|notes|split|evidence)$`),
+  /^\/api\/sources\/SRC-[0-9]{1,8}\/authority$/,
   new RegExp(`^/api/publications/${VER}/(?:prepare|submit)$`),
 ];
 // Query strings are validated key by key (names and value shapes), so a path cannot smuggle other parameters.
@@ -1060,6 +1061,9 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   const asked = signaturesAsked;
   o.detail = await js(`window.smokeDetail(${SMOKE_APPROVALS})`);
   o.detail_signatures = signaturesAsked - asked === (SMOKE_APPROVALS ? 2 : 0); // one rejection and one deprecation
+  const askedBefore = signaturesAsked;
+  o.authority = await js("window.smokeAuthority()");
+  o.authority_signs_nothing = signaturesAsked === askedBefore;
 
   // the language: nothing above saved it; then each choice is saved, and is there after a plain reload (which reads
   // the file again, as a new start does)
