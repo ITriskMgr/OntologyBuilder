@@ -9,7 +9,10 @@ import openpyxl
 import pytest
 import yaml
 from conftest import REPO
+from fastapi.testclient import TestClient
 
+from obai import sources as S
+from obai.api import EngineState, create_app
 from obai.service import ApplicationService
 from obai.util import ObaiError
 
@@ -166,6 +169,51 @@ def test_urls_leads_snapshots_robots_and_broken_links(tmp_path, server):
     assert binary["status"] == "inaccessible" and "content type" in binary["detail"]
     rep = svc.source_report()
     assert len(rep["leads"]) == 1 and len(rep["inaccessible"]) == 3
+
+
+def _add(tmp_path, svc, route, body):
+    """Registers a source as the app does; returns the answer and each recorded source's authority."""
+    c = TestClient(create_app(EngineState(tmp_path / "ws", svc.store.root, "t")), headers={"Authorization": "Bearer t"})
+    r = c.post(f"/api/sources/{route}", json={"rights": "reusable", "confidential": False, **body})
+    assert r.status_code == 200, r.text
+    return r.json(), [row["authority"] for row in S.read_registry(svc.store)]
+
+
+@pytest.mark.parametrize("authority", ["primary", "secondary", "tertiary"])
+@pytest.mark.parametrize("kind", ["lead", "page", "file", "root"])
+def test_the_chosen_authority_is_recorded(tmp_path, corpus, server, kind, authority):
+    """BACKLOG 71: the URL route always recorded "secondary"."""
+    svc = project(tmp_path, allow_local_urls=True)
+    route, body = {"lead": ("url", {"url": server + "/page.html", "lead": True}),
+                   "page": ("url", {"url": server + "/page.html", "lead": False}),
+                   "file": ("file", {"path": str(sorted(corpus.rglob("*.md"))[0])}),
+                   "root": ("root", {"path": str(corpus)})}[kind]
+    r, recorded = _add(tmp_path, svc, route, {**body, "authority": authority, "request_id": "a"})
+    assert kind == "root" or r["status"] == {"lead": "lead", "page": "acquired", "file": "registered"}[kind]
+    assert recorded and set(recorded) == {authority}
+
+
+def test_without_a_choice_a_url_is_still_secondary(tmp_path, server):
+    svc = project(tmp_path, allow_local_urls=True)
+    assert _add(tmp_path, svc, "url", {"url": server + "/page.html", "lead": True, "request_id": "a"})[1] == ["secondary"]
+
+
+def test_a_lead_takes_the_authority_chosen_when_it_is_fetched(tmp_path, server):
+    svc = project(tmp_path, allow_local_urls=True)
+    url = {"url": server + "/page.html"}
+    assert _add(tmp_path, svc, "url", {**url, "lead": True, "authority": "tertiary", "request_id": "a"})[1] == ["tertiary"]
+    r, recorded = _add(tmp_path, svc, "url", {**url, "authority": "primary", "request_id": "b"})
+    assert r["status"] == "acquired" and recorded == ["primary"]
+
+
+@pytest.mark.parametrize("lead,status", [(True, "lead"), (False, "unchanged")])
+def test_adding_a_url_again_does_not_change_a_recorded_authority(tmp_path, server, lead, status):
+    """BACKLOG 92 (open): so this does not correct a source that was recorded before 0.1.77."""
+    svc = project(tmp_path, allow_local_urls=True)
+    body = {"url": server + "/page.html", "lead": lead}
+    _add(tmp_path, svc, "url", {**body, "authority": "secondary", "request_id": "a"})
+    r, recorded = _add(tmp_path, svc, "url", {**body, "authority": "primary", "request_id": "b"})
+    assert r["status"] == status and recorded == ["secondary"]
 
 
 def test_private_addresses_are_refused_by_default(tmp_path, server):

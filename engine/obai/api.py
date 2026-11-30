@@ -263,7 +263,8 @@ def create_app(state: EngineState) -> FastAPI:
     async def sources_url(request: Request):
         b = await request.json()
         return state.svc().register_url(b["url"], title=b.get("title") or b["url"], rights=b.get("rights", "unknown"),
-                                        confidential=bool(b.get("confidential")), acquire=not b.get("lead", False),
+                                        confidential=bool(b.get("confidential")),
+                                        authority=b.get("authority", "secondary"), acquire=not b.get("lead", False),
                                         discovered_from=b.get("discovered_from", ""), request_id=b["request_id"],
                                         expected_revision=b.get("expected_revision"))
 

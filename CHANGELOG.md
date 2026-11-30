@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.77 — 2026-11-30 — The authority chosen for a URL source is recorded
+- **The authority chosen for a URL in Sources is now recorded** (BACKLOG 71). Before, every URL added in the app was recorded as "secondary": the app sent the choice, but the engine's `/api/sources/url` route did not pass it on. This also applied to leads. Files, folders and the terminal (`obai source url --authority`) were not affected. Without a choice, a URL is still "secondary".
+- **What this value does today:** it is recorded in the source registry and shown to agents (`list_sources`). From the code, no check, release, publication or workbook uses it, and it is not part of what the owner signs.
+- **Sources already recorded are not corrected** (new BACKLOG 92). Adding the same URL again with the same content, or a lead again as a lead, keeps the old value. A lead that is fetched takes the authority chosen at that time. The Sources screen and `obai source list` do not show the authority.
+- Tests: 16 cases in `tests/test_corpus.py`, through the app's routes: the three choices for a lead, a fetched page (from a local test server), a file and a folder; no choice; a lead that is then fetched; and the sources that are not corrected.
+- No new app is built yet. The notarized and installed app is 0.1.76, without this fix.
+
 ## 0.1.76 — 2026-11-30 — The packaged app's smoke check simulates a window in use
 - **Only the smoke check changes** (BACKLOG 90); this code does not run in normal use. The first 0.1.75 build stopped at the packaged smoke check: in the "Add a term…" form, in French, two fields in use were not fully in view. It failed the same way in 4 runs.
 - **Cause:** the smoke check's window is hidden, so Chromium sends no focus events, and the form uses one to bring the field in use into view. The development smoke check simulated a window in use, but the packaged one did not. This check of the form is from 0.1.73, and 0.1.75 was the first app built since 0.1.72. As a control, the development smoke check without the simulation fails on the same two fields.
