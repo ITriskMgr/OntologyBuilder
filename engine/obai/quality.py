@@ -152,20 +152,26 @@ def generated_shapes(terms: list[str], languages: list[str], gov: str) -> bytes:
 
 
 def _shacl(data: rdflib.Graph, shapes_ttl: str) -> list[str]:
-    from pyshacl import validate
-    shapes = rdflib.Graph().parse(data=shapes_ttl, format="turtle")
-    conforms, report, _ = validate(data, shacl_graph=shapes, advanced=True, inference="none",
-                                   allow_warnings=False)
-    if conforms:
-        return []
-    out = []
-    for r in report.subjects(rdflib.RDF.type, rdflib.URIRef(SH + "ValidationResult")):
-        focus = report.value(r, rdflib.URIRef(SH + "focusNode"))
-        src = report.value(r, rdflib.URIRef(SH + "sourceShape"))
-        msg = report.value(r, rdflib.URIRef(SH + "resultMessage"))
-        name = str(src).rsplit("/", 1)[-1] if isinstance(src, rdflib.URIRef) else "shape"
-        out.append(f"{focus} {name}: {msg}" if msg else f"{focus} {name}")
-    return out
+    """Violations, one per line. The shapes are applied in the helper that cannot use the network (offline.py).
+    Raises TaskFailed when they could not be applied, and ObaiError when the helper cannot run. These are never an
+    empty or ordinary list: the checks below look for words in it, so a message there could be missed (a pass)."""
+    from . import offline
+    try:
+        shapes = rdflib.Graph().parse(data=shapes_ttl, format="turtle")
+    except Exception as e:  # noqa: BLE001
+        raise offline.TaskFailed(f"the shapes cannot be read ({type(e).__name__})") from None
+    if any(isinstance(o, rdflib.Literal) and offline.uses_service(str(o))
+           for p in ("select", "ask", "construct", "update")
+           for o in shapes.objects(None, rdflib.URIRef(SH + p))):
+        raise offline.TaskFailed(f"the shapes were {offline.SERVICE_REFUSED}".replace("not run", "not applied"))
+    return offline.call("shacl", data=data.serialize(format="nt"), shapes=shapes_ttl)
+
+
+def _not_applied(e: Exception) -> tuple[str, str]:
+    """(status, detail) of a SHACL check whose shapes were not applied; both statuses block a release."""
+    if isinstance(e, ObaiError):
+        return "not_run", e.message
+    return "fail", f"the shapes could not be applied: {e}"
 
 
 # ----------------------------------------------------------------------------- pitfalls
@@ -291,22 +297,32 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
 
     # SHACL
     shapes = generated_shapes(terms, cfg.get("languages", ["en", "fr"]), gov).decode("utf-8")
-    viol = _shacl(graph, shapes)
-    gov_v = [v for v in viol if "Governance" in v]
-    lang_v = [v for v in viol if "Language" in v]
-    checks.append(result("QA-SHACL-01", "fail" if gov_v else "pass", "", gov_v))
-    checks.append(result("QA-SHACL-02", "fail" if lang_v else "pass", "", lang_v))
+    from .offline import TaskFailed
+    try:
+        viol = _shacl(graph, shapes)
+    except (TaskFailed, ObaiError) as e:
+        for cid in ("QA-SHACL-01", "QA-SHACL-02"):
+            checks.append(result(cid, *_not_applied(e)))
+    else:
+        gov_v = [v for v in viol if "Governance" in v]
+        lang_v = [v for v in viol if "Language" in v]
+        checks.append(result("QA-SHACL-01", "fail" if gov_v else "pass", "", gov_v))
+        checks.append(result("QA-SHACL-02", "fail" if lang_v else "pass", "", lang_v))
     hand = [svc.store.path(rel) for rel in svc.store.list("shapes", ".ttl")]
     if not hand:
         checks.append(result("QA-SHACL-03", "not_applicable", "no hand-written shapes in shapes/"))
     else:
         hv = []
-        for fx in fixtures or []:
-            g = rdflib.Graph().parse(data=release_graph_ttl, format="turtle")
-            g.parse(data=fx, format="turtle")
-            for h in hand:
-                hv += _shacl(g, h.read_text(encoding="utf-8"))
-        checks.append(result("QA-SHACL-03", "fail" if hv else "pass", "", sorted(set(hv))))
+        try:
+            for fx in fixtures or []:
+                g = rdflib.Graph().parse(data=release_graph_ttl, format="turtle")
+                g.parse(data=fx, format="turtle")
+                for h in hand:
+                    hv += _shacl(g, h.read_text(encoding="utf-8"))
+        except (TaskFailed, ObaiError) as e:
+            checks.append(result("QA-SHACL-03", *_not_applied(e)))
+        else:
+            checks.append(result("QA-SHACL-03", "fail" if hv else "pass", "", sorted(set(hv))))
 
     imp = import_problems or []
     checks.append(result("QA-IMPORT-01", "fail" if imp else "pass", "", imp))

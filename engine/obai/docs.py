@@ -88,14 +88,19 @@ class DocsMixin:
     def serializations(ttl: bytes) -> dict[str, bytes]:
         """RDF/XML, JSON-LD and N-Triples from the canonical Turtle; each must parse back isomorphic."""
         import rdflib
-        from rdflib.compare import isomorphic
+
+        from . import offline
         g = rdflib.Graph().parse(data=ttl.decode("utf-8"), format="turtle")
         out = {"core.owl": _rdfxml(g), "core.jsonld": _jsonld(g),
                "core.nt": "".join(sorted(g.serialize(format="nt").splitlines(keepends=True))).encode("utf-8")}
         for name, data in out.items():
             fmt = {"core.owl": "xml", "core.jsonld": "json-ld", "core.nt": "nt"}[name]
-            if not isomorphic(g, rdflib.Graph().parse(data=data.decode("utf-8"), format=fmt)):
-                raise ObaiError("conflict", f"{name} does not round-trip to the same graph")
+            try:
+                same = offline.call("same_graph", ttl=ttl.decode("utf-8"), other=data.decode("utf-8"), format=fmt)
+            except offline.TaskFailed as e:
+                same = str(e)
+            if same != "same":
+                raise ObaiError("conflict", f"{name} does not round-trip to the same graph ({same})")
         return out
 
     # ------------------------------------------------------------------ documentation

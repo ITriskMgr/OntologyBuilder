@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.72 — 2026-11-30 — Queries, quality rules and publication formats cannot use the network
+- **Security fix.** Content that can come from someone else could contact a server (BACKLOG 86). Reproduced with made-up data and a stub server on this Mac, before the fix:
+  - A competency-question query with SPARQL `SERVICE` contacted the server, and one form of it sent data. From the code, this could happen during quality checks, when comparing releases, with the queries of an import, and when verifying a release or a publication.
+  - In hand-written SHACL rules, a SPARQL target with `SERVICE` sent data, and a SPARQL rule contacted the server.
+  - JSON-LD with an `@context` made rdflib contact a server, or read another file on this Mac, and part of that file was then in the parsed data. This was shown with rdflib directly. From the code, `obai publish verify` and the app's verify button read a publication's JSON-LD the same way, but report only whether the data matches.
+  It affects every earlier version, including the notarized 0.1.65. Until you use a newer app, use only your own projects, and do not verify a release or a publication that comes from someone else, in the app or in the terminal.
+- **These steps now run in a separate helper, with the network denied by macOS's sandbox** (`obai/offline.py`). Name lookup (DNS) is denied too: an automated test checks that macOS's lookup service cannot be reached, and a lookup of a public name, without project data, failed in both sandboxes when tried by hand. The helper checks this itself and does nothing otherwise. The sandbox also denies all file writing, and reading files in the home folder, on other disks and in temporary folders, except the program's own. If OntologyBuilder already runs inside a sandbox that denies the network, only the network is guaranteed. Each task has a 300-second limit, and each query, set of shapes or format comparison now starts a process (about 0.1 s in development, not measured in a packaged app), so checks are slower. There is no way to run these steps without the helper.
+- **Clear refusals come first.** A query or SHACL rule that uses `SERVICE` is not run, and neither is JSON-LD with an `@context` (OntologyBuilder never writes one). The report says why. Ordinary uses of the word, such as `?service` or `ex:Service`, still work. Without these text checks, the tests still contact nothing: the sandbox alone stops the request.
+- **What did not run never counts as passed.** This includes a scenario that expects an error, a comparison (reported as breaking), and SHACL checks, which now fail or say "not run". Before, some SHACL rules that could not be applied crashed the check.
+- `obai doctor` also checks the helper.
+- Tests: `tests/test_offline.py` (77 cases), with controls that show that the stub and the file reads are seen. The packaged 0.1.65 engine starts in this sandbox; the helper itself has not run in a packaged engine yet.
+- No new app is built yet. The notarized app is still 0.1.65, without the changes in 0.1.66 to 0.1.72.
+
 ## 0.1.71 — 2026-11-30 — Links in a publication's pages never look outside it
 - **Security fix, the rest of BACKLOG 85.** `obai publish verify`, and the same check in the app's Publish screen, looked for the files that a publication's documentation pages link to, also outside its folder. With a crafted page, the report showed whether a file existed elsewhere on this Mac, but not its content. Reproduced before the fix.
 - Such a link is now reported as leading outside the publication, without looking for the file. The answer is the same whether the file exists or not. Links between the publication's own folders still work.

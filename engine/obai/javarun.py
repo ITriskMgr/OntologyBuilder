@@ -1,4 +1,4 @@
-"""How ROBOT and WIDOCO are run: always with the network denied, never on trust (BACKLOG 61).
+"""How ROBOT, WIDOCO and the query helper (offline.py) are run: always with the network denied, never on trust (BACKLOG 61).
 
 An ontology can name web addresses, and WIDOCO tries to open the addresses of imports. Both tools also bundle
 libraries with known advisories (docs/security/java-libraries-2026-11-29.md). So every run has:
@@ -37,16 +37,19 @@ def network_denied() -> bool:
     return True
 
 
-def run_offline(cmd: list[str], cwd: Path, timeout: float) -> tuple[subprocess.CompletedProcess, str]:
-    """Run cmd with the network denied; returns (result, how). Raises ObaiError when that cannot be ensured."""
+def run_offline(cmd: list[str], cwd: Path, timeout: float, *, sandbox: list[str] | None = None,
+                stdin: str | None = None) -> tuple[subprocess.CompletedProcess, str]:
+    """Run cmd with the network denied; returns (result, how). Raises ObaiError when that cannot be ensured.
+    `sandbox`: other arguments for sandbox-exec, which must also deny the network."""
     if not Path(SANDBOX_EXEC).exists():
         raise ObaiError("missing_dependency", f"{SANDBOX_EXEC} is missing, so the network cannot be denied; not run")
     cwd = Path(cwd).resolve()
     env = {"PATH": "/usr/bin:/bin", "HOME": str(cwd), "TMPDIR": str(cwd)}
 
     def go(args):
-        return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
-    r = go([SANDBOX_EXEC, "-p", NO_NETWORK, *cmd])
+        more = {} if stdin is None else {"input": stdin}
+        return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, **more)
+    r = go([SANDBOX_EXEC, *(sandbox or ["-p", NO_NETWORK]), *cmd])
     # exactly sandbox-exec's own message and nothing else: text from an ontology can never trigger this
     if (r.returncode, r.stderr.strip()) != NESTED or r.stdout:
         return r, "network denied"

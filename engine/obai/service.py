@@ -697,7 +697,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                 else:
                     fx = self.materialize(content["fixtures"][sc["fixture"]], b)
                     res = run_oracle(ontology, fx, query, cq["oracle"], sc["expect"])
-                ok = res["status"] == sc.get("expect_status", "passed")
+                ok = res["status"] == sc.get("expect_status", "passed") and not res.get("not_run")
                 results.append({"scenario": sc["id"], "role": sc.get("role", "positive"),
                                 "expected_status": sc.get("expect_status", "passed"), **res, "check_ok": ok})
                 report["ok"] &= ok
@@ -999,40 +999,23 @@ def run_oracle(ontology_ttl: str, fixture_ttl: str, query: str, oracle: dict, ex
     oracle.kind: rows (unordered set, or ordered when oracle.ordered), ask (boolean) or count
     (one numeric value, |actual - expected| <= expect.tolerance, default 0). For backward
     compatibility `expect` may be a bare row list.
+
+    The query runs in the helper that cannot use the network (offline.py). When it gives no answer there (it uses
+    SERVICE, the helper cannot run, or it stops), the result has `not_run`. Such a result must never count as the
+    expected one, not even when the expected status is "error".
     """
-    import pyoxigraph as ox
+    from . import offline
+
+    def not_run(why: str) -> dict:
+        return {"status": "error", "rows": None, "detail": why, "not_run": True}
+    if offline.uses_service(query):
+        return not_run(offline.SERVICE_REFUSED)
     if isinstance(expect, list):
         expect = {"rows": expect}
-    kind = oracle.get("kind", "rows")
     try:
-        store = ox.Store()
-        store.load(ontology_ttl.encode("utf-8"), ox.RdfFormat.TURTLE)
-        store.load(fixture_ttl.encode("utf-8"), ox.RdfFormat.TURTLE)
-        res = store.query(query)
-        if kind == "ask":
-            if not isinstance(res, ox.QueryBoolean):
-                raise ValueError("an ASK oracle needs an ASK query")
-            got = bool(res)
-            same = got is bool(expect["boolean"])
-            return {"status": "passed" if same else "failed", "rows": [[got]],
-                    "detail": "exact match" if same else f"expected {expect['boolean']}, got {got}"}
-        cols = oracle["columns"]
-        rows = [[sol[c].value if sol[c] is not None else None for c in cols] for sol in res]
-    except Exception as exc:  # noqa: BLE001 - reported as an execution error, never as pass/fail
-        return {"status": "error", "rows": None, "detail": str(exc)}
-    if kind == "count":
-        try:
-            got = float(rows[0][0]) if rows and rows[0][0] is not None else None
-        except (TypeError, ValueError):
-            return {"status": "error", "rows": rows, "detail": "count oracle: the value is not numeric"}
-        tol = float(expect.get("tolerance", 0))
-        same = got is not None and abs(got - float(expect["count"])) <= tol
-        return {"status": "passed" if same else "failed", "rows": rows,
-                "detail": "within tolerance" if same else f"expected {expect['count']}±{tol:g}, got {got}"}
-    expected_rows = expect["rows"]
-    if oracle.get("ordered"):
-        same = rows == expected_rows
-    else:
-        same = sorted(map(tuple, rows)) == sorted(map(tuple, expected_rows))
-    return {"status": "passed" if same else "failed", "rows": rows,
-            "detail": "exact match" if same else f"expected {expected_rows}, got {rows}"}
+        return offline.call("oracle", ontology=ontology_ttl, fixture=fixture_ttl, query=query, oracle=oracle,
+                            expect=expect)
+    except offline.TaskFailed as e:
+        return not_run(f"not run: {e}")
+    except ObaiError as e:
+        return not_run(f"not run: {e.message}")

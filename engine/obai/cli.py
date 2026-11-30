@@ -1038,6 +1038,9 @@ def _alias(args, new: str, old: str):
 
 
 def main(argv=None) -> int:
+    if (sys.argv[1:] if argv is None else argv)[:1] == ["offline-worker"]:  # the packaged engine starts itself (offline.py)
+        from .offline import worker
+        return worker()
     args = build_parser().parse_args(argv)
     args._exit = 0
     try:

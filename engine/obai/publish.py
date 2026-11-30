@@ -417,9 +417,6 @@ class PublishMixin:
     def verify_publication(folder: str | Path) -> dict:
         """What a consumer checks: checksums, every format parses to the same graph, sample queries give the
         expected answers on every format, both documentation languages open offline."""
-        import rdflib
-        from rdflib.compare import isomorphic
-
         from .docs import DocsMixin
         from .release import verify_bundle
         root = Path(folder)
@@ -431,19 +428,30 @@ class PublishMixin:
         problems = [p for p in rep["problems"] if not any(p.endswith(": " + w) for w in withheld)]
         files = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*")
                  if p.is_file() and ".git" not in p.relative_to(root).parts}
-        g = rdflib.Graph().parse(data=files["ontology/core.ttl"].decode(), format="turtle")
+        from . import offline
+        ttl = files["ontology/core.ttl"].decode()
         formats = {"ontology/core.owl": "xml", "ontology/core.jsonld": "json-ld", "ontology/core.nt": "nt"}
         for path, fmt in formats.items():
             if path not in files:
                 problems.append(f"{path} missing")
                 continue
+            text = files[path].decode("utf-8", "replace")
+            if fmt == "json-ld":
+                try:
+                    if offline.has_context(json.loads(text)):
+                        problems.append(f"{path} has an @context, which can name an address or a file; it was not read")
+                        continue
+                except (ValueError, RecursionError) as e:
+                    problems.append(f"{path} does not parse ({type(e).__name__})")
+                    continue
             try:
-                other = rdflib.Graph().parse(data=files[path].decode("utf-8", "replace"), format=fmt)
-            except Exception as e:  # noqa: BLE001 - any parse failure is a consumer-visible problem
-                problems.append(f"{path} does not parse ({type(e).__name__})")
-                continue
-            if not isomorphic(g, other):
+                same = offline.call("same_graph", ttl=ttl, other=text, format=fmt)
+            except offline.TaskFailed as e:
+                same = f"could not be compared with core.ttl ({e})"
+            if same == "different":
                 problems.append(f"{path} is not the same graph as core.ttl")
+            elif same != "same":
+                problems.append(f"{path} {same}")
         problems += DocsMixin.docs_problems(files)
         for lang in ("en", "fr"):
             html = files.get(f"docs/index-{lang}.html", b"").decode("utf-8", "replace")

@@ -157,12 +157,14 @@ def compare(parent_dir: Path, new_ontology_ttl: str, base_iri: str, *, imports: 
             before = run_oracle((parent_dir / "ontology/core.ttl").read_text(encoding="utf-8"), fx, query,
                                 exp["oracle"], expect)
             after = run_oracle(new_ontology_ttl, fx, query, exp["oracle"], expect)
-            same = before["status"] == after["status"] and before["rows"] == after["rows"]
+            not_run = next((r["detail"] for r in (before, after) if r.get("not_run")), None)
+            same = not not_run and before["status"] == after["status"] and before["rows"] == after["rows"]
             queries.append({"cq": exp_file.stem, "scenario": sc["scenario"], "before": before["status"],
                             "after": after["status"], "unchanged": same})
             if not same:
-                changes.append({"term": f"{exp_file.stem}/{sc['scenario']}", "change": "consumer answer changed",
-                                "class": "breaking"})
+                changes.append({"term": f"{exp_file.stem}/{sc['scenario']}", "class": "breaking", "change":
+                                f"consumer answer not compared ({not_run})" if not_run
+                                else "consumer answer changed"})
     level = max((c["class"] for c in changes), key=lambda c: RANK[c], default="none")
     return {"parent": parent_dir.name, "classification": level, "changes": changes, "consumer_queries": queries,
             "inferred": inferred, "shapes": "ok" if compare_shapes else "not_analysed",

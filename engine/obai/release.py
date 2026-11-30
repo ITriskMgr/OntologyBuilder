@@ -110,8 +110,10 @@ def _verify(root: Path) -> dict:
             else:
                 res = run_oracle(ontology, inside(root, sc["fixture"]).read_text(encoding="utf-8"), query,
                                  exp["oracle"], sc.get("expect", sc.get("expected_rows")))
-            ok = res["status"] == sc["expect_status"]
-            if not ok:
+            ok = res["status"] == sc["expect_status"] and not res.get("not_run")
+            if res.get("not_run"):
+                problems.append(f"{cid}/{sc['scenario']}: {res['detail']}")
+            elif not ok:
                 problems.append(f"{cid}/{sc['scenario']}: expected {sc['expect_status']}, got {res['status']}")
             scenarios.append({"cq": cid, "scenario": sc["scenario"], "status": res["status"],
                               "expected_status": sc["expect_status"], "rows": res["rows"], "ok": ok})

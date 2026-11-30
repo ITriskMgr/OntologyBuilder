@@ -96,8 +96,10 @@ def doctor() -> dict:
         ocr = f"unavailable: {type(e).__name__}"
     from .docs import widoco_jar
     wjar, wver = widoco_jar()
+    from . import offline
+    queries = offline.problem()
     checks = {"java": bool(tc["java"]) and "error" not in java_version, "robot": tc["ok"], "minilm": md is not None,
-              "ocr": not ocr.startswith("unavailable"), "widoco": wjar is not None}
+              "ocr": not ocr.startswith("unavailable"), "widoco": wjar is not None, "offline_queries": queries is None}
     return {"obai": __version__, "frozen": FROZEN, "runtime_dir": str(runtime_dir()),
             "macos": platform.mac_ver()[0], "machine": platform.machine(), "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version, "java": {"path": tc["java"], "version": java_version,
@@ -105,4 +107,5 @@ def doctor() -> dict:
             "robot": {"version": tc["version"], "jar": tc["jar"], "ok": tc["ok"], "problems": tc["problems"]},
             "minilm": {"dir": str(md) if md else None, "status": why}, "ocr": ocr, "checks": checks,
             "widoco": {"jar": str(wjar) if wjar else None, "status": wver if wjar else wver},
+            "offline_queries": queries or "run with the network denied",
             "ok": all(checks.values())}
