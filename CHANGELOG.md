@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.65 — 2026-11-29 — The check before notarization accepts one known warning
+- `scripts/notarize.sh` stopped before uploading the 0.1.64 app (BACKLOG 79). Apple's `syspolicy_check` exits with an error even for a warning, and it gives one for every build that is not notarized yet: the engine's program is in Resources. In 0.1.61 this step was tried only on 0.1.60 after its notarization, when the tool reports nothing. Apple accepted 0.1.60 with its programs in the same places.
+- `scripts/syspolicy_verdict.py` now reads the tool's JSON answer. Only that exact warning, for that file, passes. Any other finding, an unexpected exit code, or an answer that cannot be read stops the upload. With the tool's real answers, 0.1.64 passes and the rejected 0.1.59 is still stopped.
+- Tests: `tests/test_syspolicy_verdict.py` (19 cases). Nothing was uploaded.
+- The app and the engine have not changed since 0.1.64, except for the version number.
+
 ## 0.1.64 — 2026-11-29 — Create and open your own projects in the app
 - **New project, Open project and recent projects** are on the Overview screen (BACKLOG 73). Before, the app could open only the example, or a backup it had just restored. A project opened before can be reopened in one click, also after a restart. The open project's name and folder are shown on every screen.
 - **An empty project can now be started in the app:** the first requirements (ORSD), new competency questions, and the first design. Before, these screens had no way to begin. Designs, and a question's scenarios and bindings, are still written as JSON, and the query in SPARQL. External vocabularies can still be imported only in the terminal (BACKLOG 77). Terms come only from a model run, the terminal or an agent: the app cannot add one by hand (BACKLOG 78).
