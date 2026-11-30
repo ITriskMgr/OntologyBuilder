@@ -47,7 +47,7 @@ def merge_candidates(svc, tx, responses: list, rid: str) -> dict:
         row, anchor = passage["row"], passage["anchor"]
         # Model free text may echo the passage. For sources that may not be quoted (or are confidential),
         # it stays in the private run cache; tracked files get a hash and a pointer.
-        quotable = row.get("perm_quote") == "yes" and not S.is_confidential(row)
+        quotable = S.is_quotable(row)
 
         def keep(text: str) -> str:
             if quotable:

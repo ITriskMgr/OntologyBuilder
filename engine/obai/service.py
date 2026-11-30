@@ -29,6 +29,7 @@ from .editing import EditingMixin
 from .runs import RunsMixin
 from .runs_merge import WITHHELD
 from .review import ReviewMixin
+from .terms import TermsMixin
 from .workbooks import WorkbooksMixin
 from .ops import OpsMixin
 from .safeguards import PARTS, SafeguardsMixin
@@ -99,7 +100,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixin, RunsMixin, ReviewMixin,
                          WorkbooksMixin, OpsMixin, ViewsMixin, DocsMixin, PublishMixin,
-                         BenchmarkMixin, SafeguardsMixin):
+                         BenchmarkMixin, SafeguardsMixin, TermsMixin):
     def __init__(self, root: Path | str, clock: Clock | None = None):
         from .store import ProjectStore
         self.store = ProjectStore(Path(root))

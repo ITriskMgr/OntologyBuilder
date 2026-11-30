@@ -288,6 +288,18 @@ async function smokePublishForm(): Promise<Record<string, any>> {
         await whenIdle("screen", () => undefined); await run(`dialog-work/${lang}`); closeDialogs();
         readActivity = real; await checkActivity();
       }
+      if (s === "review") {
+        termDraft = emptyTerm();
+        await openAddTerm(); await run(`dialog-add-term/${lang}${emptyProject ? "/no source" : ""}`);
+        for (const sid of emptyProject ? [] : ["SRC-001", "SRC-002"]) {
+          const sel = document.getElementById("term-source") as HTMLSelectElement;
+          sel.value = sid; sel.dispatchEvent(new Event("change"));
+          await waitFor(() => !!document.querySelector("#term-passages [data-block]") && !!document.getElementById("term-not-quotable") === (sid === "SRC-002"));
+          (document.querySelector("#term-passages [data-block]") as HTMLElement | null)?.click();
+          await run(`dialog-add-term/${lang}/${sid}`);
+        }
+        closeDialogs(); termDraft = emptyTerm();
+      }
       if (emptyProject && s === "requirements") { await newCq(); await run(`new-cq/${lang}`); cqEdit = null; }
       if (s === "review" && !emptyProject) {
         rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.offset = 0; rv.limit = 50; rv.sel.clear(); rv.cur = 0;
@@ -333,18 +345,28 @@ async function smokePublishForm(): Promise<Record<string, any>> {
   return shown && still;
 };
 
-// New project form (BACKLOG 82), at the window height main has just set: the buttons, the error and the field in use
-// are fully in view and on top, wherever the form is scrolled. `scrolls` is the control: the fields do not fit.
-(window as any).smokeNewProjectFits = async (height: number): Promise<Record<string, any>> => {
+// Long forms (BACKLOG 82), at the window height main has just set: the buttons, the error and the field in use are
+// fully in view and on top, wherever the form is scrolled. `scrolls` is the control: the fields do not fit.
+type FitForm = { id: string; ok: string; error: string; first: string; open: () => Promise<void>; message: () => string };
+const FIT_FORMS: Record<string, FitForm> = {
+  project: { id: "dlg-new-project", ok: "btn-do-new-project", error: "new-project-error", first: "input[type=text]", message: () => t("project.needed"),
+    open: async () => { await showScreen("overview"); document.getElementById("btn-new-project")?.click(); } },
+  term: { id: "dlg-add-term", ok: "btn-do-add-term", error: "add-term-error", first: "#term-kind", message: () => t("addterm.missing"),
+    open: async () => {
+      termDraft = emptyTerm();
+      await showScreen("review"); document.getElementById("btn-add-term")?.click();
+      await waitFor(() => !!document.getElementById("dlg-add-term"));
+    } } };
+(window as any).smokeFormFits = async (which: string, height: number): Promise<Record<string, any>> => {
+  const form = FIT_FORMS[which];
   const res: Record<string, any> = { resized: await waitFor(() => Math.abs(innerHeight - height) <= 1, 3000), inner: innerHeight, failed: [] as string[] };
   const orig = LANG;
   for (const lang of ["fr", "en"] as const) {
-    LANG = lang; await showScreen("overview");
-    document.getElementById("btn-new-project")?.click();
-    const dlg = document.getElementById("dlg-new-project") as HTMLDialogElement | null;
-    const form = dlg?.querySelector(":scope > .form") as HTMLElement | null;
-    const inputs = Array.from(dlg?.querySelectorAll("input[type=text]") ?? []) as HTMLElement[];
-    if (!dlg || !form || inputs.length !== 4) { res.failed.push(`${lang}: no form`); continue; }
+    LANG = lang; await form.open();
+    const dlg = document.getElementById(form.id) as HTMLDialogElement | null;
+    const fields = dlg?.querySelector(":scope > .form") as HTMLElement | null;
+    if (!dlg || !fields) { res.failed.push(`${lang}: no form`); continue; }
+    const inputs = Array.from(fields.querySelectorAll("input, select, textarea")) as HTMLElement[];
     const seen = (e: HTMLElement | null): boolean => {
       if (!e) return false;
       const r = e.getBoundingClientRect(), d = dlg.getBoundingClientRect();
@@ -352,24 +374,127 @@ async function smokePublishForm(): Promise<Record<string, any>> {
       return r.height > 0 && r.top >= Math.max(0, d.top) && r.bottom <= Math.min(innerHeight, d.bottom) && onTop(r.top + 2) && onTop(r.bottom - 2);
     };
     const check = (what: string, ok: boolean): void => { if (!ok) res.failed.push(`${lang}: ${what}`); };
-    const buttons = (when: string): void => ["btn-do-new-project", "dlg-new-project-close"].forEach((id) => check(`${id} ${when}`, seen(document.getElementById(id))));
-    check("warning about the open project", !!form.querySelector(".warn"));
-    check("the first field has the focus", document.activeElement === inputs[0]);
-    res[`scrolls_${lang}`] = form.scrollHeight > form.clientHeight + 1;
+    const buttons = (when: string): void => [form.ok, form.id + "-close"].forEach((id) => check(`${id} ${when}`, seen(document.getElementById(id))));
+    check("enough fields", inputs.length >= 4);
+    if (which === "project") check("warning about the open project", !!fields.querySelector(".warn"));
+    check("the first field has the focus", document.activeElement === dlg.querySelector(form.first));
+    res[`scrolls_${lang}`] = fields.scrollHeight > fields.clientHeight + 1;
     buttons("at the top");
-    form.scrollTop = 0;
-    document.getElementById("btn-do-new-project")?.click(); // nothing is filled in: the form's own message, no macOS dialog
-    check("error at the top", seen(document.getElementById("new-project-error")) && document.getElementById("new-project-error")?.textContent === t("project.needed"));
+    fields.scrollTop = 0;
+    document.getElementById(form.ok)?.click(); // nothing is filled in: the form's own message, and nothing is sent
+    const error = document.getElementById(form.error);
+    check("error at the top", seen(error) && (error?.textContent ?? "").startsWith(form.message()));
     buttons("with an error");
     inputs.forEach((i, n) => { i.focus(); check(`field ${n + 1} in use`, seen(i)); buttons(`in field ${n + 1}`); });
-    form.scrollTop = form.scrollHeight;
-    check("last note at the bottom", seen(form.lastElementChild as HTMLElement));
+    fields.scrollTop = fields.scrollHeight;
     buttons("at the bottom");
     dlg.close();
   }
-  LANG = orig; await showScreen("overview");
+  LANG = orig; termDraft = emptyTerm(); await showScreen("overview");
   res.ok = res.resized && res.failed.length === 0;
   return res;
+};
+
+// Add a term (BACKLOG 78), with the real buttons and fields. The example has a source that may be quoted (SRC-001)
+// and one that may not (SRC-002).
+(window as any).smokeAddTermNoSource = async (): Promise<boolean> => {
+  await showScreen("review");
+  document.getElementById("btn-add-term")?.click();
+  const told = await waitFor(() => !!document.getElementById("term-no-source") && !document.getElementById("term-source"));
+  document.getElementById("btn-term-sources")?.click();
+  return told && (await waitFor(() => currentScreen === "sources" && !dialogOpen()));
+};
+(window as any).smokeAddTerm = async (): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const out: Record<string, any> = {};
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const pickValue = (id: string, value: string): void => { const s = $$(id); if (!s) { failed.push(`no ${id}`); return; } s.value = value; s.dispatchEvent(new Event("change")); };
+  const field = (label: string): any => document.querySelector(`#dlg-add-term [aria-label="${label}"]`);
+  const error = (): string => $$("add-term-error")?.textContent ?? "";
+  const add = (): void => $$("btn-do-add-term")?.click();
+  const open = async (): Promise<void> => { $$("btn-add-term")?.click(); check("the form opens", await waitFor(() => !!$$("dlg-add-term"))); };
+  const options = (id: string): string[] => Array.from($$(id)?.options ?? []).map((o: any) => o.value).filter(Boolean);
+  const lang = LANG;
+  try {
+    LANG = "fr"; termDraft = emptyTerm();
+    rv.view = "list"; rv.f = { status: "approved", group: "", kind: "", q: "nothing-has-this-name", changes: false, sort: "id" }; // hides the new term
+    await showScreen("review");
+    const states = (): Promise<any> => window.obai.api("GET", "/api/proposals");
+    const before: any[] = await states();
+    // what the lists must show exactly. In the approvals smoke, a term was deprecated and another rejected before this.
+    const live = (k: string): string => before.filter((s) => s.kind === k && LIVE_STATUSES.includes(s.status)).map((s) => s.proposal).sort().join();
+    const classes = live("class"), props = live("object_property"), [from, to] = classes.split(",");
+    const shownIn = (id: string): string => options(id).sort().join();
+    check("the project has two live classes and a live property", !!from && !!to && !!props);
+    if (before.some((s) => s.status === "deprecated")) check("control: a rejected term too", before.some((s) => s.status === "rejected"));
+    out.not_live = before.filter((s) => !LIVE_STATUSES.includes(s.status)).map((s) => `${s.proposal} ${s.status}`);
+    await open();
+    add();
+    check("everything missing is listed", [t("addterm.name"), `${t("review.label")} (FR)`, `${t("review.definition")} (EN)`, t("addterm.supporting")].every((x) => error().includes(x)));
+    setInput(field(t("addterm.name")), "not a name");
+    for (const l of ["EN", "FR"]) { setInput(field(`${t("review.label")} (${l})`), `smoke link ${l}`); setInput(field(`${t("review.definition")} (${l})`), `Smoke definition ${l}.`); }
+
+    pickValue("term-source", "SRC-002");
+    check("a source that may not be quoted says so", await waitFor(() => !!$$("term-not-quotable")));
+    check("it shows no text and no search", document.querySelectorAll("#term-passages .passage").length === 0 && !$$("term-search") && document.querySelectorAll("#term-passages [data-block]").length > 0);
+    pickValue("term-source", "SRC-001");
+    check("a source that may be quoted shows its text", await waitFor(() => document.querySelectorAll("#term-passages .passage").length > 1));
+    const all = document.querySelectorAll("#term-passages [data-block]").length;
+    setInput($$("term-search"), "fictional"); $$("btn-term-search")?.click();
+    check("the search narrows the list", await waitFor(() => { const n = document.querySelectorAll("#term-passages [data-block]").length; return n > 0 && n < all; }));
+    check("the search keeps its text", $$("term-search")?.value === "fictional");
+    (document.querySelector("#term-passages [data-block]") as HTMLElement | null)?.click();
+    check("a passage is chosen once", termDraft.evidence.length === 1 && (document.querySelector("#term-passages [data-block]") as HTMLButtonElement).disabled);
+    const relation = (): any => document.querySelector("#term-evidence select");
+    relation().value = "context"; relation().dispatchEvent(new Event("change")); add();
+    check("a supporting passage is needed", error().includes(t("addterm.supporting")) && !error().includes(t("addterm.name")));
+    relation().value = "supports"; relation().dispatchEvent(new Event("change"));
+
+    check("a class has no domain or range, and only live classes as a parent", !$$("term-domain") && !$$("term-range") && shownIn("term-parent") === classes);
+    pickValue("term-kind", "object_property");
+    check("a property has them, with only live classes, and live properties as a parent", shownIn("term-domain") === classes && shownIn("term-range") === classes && shownIn("term-parent") === props);
+    pickValue("term-domain", from);
+    pickValue("term-kind", "class");
+    check("a class keeps no hidden domain", termDraft.domain === "" && !$$("term-domain"));
+    pickValue("term-kind", "object_property"); pickValue("term-domain", from); pickValue("term-range", to);
+
+    add();
+    check("the engine's refusal is shown in the form", await waitFor(() => error().startsWith("schema_validation")) && !!$$("dlg-add-term"));
+    $$("dlg-add-term-close")?.click();
+    check("closing adds nothing", (await states()).length === before.length);
+    await open();
+    check("the text is kept", field(t("addterm.name"))?.value === "not a name" && $$("term-kind")?.value === "object_property" && $$("term-range")?.value === to
+      && document.querySelectorAll("#term-evidence select").length === 1);
+    setInput(field(t("addterm.name")), "smokeLink");
+    add(); add(); // a double click
+    check("the form closes", await waitFor(() => !$$("dlg-add-term"), 8000));
+    check("the new term is open and listed", await waitFor(() => rv.detail?.revisions?.length === 1 && items().some((i) => i.id === rv.detailId && i.name === "smokeLink"), 8000));
+    await sleep(300);
+    const after: any[] = await states();
+    const made = after.filter((s) => !before.some((b) => b.proposal === s.proposal));
+    check("one term, only proposed", made.length === 1 && made[0].name === "smokeLink" && made[0].status === "proposed" && made[0].term_id === null && made[0].group === "terms/core");
+    const last = rv.detail?.revisions?.[0];
+    check("its links and evidence", last?.payload?.domain === from && last?.payload?.range === to && last?.evidence?.length === 1 && last?.evidence?.[0]?.anchor?.source === "SRC-001");
+    check("the notice names it", ($("notice-box").textContent ?? "") === `${t("addterm.done")} ${made[0]?.proposal}`);
+    check("the form is empty again", JSON.stringify(termDraft) === JSON.stringify(emptyTerm()));
+    await open(); setInput(field(t("addterm.name")), "SMOKELINK"); // the same name in capitals
+    for (const l of ["EN", "FR"]) { setInput(field(`${t("review.label")} (${l})`), "x"); setInput(field(`${t("review.definition")} (${l})`), "x"); }
+    termDraft.evidence = [{ source: "SRC-001", block: last?.evidence?.[0]?.anchor?.locator?.block, relation: "supports" }];
+    add();
+    check("a name in use is refused", await waitFor(() => error().startsWith("conflict")));
+    $$("dlg-add-term-close")?.click();
+    for (const bad of ["/api/sources/SRC-001/passages", "/api/sources/SRC-001/passages?offset=0&limit=10&q=&x=1", "/api/sources/../passages?offset=0&limit=10&q=",
+      "/api/sources/SRC-001/passages?offset=0&limit=999&q="]) {
+      check(`not forwarded: ${bad}`, (await window.obai.api("GET", bad)).error === "path_not_allowed");
+    }
+    check("accents and signs in a search are forwarded", !isErr(await window.obai.api("GET", `/api/sources/SRC-001/passages?offset=0&limit=10&q=${encodeURIComponent("é (a) & b? 100% #漢")}`)));
+  } catch (e) { failed.push(String(e)); }
+  LANG = lang; termDraft = emptyTerm();
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.detailId = null; setError(null);
+  await showScreen("overview");
+  return { ...out, failed, ok: failed.length === 0 };
 };
 
 // Warnings (0.1.69), with the real buttons. Only the engine's answer about work in progress is replaced here; the

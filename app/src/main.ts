@@ -125,7 +125,7 @@ const GET_EXACT = new Set([
   "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile", "/api/publication/metadata", "/api/safeguards",
 ]);
 const POST_EXACT = new Set(["/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork",
-  "/api/runs/plan", "/api/providers/default", "/api/proposals/merge", "/api/reconcile", "/api/publication/metadata"]);
+  "/api/runs/plan", "/api/providers/default", "/api/terms", "/api/proposals/merge", "/api/reconcile", "/api/publication/metadata"]);
 const PROVIDER_IDS = "(?:claude|openai|google|omlx|ollama|lmstudio)";
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}";
 const PID = "P-[0-9]{1,8}";
@@ -138,6 +138,7 @@ const GET_PATTERNS = [
   new RegExp(`^/api/design/${ID}/diff\\?a=[0-9]{1,6}&b=[0-9]{1,6}$`),
   /^\/api\/imports\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/inventory$/,
   new RegExp(`^/api/providers/${PROVIDER_IDS}/probe$`),
+  new RegExp("^/api/sources/SRC-[0-9]{1,8}/passages\\?offset=[0-9]{1,7}&limit=[0-9]{1,2}&q=[A-Za-z0-9%_.!~*'()-]{0,900}$"),
   new RegExp(`^/api/proposals/${PID}$`),
   new RegExp(`^/api/proposals/${PID}/notes$`),
   new RegExp(`^/api/proposals/${PID}/diff(\\?a=[0-9]{1,6}&b=[0-9]{1,6})?$`),
@@ -974,6 +975,7 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.refused_existing = await js("window.smokeNewProject('Projet Été A', 'https://example.org/a2/', 'conflict')");
   o.b_reloaded = await reloads("window.smokeNewProject('Projet B', 'https://example.org/b/', '')");
   o.b_start = await js("window.smokeStartProject('Projet B', 'TEXT-B')");
+  o.term_needs_source = await js("window.smokeAddTermNoSource()");
 
   // a folder that is not a project: an error, and B stays open
   smokeOpenDir = workspace;
@@ -1016,11 +1018,15 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
 
   // the New project form fits: at the default window size and in a smaller window (a project is open)
   const [w, h] = win!.getContentSize();
-  o.form_default = await js(`window.smokeNewProjectFits(${h})`);
+  o.form_default = await js(`window.smokeFormFits("project", ${h})`);
+  o.term_form_default = await js(`window.smokeFormFits("term", ${h})`);
   win!.setContentSize(w, 600);
-  o.form_small = await js("window.smokeNewProjectFits(600)");
-  o.form_small_scrolls = o.form_small.scrolls_fr === true && o.form_small.scrolls_en === true; // control
+  o.form_small = await js('window.smokeFormFits("project", 600)');
+  o.term_form_small = await js('window.smokeFormFits("term", 600)');
+  o.form_small_scrolls = [o.form_small, o.term_form_small].every((f) => f.scrolls_fr === true && f.scrolls_en === true); // control
   win!.setContentSize(w, h);
+
+  o.add_term = await js("window.smokeAddTerm()");
 
   // the language: nothing above saved it; then each choice is saved, and is there after a plain reload (which reads
   // the file again, as a new start does)

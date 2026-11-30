@@ -53,7 +53,7 @@ class WorkbooksMixin:
         for ev in rev["evidence"]:
             a = ev["anchor"]
             r = rows_by_id.get(a["source"], {})
-            quotable = r.get("perm_quote") == "yes" and not S.is_confidential(r)
+            quotable = S.is_quotable(r)
             if audience == "external":
                 quotable = quotable and r.get("perm_redistribute") == "yes"
             # a non-quotable source keeps only numeric locator parts (heading paths and sheet names are text)

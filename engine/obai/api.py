@@ -231,6 +231,18 @@ def create_app(state: EngineState) -> FastAPI:
                 for r in svc.sources()]
         return {"sources": rows, "report": svc.source_report()}
 
+    @app.get("/api/sources/{sid}/passages")
+    def source_passages(sid: str, offset: int = 0, limit: int = 20, q: str = ""):
+        """Passages that can support a term added by hand; no text when the source may not be quoted."""
+        return state.svc().source_passages(sid, offset=offset, limit=limit, q=q)
+
+    @app.post("/api/terms")
+    async def term_add(request: Request):
+        """Add a term by hand (the app's form). Stricter than POST /api/proposals: see terms.py."""
+        b = await request.json()
+        return state.svc().add_term(b.get("payload"), evidence=b.get("evidence"), request_id=b["request_id"],
+                                    expected_revision=b.get("expected_revision"))
+
     @app.post("/api/sources/file")
     async def sources_file(request: Request):
         b = await request.json()

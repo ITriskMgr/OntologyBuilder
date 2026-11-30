@@ -123,6 +123,11 @@ def is_confidential(row: dict) -> bool:
     return str(row.get("confidential", "")).strip().lower() in ("yes", "true", "1")
 
 
+def is_quotable(row: dict) -> bool:
+    """May its text be shown inside the project (review screens, internal workbooks)?"""
+    return row.get("perm_quote") == "yes" and not is_confidential(row)
+
+
 def is_restricted(row: dict) -> bool:
     """Restricted sources may never have their text in a public projection."""
     return row.get("perm_redistribute", "no") != "yes" or row.get("confidential") == "yes"

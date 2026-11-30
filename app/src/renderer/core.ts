@@ -301,6 +301,13 @@ function openDialog(titleKey: string, body: HTMLElement, actions: HTMLElement[],
   dlg.showModal();
   return dlg;
 }
+// A long form that signs nothing: only its fields scroll (styles.css), so its buttons and `problem` stay in view.
+function fitDialog(dlg: HTMLDialogElement, problem: HTMLElement): void {
+  dlg.classList.add("fit");
+  dlg.querySelector(":scope > .actions")!.before(problem);
+  // the browser may leave a large field partly hidden when it gets the focus
+  dlg.querySelector(":scope > .form")!.addEventListener("focusin", (e) => (e.target as HTMLElement).scrollIntoView({ block: "nearest" }));
+}
 const dialogOpen = (): boolean => !!document.querySelector("dialog.app-dialog[open]");
 
 // the reviewer name typed by the user is a per-user setting (never a credential, never signed)

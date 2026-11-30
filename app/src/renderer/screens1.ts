@@ -103,7 +103,7 @@ function openNewProject(): void {
     const r = await window.obai.newProject({ ...f, lang: LANG });
     if (isErr(r)) problem.textContent = `${r.error} — ${r.message}`;
   })(); }, { primary: true, id: "btn-do-new-project" })], "dlg-new-project");
-  dlg.querySelector(":scope > .actions")!.before(problem); // only the fields scroll (styles.css): an error is always seen
+  fitDialog(dlg, problem);
   dlg.querySelector("input")?.focus(); // when the fields scroll, the dialog does not focus the first one itself
 }
 

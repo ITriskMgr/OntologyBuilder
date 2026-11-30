@@ -113,6 +113,11 @@ a backup or a review of outside changes during work; `warnThen` and `leaveThen(â
 Backup and Open project. Main removes Reload from the View menu. `projects.warnings` in the smoke JSON presses the real buttons, and
 main then starts and kills a real agent server on the open project.
 
+## Add a term (0.1.73)
+"Add a termâ€¦" in Build / Review (`screens8.ts`) sends `POST /api/terms`. It lists passages with `GET /api/sources/SRC-n/passages`, and main
+forwards only its exact form (`offset`, `limit` and `q`). `POST /api/proposals`, which is less strict, is forwarded only in the smoke check.
+`projects.add_term` in the smoke JSON uses the real form on the example project, and `term_form_default` and `term_form_small` measure it.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

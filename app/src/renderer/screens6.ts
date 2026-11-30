@@ -381,7 +381,8 @@ function notesPanel(): HTMLElement {
 // ---- list view: inbox + approve group (as before)
 function listView(main: HTMLElement): void {
   const c = card("review.inbox", filtersBar(), countsBar(), inboxList(), pager(),
-    el("div", { class: "actions" }, el("button", { type: "button", id: "btn-help", class: "ghost", onclick: openHelp }, t("kb.hint")),
+    el("div", { class: "actions" }, btn("addterm.open", () => { void openAddTerm(); }, { id: "btn-add-term", primary: true }),
+      el("button", { type: "button", id: "btn-help", class: "ghost", onclick: openHelp }, t("kb.hint")),
       btn("btn.merge", openMerge, { id: "btn-merge-top", ghost: true, disabled: rv.sel.size < 2 }),
       btn("btn.reject", () => { void openReject(); }, { id: "btn-reject-top", ghost: true, disabled: !canApprove() || (!rv.sel.size && !curItem()) }),
       el("span", { class: "muted" }, `${t("review.selected")}: ${rv.sel.size}`)));

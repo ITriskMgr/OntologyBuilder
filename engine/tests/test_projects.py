@@ -211,11 +211,38 @@ def test_the_routes_need_the_session_token(tmp_path):
                       headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
-@pytest.mark.parametrize("external_parent", [False, True])
-def test_a_new_project_reaches_a_signed_release_with_only_the_apps_routes(tmp_path, monkeypatch, external_parent):
+def _add_terms_by_hand(c, recording) -> list[str]:
+    """The demo's four terms, through the route of the app's form (BACKLOG 78). Each is supported by a passage that
+    the app lists. Nothing comes from a model: the recording is only used here as the typed text."""
+    found = {}
+
+    def walk(x):
+        for v in x.values() if isinstance(x, dict) else x if isinstance(x, list) else ():
+            walk(v)
+        if isinstance(x, dict) and {"name", "kind", "definitions"} <= set(x):
+            found.setdefault(x["name"], x)
+    walk(recording)
+    passages = c.get("/api/sources/SRC-001/passages").json()["items"]
+    made = {}
+    for name in ("AgentRevision", "SkillRelease", "declaresDependency", "mentionsResource"):
+        t = found[name]
+        payload = {k: t[k] for k in ("kind", "name", "labels", "definitions")}
+        payload.update({ref: made[t[ref]] for ref in ("domain", "range") if t.get(ref)})
+        r = c.post("/api/terms", json={"payload": payload, "request_id": f"hand-{name}",
+                                       "evidence": [{"source": "SRC-001", "block": passages[0]["block"],
+                                                     "relation": "supports"}]})
+        assert r.status_code == 200 and r.json()["status"] == "proposed", r.text
+        made[name] = r.json()["proposal"]
+    return list(made.values())
+
+
+@pytest.mark.parametrize("terms", ["recorded", "recorded, with an external parent", "by hand"])
+def test_a_new_project_reaches_a_signed_release_with_only_the_apps_routes(tmp_path, monkeypatch, terms):
     """Every step uses a route that the app calls (no terminal), including the first ORSD, question and design. The
-    model answers are RECORDED, and the key is a software test key. The app cannot import a vocabulary yet
-    (BACKLOG 77), so a term placed under an external one is refused at approval."""
+    terms come from RECORDED model answers, or are added by hand with no model and no run at all. The key is a
+    software test key. The app cannot import a vocabulary yet (BACKLOG 77), so a term placed under an external one
+    is refused at approval."""
+    external_parent = terms == "recorded, with an external parent"
     def strip(x):
         if isinstance(x, dict):
             return {k: strip(v) for k, v in x.items() if k != "parent"}
@@ -250,8 +277,12 @@ def test_a_new_project_reaches_a_signed_release_with_only_the_apps_routes(tmp_pa
                 return j
             time.sleep(0.1)
         raise AssertionError("the job did not finish")
-    run = wait(c.post("/api/runs", json={"provider": "recorded", "request_id": "run"}).json()["job"])
-    assert run["state"] == "done", run
+    if terms == "by hand":
+        assert _add_terms_by_hand(c, recording) == ["P-0001", "P-0002", "P-0003", "P-0004"]  # as the question expects
+        assert c.get("/api/runs").json() == []
+    else:
+        run = wait(c.post("/api/runs", json={"provider": "recorded", "request_id": "run"}).json()["job"])
+        assert run["state"] == "done", run
     accept_requirements(c, key)
     assert decide(c, key, "design", "ad", **design_params(c)).status_code == 200
     done, text = ok(decide(c, key, "group", "ag", **group_params(c)))
