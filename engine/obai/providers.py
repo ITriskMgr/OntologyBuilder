@@ -32,7 +32,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from .util import ObaiError
+from .util import ObaiError, obai_command
 
 KEYCHAIN_SERVICE = "OntologyBuilder"
 SPECS = {
@@ -147,7 +147,7 @@ def _connection_error(target: str, cause) -> ObaiError:
     if isinstance(cause, httpx.LocalProtocolError) or type(cause).__name__ == "LocalProtocolError":
         return ObaiError("unavailable_provider", f"the request to {target} could not be built (a header such as "
                                                  "the API key contains a character HTTP does not allow); store the "
-                                                 "key again with `obai secrets set`", {"fatal": True})
+                                                 f"key again with `{obai_command()} secrets set`", {"fatal": True})
     why = type(cause).__name__ if cause is not None else "no answer"
     return ObaiError("unavailable_provider", f"cannot reach {target} ({why}); check the network, and that the Mac "
                                              "is awake", {"transient": True})
@@ -306,11 +306,11 @@ class Provider:
         key = (self.secrets.get(name) or "").strip()
         if not key:
             raise ObaiError("unavailable_provider", f"no {name} key in the Keychain; run "
-                                                    f"`obai secrets set {name}` in a terminal", {"fatal": True})
+                                                    f"`{obai_command()} secrets set {name}` in a terminal", {"fatal": True})
         if any(c.isspace() or not 32 < ord(c) < 127 for c in key):
             raise ObaiError("unavailable_provider", f"the stored {name} key contains a space, a line break or another "
                                                     "character an API key cannot have; store it again with "
-                                                    f"`obai secrets set {name}`", {"fatal": True})
+                                                    f"`{obai_command()} secrets set {name}`", {"fatal": True})
         return key
 
     def check_key(self) -> None:

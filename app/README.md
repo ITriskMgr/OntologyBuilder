@@ -160,6 +160,12 @@ sent (`termSending`, `screens8.ts`), "Add a term…" waits for the answer before
 through `sendForm`, so that `projects.late` in the smoke JSON can hold made-up answers back; `late_signs_nothing` checks that no signature was
 asked for. `refused_after_closing` covers New project with the engine's real refusal.
 
+## Wide tables, and texts in the interface language (0.1.88)
+`table()` (`core.ts`) puts each table in a `.tablewrap`. `tableFocus` makes it reachable with Tab only while it scrolls: after each draw, and
+when a size changes. `errorText` and `findingText` give the engine's messages that the app can say in the interface language; every other one
+keeps the engine's text. In the smoke JSON: `projects.width_default`, `width_868`, `width_661` (`scrolled` lists where a table scrolls),
+`words`, `menu_names` and `settings_folder_kept`.
+
 ## Next release version, and the button after a failed build (0.1.87)
 `versionCard` (`screens7.ts`) sets the version through `POST /api/version`, which the engine refuses while a run or a build is at work.
 `pipelineCard` chooses its button only from the error's `details` (`metadata`, `safeguards` or `version`). `goTo` shows a part of a screen and

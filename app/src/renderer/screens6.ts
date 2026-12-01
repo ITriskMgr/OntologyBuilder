@@ -581,7 +581,7 @@ function pendingView(main: HTMLElement): void {
   })(); }, { id: "btn-release-diff", ghost: true }));
   if (rv.release) {
     const r = rv.release;
-    c.append(el("div", { class: "group", id: "release-diff" }, el("p", {}, `${t("releases.version")} ${r.release} · ${t("releases.compat")}: `, el("b", {}, String(r.classification)), ` (${(r.changes ?? []).length} ${t("releases.changes")})`),
+    c.append(el("div", { class: "group", id: "release-diff" }, el("p", {}, `${t("releases.version")} ${r.release} · ${t("releases.compat")}: `, el("b", {}, tv("compat.", r.classification)), ` (${(r.changes ?? []).length} ${t("releases.changes")})`),
       (r.changes ?? []).length ? el("ul", { class: "findings" }, ...r.changes.map((x: any) => el("li", {}, changeText(x)))) : null));
   }
   main.append(c);
@@ -655,7 +655,7 @@ function workbooksView(main: HTMLElement): void {
     const imp = rv.imp;
     const rc = card("wb.rows", el("p", {}, `${imp.id} · `, summaryChips(imp.summary), imp.applied_by ? el("span", { class: "ok" }, ` · ${t("wb.applied_by")} ${imp.applied_by}`) : null));
     rc.id = "import-rows";
-    rc.append((imp.rows ?? []).length ? table(["wb.sheet_row", "review.col.proposal", "wb.action", "wb.outcome", "wb.why", "review.reviewer", "wb.grade", "review.note_text"],
+    rc.append((imp.rows ?? []).length ? table(["wb.sheet_row", "review.col.proposal", "wb.action", "wb.outcome", "wb.why", "wb.reviewer", "wb.grade", "review.note_text"],
       imp.rows.map((r: any) => [String(r.sheet_row), r.proposal, tv("wb.action.", r.action), el("span", { class: "outcome " + r.outcome }, tv("wb.o.", r.outcome)), r.why ?? "", r.reviewer ?? "", r.grade ?? "", r.comment ?? ""])) : el("p", { class: "muted" }, t("findings.none")));
     const nvalid = (imp.rows ?? []).filter((r: any) => r.outcome === "valid").length;
     rc.append(btn("btn.apply_valid", openApply, { id: "btn-apply-valid", primary: true, disabled: !nvalid || !!imp.applied_by || !canApprove() }), approveHint() ?? "");

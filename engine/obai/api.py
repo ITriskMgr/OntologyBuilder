@@ -25,11 +25,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from . import __version__
-from .util import ObaiError
+from .util import ObaiError, file_error, obai_command
 
 STATUS = {"policy_denied": 403, "stale_revision": 409, "conflict": 409, "not_found": 404, "schema_validation": 422,
           "invalid_request": 422, "leak_detected": 409, "missing_dependency": 409, "unavailable_provider": 503,
-          "unsupported_construct": 422}
+          "unsupported_construct": 422, "file_error": 500}
 
 
 class EngineState:
@@ -106,6 +106,10 @@ def create_app(state: EngineState) -> FastAPI:
     @app.exception_handler(ObaiError)
     async def obai_error(_request, exc: ObaiError):
         return JSONResponse(exc.to_dict(), STATUS.get(exc.code, 400))
+
+    @app.exception_handler(OSError)
+    async def os_error(_request, exc: OSError):
+        return JSONResponse(file_error(exc).to_dict(), STATUS["file_error"])
 
     @app.get("/api/health")
     def health():
@@ -541,7 +545,8 @@ def create_app(state: EngineState) -> FastAPI:
         s = P.load_settings()
         return {"providers": P.provider_status(), "default": P.default_provider(), "default_mode": s["default_mode"],
                 "pinned": s["pinned"], "last_used": s["last_used"],
-                "key_hint": "keys are entered in a terminal: obai secrets set <name>"}
+                "command": obai_command(),
+                "key_hint": f"keys are entered in a terminal: {obai_command()} secrets set <name>"}
 
     @app.post("/api/providers/default")
     async def providers_default(request: Request):
@@ -592,8 +597,9 @@ def create_app(state: EngineState) -> FastAPI:
                                               request_id=b["request_id"],
                                               progress=lambda d, n: job["progress"].update(done=d, total=n))
                 job["state"] = "done"
-            except ObaiError as e:
-                job["state"], job["error"] = "failed", e.to_dict()
+            except (ObaiError, OSError) as e:
+                err = e if isinstance(e, ObaiError) else file_error(e)
+                job["state"], job["error"] = "failed", err.to_dict()
         state.start(run)
         return {"job": jid}
 
@@ -655,8 +661,9 @@ def create_app(state: EngineState) -> FastAPI:
                         results["verify"] = verify_bundle(results["release"]["path"])
                     step["status"], step["result"] = "done", results[step["name"]]
                 job["state"] = "done"
-            except ObaiError as e:
-                job["state"], job["error"] = "failed", e.to_dict()
+            except (ObaiError, OSError) as e:
+                err = e if isinstance(e, ObaiError) else file_error(e)
+                job["state"], job["error"] = "failed", err.to_dict()
                 for step in job["steps"]:
                     if step["status"] == "running":
                         step["status"] = "failed"

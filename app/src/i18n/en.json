@@ -839,5 +839,19 @@
   "nextver.review": "The version that is set is already released. Set the next one in Publish before you approve: a new term keeps the version that is set at that time.",
   "btn.set_version": "Set the version",
   "btn.goto_safeguards": "Go to the safeguards",
-  "btn.goto_version": "Go to the next release version"
+  "btn.goto_version": "Go to the next release version",
+  "compat.none": "none",
+  "compat.editorial": "editorial",
+  "compat.additive": "additive",
+  "compat.breaking": "breaking",
+  "compat.initial": "first release",
+  "wb.reviewer": "Reviewer",
+  "src.st.acquired": "fetched",
+  "sources.move_detail": "The same content was registered from a file that is no longer there. Confirm the move to keep the source ID.",
+  "orsd.f.consumer": "The ORSD names no consumer; every mandatory use case needs one.",
+  "orsd.f.no_cq": "this use case has no competency question.",
+  "errtext.owner_cancelled": "You cancelled the confirmation. Nothing was recorded.",
+  "errtext.file_error": "A file could not be read or written, so the operation was not finished:",
+  "errtext.file_refused": "macOS or a security program may protect this folder: choose another one.",
+  "table.scroll": "Wide table: use the arrow keys to see the rest"
 }

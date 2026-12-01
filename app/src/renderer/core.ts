@@ -62,9 +62,23 @@ function showMessage(kind: "notice" | "error", text: string): void {
   for (const part of ["box", "bar"]) $(`${kind}-${part}`).hidden = !text;
   layoutMessages();
 }
+// The engine's messages are in English. These are the ones the app can say in the interface language (BACKLOG 69).
+function errorText(e: any): string {
+  if (e.error === "owner_cancelled") return t("errtext.owner_cancelled");
+  if (e.error === "file_error" && Array.isArray(e.details?.files)) {
+    return `${t("errtext.file_error")} ${e.details.files.join(" → ")} (${e.details.reason}).${e.details.refused ? " " + t("errtext.file_refused") : ""}`;
+  }
+  return String(e.message ?? "");
+}
+// A requirements finding, from its ID; any other finding keeps the engine's text.
+function findingText(f: any): string {
+  if (f.id === "ORSD-F-CONSUMER") return t("orsd.f.consumer");
+  const uc = /^ORSD-F-(.+)-CQ$/.exec(String(f.id ?? ""));
+  return uc ? `${uc[1]} : ${t("orsd.f.no_cq")}` : String(f.consequence ?? f.message ?? "");
+}
 // setError(null) is how an action starts: what an earlier action said must not stand next to its result.
 function setError(e: any): void {
-  lastError = e && e.error ? { error: String(e.error), message: String(e.message ?? "") } : null;
+  lastError = e && e.error ? { error: String(e.error), message: errorText(e) } : null;
   const text = lastError ? `${t("error.label")}: ${lastError.error} — ${lastError.message}` : "";
   showMessage("error", text);
   if (lastError) $("messages").scrollTop = 0; // the error comes first
@@ -130,7 +144,7 @@ function warnThen(titleKey: string, textKey: string, go: () => void): void {
 // The term, evidence and authority forms send through this, so that the smoke check can hold an answer back (BACKLOG 98).
 let sendForm = (path: string, body: unknown): Promise<any> => window.obai.api("POST", path, body);
 // A form's refusal: in its window, or on the page when that window was closed before the answer (BACKLOG 98).
-function showRefusal(dlg: HTMLDialogElement, problem: HTMLElement, r: any, text = `${r.error} — ${r.message}`): void {
+function showRefusal(dlg: HTMLDialogElement, problem: HTMLElement, r: any, text = `${r.error} — ${errorText(r)}`): void {
   if (dlg.open && dlg.isConnected) problem.textContent = text;
   else setError(r);
 }
@@ -156,10 +170,23 @@ async function call(method: string, path: string, body?: unknown): Promise<any |
 function card(titleKey: string, ...kids: (Node | string | null | false)[]): HTMLElement {
   return el("section", { class: "card" }, el("h2", {}, t(titleKey)), ...kids);
 }
+// A table wider than its card scrolls inside it (BACKLOG 68). Only then can it be reached with Tab, to scroll it with
+// the arrow keys.
+function tableFocus(wrap: Element): void {
+  if (wrap.scrollWidth > wrap.clientWidth) {
+    for (const [k, v] of [["tabindex", "0"], ["role", "group"], ["aria-label", t("table.scroll")]]) wrap.setAttribute(k, v);
+  } else for (const k of ["tabindex", "role", "aria-label"]) wrap.removeAttribute(k);
+}
+const tableSizes = new ResizeObserver((entries) => {
+  for (const e of entries) { const w = e.target.closest(".tablewrap"); if (w) tableFocus(w); }
+});
 function table(headKeys: string[], rows: (Node | string)[][], cls = ""): HTMLElement {
-  return el("table", { class: cls },
+  const wrap = el("div", { class: "tablewrap" }, el("table", { class: cls },
     el("thead", {}, el("tr", {}, ...headKeys.map((k) => el("th", { scope: "col" }, k ? (has(k) ? t(k) : k) : el("span", { class: "sr-only" }, t("table.actions")))))),
-    el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((c) => el("td", {}, c))))));
+    el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((c) => el("td", {}, c)))))));
+  tableSizes.observe(wrap);
+  tableSizes.observe(wrap.firstElementChild!);
+  return wrap;
 }
 function btn(labelKey: string, onclick: () => void, opts: { primary?: boolean; disabled?: boolean; id?: string; ghost?: boolean; suffix?: string } = {}): HTMLButtonElement {
   return el("button", {
@@ -223,7 +250,7 @@ const pretty = (v: unknown): string => JSON.stringify(v ?? null, null, 2);
 function findingsList(findings: any[]): HTMLElement {
   if (!findings || !findings.length) return el("p", { class: "muted" }, t("findings.none"));
   return el("ul", { class: "findings" }, ...findings.map((f) => el("li", {},
-    el("b", {}, String(f.item ?? f.id ?? "")), " — ", String(f.consequence ?? f.message ?? ""),
+    el("b", {}, String(f.item ?? f.id ?? "")), " — ", findingText(f),
     f.severity ? el("span", { class: "muted" }, ` [${f.severity}]`) : null,
     f.action ? el("div", { class: "muted" }, `${t("findings.action")}: ${f.action}`) : null)));
 }
@@ -289,6 +316,7 @@ async function renderScreen(): Promise<void> {
   const main = $("screen");
   main.replaceChildren(el("h1", { class: "screen-title", tabindex: "-1", id: "screen-title" }, t("nav." + currentScreen)));
   await screenRenderers[currentScreen]();
+  document.querySelectorAll(".tablewrap").forEach(tableFocus); // now, not only at the observer's next answer
 }
 // Switch screen: reload shared data, then render.
 async function showScreen(name: ScreenName, keepNotice = false): Promise<void> {

@@ -839,5 +839,19 @@
   "nextver.review": "La version choisie est déjà livrée. Choisissez la suivante dans Publication avant d'approuver : un nouveau terme garde la version choisie à ce moment.",
   "btn.set_version": "Choisir cette version",
   "btn.goto_safeguards": "Aller aux garde-fous",
-  "btn.goto_version": "Aller à la prochaine version"
+  "btn.goto_version": "Aller à la prochaine version",
+  "compat.none": "aucun changement",
+  "compat.editorial": "rédactionnelle",
+  "compat.additive": "ajouts seulement",
+  "compat.breaking": "rupture",
+  "compat.initial": "première livraison",
+  "wb.reviewer": "Révision par",
+  "src.st.acquired": "récupérée",
+  "sources.move_detail": "Le même contenu avait été enregistré depuis un fichier qui n'est plus là. Confirmez le déplacement pour garder l'identifiant de la source.",
+  "orsd.f.consumer": "L'ORSD ne nomme aucun consommateur; chaque cas d'utilisation obligatoire en a besoin.",
+  "orsd.f.no_cq": "ce cas d'utilisation n'a aucune question de compétence.",
+  "errtext.owner_cancelled": "Vous avez annulé la confirmation. Rien n'a été enregistré.",
+  "errtext.file_error": "Un fichier n'a pas pu être lu ou écrit, donc l'opération n'est pas terminée :",
+  "errtext.file_refused": "macOS ou un logiciel de sécurité protège peut-être ce dossier : choisissez-en un autre.",
+  "table.scroll": "Tableau large : utilisez les flèches pour voir la suite"
 }

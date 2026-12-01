@@ -278,6 +278,75 @@ async function smokePublishForm(): Promise<Record<string, any>> {
   return o;
 };
 
+// Nothing may run past its card, and the page must not scroll sideways (BACKLOG 68). main sets the window's width.
+// Parts that scroll by themselves are checked as a whole, and those that really scroll must be reachable with Tab.
+(window as any).smokeWidth = async (width: number): Promise<Record<string, any>> => {
+  const bad: string[] = [], scrolled: string[] = [];
+  if (!(await waitFor(() => window.innerWidth === width, 3000))) return { ok: false, bad: [`the window is ${window.innerWidth} px wide`] };
+  const scrolls = (e: Element): boolean => ["auto", "scroll"].includes(getComputedStyle(e).overflowX);
+  const look = async (where: string): Promise<void> => {
+    await sleep(60); // the tables' observer answers after the layout
+    const page = document.documentElement;
+    if (page.scrollWidth > page.clientWidth) bad.push(`${where}: the page is ${page.scrollWidth} px wide`);
+    for (const c of Array.from(document.querySelectorAll("#screen .card"))) {
+      const edge = c.getBoundingClientRect().right;
+      for (const e of Array.from(c.querySelectorAll("*"))) {
+        let inside = e.parentElement!;
+        while (inside !== c && !scrolls(inside)) inside = inside.parentElement!;
+        if (inside !== c || e.closest("svg, .sr-only")) continue;
+        const over = Math.round(e.getBoundingClientRect().right - edge);
+        if (over > 0) bad.push(`${where}: ${e.tagName.toLowerCase()}${e.id ? "#" + e.id : ""} is ${over} px past "${c.querySelector("h2")?.textContent}"`);
+      }
+      for (const w of Array.from(c.querySelectorAll(".tablewrap"))) {
+        const wide = w.scrollWidth > w.clientWidth;
+        if (wide) scrolled.push(where);
+        if (wide !== (w.getAttribute("tabindex") === "0") || wide !== !!w.getAttribute("aria-label")) bad.push(`${where}: a table ${wide ? "scrolls but cannot be reached" : "does not scroll but takes the focus"}`);
+      }
+    }
+  };
+  const orig = LANG;
+  try {
+    for (const lang of ["en", "fr"] as const) {
+      LANG = lang;
+      for (const s of SCREENS) { await showScreen(s); await look(`${s}/${lang}`); }
+      await showScreen("review");
+      const first = items()[0];
+      if (first) { await loadDetail(first.id); await look(`term/${lang}`); }
+      for (const v of ["tree", "pending", "workbooks"] as const) { await setReviewView(v); await look(`${v}/${lang}`); }
+      await setReviewView("list");
+    }
+  } finally { LANG = orig; rv.view = "list"; await showScreen("overview"); }
+  return { ok: !bad.length, width, bad: bad.slice(0, 20), found: bad.length, scrolled: [...new Set(scrolled)] };
+};
+
+// The texts of BACKLOG 69, in French, through the functions that the screens use. `english` stands for the engine's text.
+(window as any).smokeWords = async (): Promise<Record<string, any>> => {
+  const failed: string[] = [], lang = LANG, english = "ENGLISH TEXT";
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const shown = (e: any): string => { setError({ message: english, ...e }); return $("error-box").textContent ?? ""; };
+  try {
+    LANG = "fr"; await showScreen("overview");
+    const cancelled = shown({ error: "owner_cancelled" });
+    check("a cancelled confirmation", cancelled.includes("Vous avez annulé la confirmation") && !cancelled.includes(english));
+    const file = shown({ error: "file_error", details: { files: ["/x/b.zip"], reason: "Operation not permitted", refused: true } });
+    check("a file error, with the file, the reason and what to do", ["/x/b.zip", "Operation not permitted", t("errtext.file_refused")].every((x) => file.includes(x)) && !file.includes(english));
+    check("no advice about the folder for another reason", !shown({ error: "file_error", details: { files: ["/x"], reason: "No space", refused: false } }).includes(t("errtext.file_refused")));
+    check("control: any other error keeps its text", shown({ error: "conflict" }).includes(english) && shown({ error: "file_error", details: { reason: "x" } }).includes(english));
+    setError(null);
+    check("findings", findingText({ id: "ORSD-F-CONSUMER", message: english }) === t("orsd.f.consumer") && findingText({ id: "ORSD-F-UC-001-CQ", message: english }) === `UC-001 : ${t("orsd.f.no_cq")}`);
+    check("control: another finding keeps its text", findingText({ id: "X", message: english }) === english && findingText({ item: "R-001", consequence: english }) === english);
+    check("a possible move", !srcDetail({ status: "possible-move", detail: english, previous_name: "a.md" }).includes(english) && srcDetail({ status: "possible-move", previous_name: "a.md" }).includes("(a.md)"));
+    check("control: another detail keeps its text", srcDetail({ status: "inaccessible", detail: english }) === english);
+    check("values", ["none", "editorial", "additive", "breaking"].every((c) => has("compat." + c)) && tv("compat.", "breaking") === "rupture" && tv("src.st.", "acquired") === "récupérée" && t("wb.reviewer") !== t("review.reviewer"));
+    await showScreen("settings");
+    const commands = Array.from(document.querySelectorAll("#screen code")).map((c) => c.textContent ?? "");
+    check("the command for a key is one that this app has", provData.command.length > 0 && !String(provData.command).includes(".venv") && commands.every((c) => c.startsWith(`${provData.command} secrets set `)));
+  } catch (e) { failed.push(String(e)); }
+  LANG = lang; setError(null);
+  await showScreen("overview");
+  return { failed, ok: failed.length === 0 };
+};
+
 // Accessibility pass (smoke only): main injects axe-core into this page, then calls this. Every screen in EN and FR,
 // the review views, the dialogs that need no native dialog, plus two checks axe does not make (focus style, html[lang]).
 (window as any).smokeA11y = async (emptyProject = false): Promise<Record<string, any>> => {

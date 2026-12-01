@@ -101,6 +101,8 @@ function itemLine(group: string, it: any): HTMLElement {
   return el("li", {}, bits.filter((x) => x !== undefined && x !== "").join(" · "));
 }
 
+const srcDetail = (r: any): string => r.status === "possible-move" ? `${t("sources.move_detail")}${r.previous_name ? ` (${r.previous_name})` : ""}` : String(r.detail);
+
 function regResultCard(): HTMLElement | null {
   const r = regLast;
   if (!r) return null;
@@ -108,14 +110,14 @@ function regResultCard(): HTMLElement | null {
   if (r.files) {
     c.append(el("p", {}, `${t("sources.folder")}: ${r.root}`),
       el("p", {}, Object.entries(r.summary ?? {}).map(([k, v]) => `${tv("src.st.", k)}: ${v}`).join(" · ")),
-      table(["sources.file", "src.status"], r.files.map((f: any) => [f.file, `${tv("src.st.", f.status)}${f.detail ? " — " + f.detail : ""}`])));
+      table(["sources.file", "src.status"], r.files.map((f: any) => [f.file, `${tv("src.st.", f.status)}${f.detail ? " — " + srcDetail(f) : ""}`])));
     const moves = r.files.filter((f: any) => f.status === "possible-move");
     if (moves.length) c.append(el("p", { class: "warn" }, t("sources.folder_moves")));
     return c;
   }
   c.append(el("p", {}, `${r.source ?? ""} · `, pill(r.status === "possible-move" ? "in_review" : "approved", tv("src.st.", r.status)),
     r.normalization ? el("span", { class: "muted" }, ` · ${r.normalization}`) : null));
-  if (r.detail) c.append(el("p", { class: r.status === "possible-move" ? "warn" : "muted" }, String(r.detail)));
+  if (r.detail) c.append(el("p", { class: r.status === "possible-move" ? "warn" : "muted" }, srcDetail(r)));
   if (r.status === "possible-move") {
     c.append(btn("btn.confirm_move", () => { void doConfirmMove(r.source); }, { id: "btn-confirm-move", primary: true, suffix: " " + r.source }));
   }
@@ -271,7 +273,7 @@ function providersCard(): HTMLElement {
         el("label", { class: "field" }, el("span", { class: "flabel" }, t("prov.base_url")), base)),
       p.needs_key ? (p.key_present
         ? el("p", { class: "ok" }, t("prov.key_present"))
-        : el("p", { class: "warn" }, `${t("prov.key_missing")} `, el("code", {}, `.venv/bin/obai secrets set ${secret ?? p.id}`))) : el("p", { class: "muted" }, t("prov.no_key")),
+        : el("p", { class: "warn" }, `${t("prov.key_missing")} `, el("code", {}, `${provData.command} secrets set ${secret ?? p.id}`))) : el("p", { class: "muted" }, t("prov.no_key")),
       el("div", { class: "actions" }, btn("btn.save", () => { void saveProvider(p.id); }, { id: "btn-save-" + p.id }), btn("btn.probe", () => { void probeProvider(p.id); }, { ghost: true, id: "btn-probe-" + p.id })),
       pr ? probeView(pr) : null));
   }

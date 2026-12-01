@@ -15,6 +15,7 @@ archives, and writes into an empty folder.
 from __future__ import annotations
 
 import difflib
+import errno
 import io
 import json
 import zipfile
@@ -136,11 +137,32 @@ class OpsMixin:
             z.writestr(zipfile.ZipInfo("manifest.json", date_time=(2000, 1, 1, 0, 0, 0)),
                        json.dumps(manifest, indent=2, sort_keys=True))
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(out.name + ".tmp")
-        tmp.write_bytes(bio.getvalue())
-        tmp.replace(out)
+        self._write_backup(out, bio.getvalue())
         return {"backup": str(out), "files": len(files), "private_skipped": len(skipped),
                 "sha256": sha256_bytes(out.read_bytes()), "project_revision": manifest["project_revision"]}
+
+    @staticmethod
+    def _write_backup(out: Path, data: bytes) -> None:
+        """Through a second file beside it, so that a failure never damages an earlier backup. That second file can be
+        refused (BACKLOG 70: seen once, cause unknown), and the user chose only `out`: a new `out` is then written
+        directly. An existing one never is."""
+        tmp = out.with_name(out.name + ".tmp")
+        try:
+            tmp.write_bytes(data)
+        except PermissionError:
+            if out.exists() or out.is_symlink():
+                raise
+            f = open(out, "xb")  # fails if the file appeared meanwhile
+            try:
+                with f:
+                    f.write(data)
+                if out.read_bytes() != data:
+                    raise OSError(errno.EIO, "The backup could not be read back correctly", str(out))
+            except BaseException:
+                out.unlink(missing_ok=True)  # only the file created just above
+                raise
+            return
+        tmp.replace(out)
 
     @staticmethod
     def restore(zip_path: str, dest: str) -> dict:

@@ -85,6 +85,12 @@ dl.facts dd { margin: 0; font-family: var(--mono); font-size: 13px; }
 table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 14px; }
 th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--ink-soft); border-bottom: 2px solid var(--ink); padding: 4px 8px; }
 td { padding: 4px 8px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+/* a table that is wider than its card scrolls inside it (BACKLOG 68; tableFocus in core.ts) */
+.tablewrap { overflow-x: auto; max-width: 100%; min-width: 0; margin: 8px 0 12px; }
+.tablewrap > table { margin: 0; }
+.tablewrap:focus-visible { outline: 3px solid var(--amber); outline-offset: 1px; }
+.card p, .card li, .card h3 { overflow-wrap: anywhere; } /* long paths and addresses; not in a table, whose columns would become too narrow */
+td p, td li { overflow-wrap: normal; }
 td.mono { font-family: var(--mono); font-size: 12px; }
 .ok { color: var(--green); font-weight: 700; }
 .bad { color: var(--red); font-weight: 700; }
@@ -204,7 +210,7 @@ ul.tree summary { cursor: pointer; font-weight: 600; }
 tr.focusrow td { background: #fbe9c9; }
 .focusnote { background: #fbe9c9; border-left: 4px solid var(--amber); padding: 4px 10px; }
 @media (max-width: 760px) {
-  .layout { flex-direction: column; }
+  .layout { flex-direction: column; align-items: stretch; } /* or a wide part makes the page wider than the window */
   .nav { position: static; max-height: none; overflow: visible; width: 100%; flex-direction: row; flex-wrap: wrap; padding: 8px 12px 0; }
   main { padding: 12px; }
   .bicols { grid-template-columns: 1fr; }

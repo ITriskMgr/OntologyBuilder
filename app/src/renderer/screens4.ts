@@ -83,7 +83,7 @@ let releasesData: any[] = [];
 screenLoaders.publish = async () => {
   releasesData = proj ? ((await call("GET", "/api/releases")) ?? []) : [];
 };
-const changeText = (c: any): string => (typeof c === "string" ? c : `${c.class ?? ""} ${c.change ?? ""} ${c.term ?? ""}${c.property ? " " + c.property : ""}`.trim());
+const changeText = (c: any): string => (typeof c === "string" ? c : `${tv("compat.", c.class)} ${c.change ?? ""} ${c.term ?? ""}${c.property ? " " + c.property : ""}`.trim());
 screenRenderers.publish = () => {
   const main = $("screen");
   main.append(pipelineCard());
@@ -96,7 +96,7 @@ screenRenderers.publish = () => {
     const q = Object.entries(r.quality ?? {});
     rc.append(el("div", { class: "subcard" },
       el("h3", {}, `${t("releases.version")} ${r.version}`, "  ", el("span", { class: "muted" }, `${t("releases.parent")}: ${r.parent ?? "—"}`)),
-      el("p", {}, `${t("releases.compat")}: `, el("b", {}, String(comp.classification ?? "—")), ` (${comp.changes ?? (r.changes ?? []).length} ${t("releases.changes")})`),
+      el("p", {}, `${t("releases.compat")}: `, el("b", {}, tv("compat.", comp.classification ?? "—")), ` (${comp.changes ?? (r.changes ?? []).length} ${t("releases.changes")})`),
       (r.changes ?? []).length ? el("ul", { class: "findings" }, ...r.changes.map((c: any) => el("li", {}, changeText(c)))) : null,
       el("p", {}, `${t("releases.quality")}: `, ...q.map(([k, v]) => el("span", { class: "chip " + (v === "pass" ? "ok" : v === "not_applicable" ? "muted" : "bad") }, `${k}: ${v}`))),
       el("p", {}, `${t("releases.approvals")}: ${(a.authorities ?? []).join(", ") || "—"} · ${t("releases.signed")}: ${a.signed ?? 0} · ${t("releases.terms")}: ${a.approved_terms ?? "—"}`),

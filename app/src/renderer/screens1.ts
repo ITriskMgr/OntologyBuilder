@@ -59,7 +59,7 @@ function pipelineCard(): HTMLElement {
   if (pipelineJob) {
     pl.append(el("div", { class: "steps" }, ...pipelineJob.steps.map((s: any) => el("span", { class: "step " + s.status }, `${s.name}: ${s.status}`))));
     if (pipelineJob.error) {
-      pl.append(el("p", { class: "bad" }, `${pipelineJob.error.error} — ${pipelineJob.error.message}`));
+      pl.append(el("p", { class: "bad" }, `${pipelineJob.error.error} — ${errorText(pipelineJob.error)}`));
       // where to put it right, from the cause that the engine gives, never from the code or the text (BACKLOG 101)
       const cause = pipelineJob.error.details ?? {};
       if (cause.metadata) pl.append(btn("btn.goto_metadata", () => goTo("publish", "pub-metadata", "pub-licence"), { id: "btn-goto-metadata", ghost: true }));
@@ -144,7 +144,7 @@ screenRenderers.overview = () => {
   if (proj) {
     const counts = Object.entries(proj.proposals ?? {}).map(([k, v]) => `${k}: ${v}`).join(", ") || t("progress.none");
     const cq = (proj.cq_coverage ?? []).map((c: any) => `${c.cq}${c.accepted === false ? " (" + t("cq.draft_only") + ")" : ""} ${c.source_coverage}`).join("; ") || t("progress.none");
-    const orsd = Array.isArray(proj.orsd_findings) && proj.orsd_findings.length ? proj.orsd_findings.map((f: any) => f.message ?? JSON.stringify(f)).join("; ") : t("progress.none");
+    const orsd = Array.isArray(proj.orsd_findings) && proj.orsd_findings.length ? proj.orsd_findings.map((f: any) => findingText(f) || JSON.stringify(f)).join("; ") : t("progress.none");
     p.append(el("ul", { class: "checklist" }, ...proj.steps.map((s: any) => el("li", { class: s.done ? "done" : "" }, tv("step.", s.step)))),
       el("dl", { class: "facts" },
         el("dt", {}, t("progress.revision")), el("dd", {}, String(proj.revision)),

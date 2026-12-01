@@ -118,6 +118,9 @@ async function engineCall(method: string, p: string, body?: unknown): Promise<an
 
 // ---------------------------------------------------------------- allowlist
 
+// For texts only: app.name comes from package.json and decides the folder of the settings (userData). Never change it.
+const APP_NAME = "OntologyBuilder AI";
+
 const GET_EXACT = new Set([
   "/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key",
   "/api/orsd", "/api/cqs", "/api/trace", "/api/quality", "/api/releases", "/api/imports",
@@ -1052,10 +1055,19 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.agent_gone = await js("window.smokeSharedWith('agent', false)");
   const roles = (items: Electron.MenuItem[]): string[] => items.flatMap((i) => [String(i.role ?? "").toLowerCase(), ...(i.submenu ? roles(i.submenu.items) : [])]);
   const menu = roles(Menu.getApplicationMenu()?.items ?? []);
+  const labels = (items: Electron.MenuItem[]): string[] => items.flatMap((i) => [String(i.label), ...(i.submenu ? labels(i.submenu.items) : [])]);
+  const shown = labels(Menu.getApplicationMenu()?.items ?? []);
+  o.menu_names = ["About", "Hide", "Quit"].every((x) => shown.includes(`${x} ${APP_NAME}`)) && !shown.some((x) => x.includes(app.name));
+  o.settings_folder_kept = app.name === "ontologybuilder-ai-shell"; // the folder of the settings has this name
   o.menu_has_no_reload = !menu.includes("reload") && !menu.includes("forcereload") && menu.includes("copy") && menu.includes("quit");
 
   // the New project form fits: at the default window size and in a smaller window (a project is open)
   const [w, h] = win!.getContentSize();
+  for (const width of [w, 868, 661]) { // BACKLOG 68: the default window, and the two widths where it was seen
+    win!.setContentSize(width, h);
+    o[`width_${width === w ? "default" : width}`] = await js(`window.smokeWidth(${width})`);
+  }
+  win!.setContentSize(w, h);
   o.form_default = await js(`window.smokeFormFits("project", ${h})`);
   o.term_form_default = await js(`window.smokeFormFits("term", ${h})`);
   o.evidence_form_default = await js(`window.smokeFormFits("evidence", ${h})`);
@@ -1084,6 +1096,7 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.authority_signs_nothing = signaturesAsked === askedBefore;
   o.late = await js("window.smokeLate()");
   o.late_signs_nothing = signaturesAsked === askedBefore;
+  o.words = await js("window.smokeWords()");
 
   // the language: nothing above saved it; then each choice is saved, and is there after a plain reload (which reads
   // the file again, as a new start does)
@@ -1237,8 +1250,11 @@ app.whenReady().then(async () => {
 
   // The standard menu, without Reload and Force Reload: they would skip the warning about work in progress (BACKLOG 84)
   // and the question asked before unsaved work is lost. The page has its own Refresh button.
+  app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: readVersion() });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: "appMenu" }, { role: "fileMenu" }, { role: "editMenu" },
+    { label: APP_NAME, submenu: [{ role: "about", label: `About ${APP_NAME}` }, { type: "separator" }, { role: "services" }, { type: "separator" },
+      { role: "hide", label: `Hide ${APP_NAME}` }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: `Quit ${APP_NAME}` }] },
+    { role: "fileMenu" }, { role: "editMenu" },
     { label: "View", submenu: [{ role: "toggleDevTools" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" },
       { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },

@@ -17,7 +17,7 @@ class ObaiError(Exception):
 
     code is one of: policy_denied, schema_validation, stale_revision,
     unsupported_construct, missing_dependency, unavailable_provider,
-    not_found, conflict, invalid_request, leak_detected.
+    not_found, conflict, invalid_request, leak_detected, file_error.
     """
 
     def __init__(self, code: str, message: str, details: Any = None):
@@ -124,3 +124,23 @@ def check_id(value, what: str) -> str:
     if not isinstance(value, str) or not _ID.fullmatch(value):
         raise ObaiError("schema_validation", f"{what} must match [A-Za-z0-9][A-Za-z0-9_-]{{0,39}}: {value!r}")
     return value
+
+
+def obai_command() -> str:
+    """How to run this engine in a terminal: the packaged app has no `obai` command, only its own engine program."""
+    import shlex
+    import sys
+    return shlex.quote(sys.executable) if getattr(sys, "frozen", False) else "obai"
+
+
+def file_error(e: OSError) -> ObaiError:
+    """An error from the system as an ordinary error, so that the user sees the file and the reason (BACKLOG 70)."""
+    reason = e.strerror or type(e).__name__
+    names = [str(f) for f in (e.filename, e.filename2) if f is not None]
+    if not names:  # not about a file, for example the network
+        return ObaiError("file_error", f"the system refused the operation ({reason}); it was not finished",
+                         {"reason": reason})
+    advice = ("; macOS or a security program may protect this folder: choose another one"
+              if isinstance(e, PermissionError) else "")
+    return ObaiError("file_error", f"{' → '.join(names)}: {reason}; the operation was not finished{advice}",
+                     {"files": names, "reason": reason, "refused": isinstance(e, PermissionError)})
