@@ -16,6 +16,8 @@ mkdir -p "$APP_DIR" "$W"
 js() { /usr/bin/osascript -l JavaScript -e 'function run(a){return JSON.stringify(a[0])}' "$1"; }
 say() { printf '{"step":"%s","ok":%s,"detail":%s}\n' "$1" "$2" "$(js "${3:-}")"; }
 tf() { [[ "$1" == 0 ]] && echo true || echo false; }
+# a JSON file's own result, true or false: not the ok of one of its parts (BACKLOG 96). Empty if the file is not complete
+own_ok() { local r; r="$(/usr/bin/plutil -extract ok raw -o - "$1" 2>/dev/null)" || return 0; case "$r" in true|false) printf %s "$r";; esac; }
 
 say machine true "macOS $(sw_vers -productVersion) $(uname -m), $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
 if /usr/libexec/java_home >/dev/null 2>&1; then say no-system-java false "$(/usr/libexec/java_home)"; else say no-system-java true "no Java installed"; fi
@@ -70,12 +72,12 @@ launch() {
   [[ -f "$SMOKE_OUT" ]] && rm -f "${SMOKE_OUT:?}"
   if [[ $GK == 1 ]]; then  # someone clicks Open in the VM window; never wait for ever
     /usr/bin/open -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
-    for _ in $(seq 1 150); do [[ -s "$SMOKE_OUT" ]] && break; sleep 2; done
+    for _ in $(seq 1 150); do [[ -n "$(own_ok "$SMOKE_OUT")" ]] && break; sleep 2; done  # complete, not only started
     [[ -s "$SMOKE_OUT" ]] || echo "no result in 5 min: macOS may be waiting for someone to click Open" >> "$W/open.err"
   else
     /usr/bin/open -W -n --env OBAI_SMOKE=1 --env "OBAI_SMOKE_OUT=$SMOKE_OUT" "$APP" 2>"$W/open.err"; rc=$?
   fi
-  if [[ -f "$SMOKE_OUT" ]] && grep -q '"ok": true' "$SMOKE_OUT"; then
+  if [[ "$(own_ok "$SMOKE_OUT")" == true ]]; then
     say app-launch true "first launch and screen smoke in the GUI session in $(( $(date +%s) - t0 )) s"
   else
     say app-launch false "open rc=$rc $(cat "$W/open.err" 2>/dev/null) $(head -c 600 "$SMOKE_OUT" 2>/dev/null)"
@@ -102,7 +104,7 @@ for lang in en fr; do
 done
 say docs-open "$([[ $ok == 2 ]] && echo true || echo false)" "EN and FR documentation rendered by the system WebKit (Quick Look): $ok of 2"
 "$ENG" --project "$W/demo-project" --json check > "$W/check.json" 2>&1
-if grep -q '"QA-REASON-01"' "$W/check.json" && ! grep -q '"not_run"' "$W/check.json" && grep -q '"ok": true' "$W/check.json"; then
+if grep -q '"QA-REASON-01"' "$W/check.json" && ! grep -q '"not_run"' "$W/check.json" && [[ "$(own_ok "$W/check.json")" == true ]]; then
   say reasoner-checks true "HermiT, ELK, DL profile, SHACL and CQs ran on the bundled Java"
 else
   say reasoner-checks false "$(head -c 900 "$W/check.json")"

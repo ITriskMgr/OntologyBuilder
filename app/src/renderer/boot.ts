@@ -6,6 +6,8 @@ async function waitFor(cond: () => boolean, ms = 3000): Promise<boolean> {
   while (Date.now() < end) { if (cond()) return true; await sleep(50); }
   return cond();
 }
+// A closed window stays in the page until its `close` event: only an open one counts (BACKLOG 88 and 97).
+const windowOpen = (id: string): boolean => !!document.querySelector(`dialog#${id}[open]`);
 const press = (key: string): void => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); };
 
 // Review workflow (increment D): inbox paging and filter, a note, keyboard, graph, tree, workbooks, backup/restore, conflict banner
@@ -387,7 +389,7 @@ const FIT_FORMS: Record<string, FitForm> = {
     open: async () => {
       termDraft = emptyTerm();
       await showScreen("review"); document.getElementById("btn-add-term")?.click();
-      await waitFor(() => !!document.getElementById("dlg-add-term"));
+      await waitFor(() => windowOpen("dlg-add-term"));
     } },
   evidence: { id: "dlg-add-evidence", ok: "btn-do-add-evidence", error: "add-evidence-error", first: "#term-source", message: () => t("addev.none"),
     open: async () => {
@@ -556,13 +558,16 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
 (window as any).smokeAddTerm = async (): Promise<Record<string, any>> => {
   const failed: string[] = [];
   const out: Record<string, any> = {};
-  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  // a failure also says which windows were there, and the form's error (a wrong window, or no answer yet?)
+  const check = (what: string, ok: boolean): void => { if (!ok) { failed.push(what); (out.seen ??= {})[what] = {
+    windows: Array.from(document.querySelectorAll("dialog.app-dialog")).map((d: any) => `${d.id} ${d.open ? "open" : "closed"}`), error: error() }; } };
   const $$ = (id: string): any => document.getElementById(id);
   const pickValue = (id: string, value: string): void => { const s = $$(id); if (!s) { failed.push(`no ${id}`); return; } s.value = value; s.dispatchEvent(new Event("change")); };
   const field = (label: string): any => document.querySelector(`#dlg-add-term [aria-label="${label}"]`);
   const error = (): string => $$("add-term-error")?.textContent ?? "";
   const add = (): void => $$("btn-do-add-term")?.click();
-  const open = async (): Promise<void> => { $$("btn-add-term")?.click(); check("the form opens", await waitFor(() => !!$$("dlg-add-term"))); };
+  const open = async (): Promise<void> => { $$("btn-add-term")?.click(); check("the form opens", await waitFor(() => windowOpen("dlg-add-term"))); };
+  const close = async (): Promise<void> => { $$("dlg-add-term-close")?.click(); check("the closed form has gone", await waitFor(() => !$$("dlg-add-term"))); };
   const options = (id: string): string[] => Array.from($$(id)?.options ?? []).map((o: any) => o.value).filter(Boolean);
   const lang = LANG;
   try {
@@ -615,7 +620,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
 
     add();
     check("the engine's refusal is shown in the form", await waitFor(() => error().startsWith("schema_validation")) && !!$$("dlg-add-term"));
-    $$("dlg-add-term-close")?.click();
+    await close();
     check("closing adds nothing", (await states()).length === before.length);
     await open();
     check("the text is kept", field(t("addterm.name"))?.value === "not a name" && $$("term-kind")?.value === "object_property" && $$("term-range")?.value === to
@@ -637,7 +642,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
     termDraft.evidence = [{ source: "SRC-001", block: last?.evidence?.[0]?.anchor?.locator?.block, relation: "supports" }];
     add();
     check("a name in use is refused", await waitFor(() => error().startsWith("conflict")));
-    $$("dlg-add-term-close")?.click();
+    await close();
     for (const bad of ["/api/sources/SRC-001/passages", "/api/sources/SRC-001/passages?offset=0&limit=10&q=&x=1", "/api/sources/../passages?offset=0&limit=10&q=",
       "/api/sources/SRC-001/passages?offset=0&limit=999&q="]) {
       check(`not forwarded: ${bad}`, (await window.obai.api("GET", bad)).error === "path_not_allowed");
@@ -726,7 +731,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
     check("the page shows the term, and the focus is in the field to complete", atTop("detail") && inView($$("edit-label-fr")) && focused() === "edit-label-fr");
     setInput($$("edit-label-fr"), "Fumée incomplète"); // typed, and not saved yet
     $$("btn-add-evidence")?.click();
-    check("the evidence form opens", await waitFor(() => !!$$("dlg-add-evidence") && !!$$("term-source")));
+    check("the evidence form opens", await waitFor(() => windowOpen("dlg-add-evidence") && !!$$("term-source")));
     $$("btn-do-add-evidence")?.click();
     check("a passage is needed", ($$("add-evidence-error")?.textContent ?? "") === t("addev.none"));
     const sel = $$("term-source"); sel.value = "SRC-001"; sel.dispatchEvent(new Event("change"));
@@ -749,7 +754,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
     await refresh(); await toEnd();
     check("control: two problems are back", listed().sort().join() === [`${d}:missing:evidence`, `${d}:not_approved:parent`].sort().join() && inView(fix(d, "addev.open")));
     fix(d, "addev.open")?.click();
-    check("the form opens from the list", await waitFor(() => !!$$("dlg-add-evidence") && !!$$("term-source")));
+    check("the form opens from the list", await waitFor(() => windowOpen("dlg-add-evidence") && !!$$("term-source")));
     const from = $$("term-source"); from.value = "SRC-001"; from.dispatchEvent(new Event("change"));
     await waitFor(() => document.querySelectorAll("#term-passages [data-block]").length > 1);
     (document.querySelector("#term-passages [data-block]") as HTMLElement | null)?.click();
@@ -803,7 +808,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
   const rejects = async (what: string, start: () => void, pid: string): Promise<void> => {
     check(`control: no window yet, ${what}`, !$$("dlg-reject"));
     start();
-    await waitFor(() => !!$$("dlg-reject"));
+    await waitFor(() => windowOpen("dlg-reject"));
     const listed = Array.from(document.querySelectorAll("#dlg-reject li")).map((x) => (x.textContent ?? "").split(" ")[0]);
     check(`Reject, ${what}`, listed.join() === pid);
     await close("dlg-reject");
@@ -879,7 +884,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
       tick(c);
       check("control: the cursor and the ticked row are on other terms", curItem()?.id === b && [...rv.sel].join() === c && rv.detail?.id === a);
       $$("btn-reject")?.click();
-      await waitFor(() => !!$$("dlg-reject"));
+      await waitFor(() => windowOpen("dlg-reject"));
       setInput($$("reject-reason"), "smoke: the term shown");
       $$("btn-do-reject")?.click();
       check("the rejection is signed", await waitFor(() => !$$("dlg-reject") && text("detail").includes(tv("pstatus.", "rejected")), 8000));
@@ -896,7 +901,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
       const deprecates = async (what: string): Promise<void> => {
         check(`control: Deprecate, ${what}`, curItem()?.id !== x.id && rv.detail?.id === x.id && $$("btn-deprecate")?.disabled === false);
         $$("btn-deprecate")?.click();
-        await waitFor(() => !!$$("dlg-deprecate"));
+        await waitFor(() => windowOpen("dlg-deprecate"));
         check(`Deprecate, ${what}`, Array.from(document.querySelectorAll("#dlg-deprecate p")).some((p) => p.textContent === `${x.term_id} · ${x.name}`));
       };
       await deprecates("cursor on another term"); await close("dlg-deprecate");
@@ -1024,7 +1029,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
     for (const start of [() => press("r"), ...(signer ? [() => $$("btn-reject-top")?.click()] : [])]) {
       check(`control: no window yet, ${what}`, !$$("dlg-reject"));
       start();
-      check(`the window opens, ${what}`, await waitFor(() => !!$$("dlg-reject")));
+      check(`the window opens, ${what}`, await waitFor(() => windowOpen("dlg-reject")));
       check(`Reject, ${what}`, Array.from(document.querySelectorAll("#dlg-reject li")).map((x) => (x.textContent ?? "").split(" ")[0]).join() === pid);
       await closes("dlg-reject");
     }
@@ -1104,7 +1109,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
 (window as any).smokeWarnings = async (): Promise<Record<string, any>> => {
   const failed: string[] = [];
   const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
-  const shown = (id: string): boolean => !!document.querySelector(`dialog#${id}[open]`);
+  const shown = windowOpen;
   const click = (id: string): void => { document.getElementById(id)?.click(); };
   // a button that asks first: the safe button has the focus, and closing does nothing
   const asks = async (button: string, dlg: string, text: string): Promise<void> => {
@@ -1266,10 +1271,10 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
 };
 (window as any).smokeCancelLeave = async (): Promise<boolean> => {
   document.getElementById("btn-open")?.click();
-  const asked = !!document.getElementById("dlg-leave");
+  const asked = windowOpen("dlg-leave");
   document.getElementById("dlg-leave-close")?.click();
   await sleep(500);
-  return asked && !document.getElementById("dlg-leave");
+  return asked && (await waitFor(() => !document.getElementById("dlg-leave")));
 };
 (window as any).smokeSameProject = async (text: string): Promise<boolean> => {
   await showScreen("requirements");

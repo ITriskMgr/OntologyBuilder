@@ -21,6 +21,7 @@ MODE="${1:-}"
 [[ -z "$MODE" || "$MODE" == "--gatekeeper" ]] || { echo "usage: scripts/vm-install-test.sh [--gatekeeper]" >&2; exit 2; }
 [[ -f "$ZIP" ]] || { echo "build the release first: scripts/package-app.sh" >&2; exit 1; }
 OUT="$ROOT/workspace/vm-test"; mkdir -p "$OUT"
+STARTED="$(date +%s)"  # the verdict refuses a report from an earlier run
 SHARE="$ROOT/build/vm-share"; mkdir -p "$SHARE"
 find "$SHARE" -mindepth 1 -maxdepth 1 -type f -delete
 cp "$ZIP" scripts/demo.sh scripts/vm/guest-journey.sh "$SHARE/"
@@ -73,16 +74,8 @@ ssh "${SSHO[@]}" -i "$KEY" "admin@$IP" 'bash "/Volumes/My Shared Files/share/gue
 for f in doctor.json journey.log check.json smoke.json publish-verify.json index-en.html.png index-fr.html.png; do
   scp "${SSHO[@]}" -i "$KEY" -q "admin@$IP:obai-fresh/$f" "$OUT/$f" 2>/dev/null || true
 done
-python3 - "$OUT/report.jsonl" "$MODE" "${OBAI_VM_CONTROL_ZIP:-}" <<'PY'
-import json, sys
-rows = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
-bad = [r["step"] for r in rows if not r["ok"]]
-steps = {r["step"] for r in rows if r["ok"]}
-gk = sys.argv[2] == "--gatekeeper"
-need = {"gatekeeper-on", "quarantined", "gatekeeper", "app-launch"} | ({"control-refused"} if sys.argv[3] else set())
-missing = ({"done"} | (need if gk else set())) - steps
-ok = not bad and not missing
-print("FRESH-MAC TEST", "(Gatekeeper on)" if gk else "(Gatekeeper not tested)",
-      "PASSED" if ok else f"FAILED: {bad or 'incomplete: ' + ', '.join(sorted(missing))}")
-sys.exit(0 if ok else 1)
-PY
+# the steps and each file's own result must be ok (BACKLOG 96)
+CHECK=("$OUT" "$ZIP" "$STARTED")
+if [[ "$MODE" == "--gatekeeper" ]]; then CHECK+=(--gatekeeper); fi
+if [[ "$MODE" == "--gatekeeper" && -n "${OBAI_VM_CONTROL_ZIP:-}" ]]; then CHECK+=(--control); fi
+python3 scripts/vm_verdict.py "${CHECK[@]}"
