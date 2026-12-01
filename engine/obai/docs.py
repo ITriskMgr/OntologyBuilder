@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 from .javarun import run_java
-from .util import ObaiError, sha256_bytes
+from .util import ObaiError, sha256_bytes, unpublishable
 
 META = "publication/metadata.yaml"
 LICENCES = {
@@ -63,6 +63,12 @@ class DocsMixin:
         title = meta.get("title") or {}
         if not title.get("en") or not title.get("fr"):
             raise ObaiError("schema_validation", "the title is needed in English and French")
+        texts = [lic.get("name"), *(c.get(k) for c in creators for k in ("name", "affiliation")), *title.values(),
+                 *(meta.get("description") or {}).values(), *(meta.get("keywords") or [])]
+        char = next((x for x in map(unpublishable, texts) if x), None)
+        if char:
+            raise ObaiError("schema_validation", f"a text contains a character that cannot be published ({char}), often "
+                                                 "an invisible one from pasted text; type it again")
         clean = {"licence": {k: lic[k] for k in ("id", "iri", "name") if lic.get(k)},
                  "creators": [{k: c[k] for k in ("name", "orcid", "affiliation") if c.get(k)} for c in creators],
                  "title": {"en": title["en"], "fr": title["fr"]},
@@ -91,8 +97,14 @@ class DocsMixin:
 
         from . import offline
         g = rdflib.Graph().parse(data=ttl.decode("utf-8"), format="turtle")
+        bad = sorted(f"{s} ({p}): {unpublishable(str(o))}" for s, p, o in g
+                     if isinstance(o, rdflib.Literal) and unpublishable(str(o)))
+        if bad:
+            raise ObaiError("conflict", "some texts contain a character that cannot be published. Type them again, then "
+                                        f"approve them again: {'; '.join(bad[:10])}", bad)
         out = {"core.owl": _rdfxml(g), "core.jsonld": _jsonld(g),
-               "core.nt": "".join(sorted(g.serialize(format="nt").splitlines(keepends=True))).encode("utf-8")}
+               # one triple per "\n" only: splitlines also cuts inside a text, for example at U+0085 or U+2028
+               "core.nt": "".join(sorted(x + "\n" for x in g.serialize(format="nt").split("\n") if x)).encode("utf-8")}
         for name, data in out.items():
             fmt = {"core.owl": "xml", "core.jsonld": "json-ld", "core.nt": "nt"}[name]
             try:
@@ -242,7 +254,7 @@ def _rdfxml(g) -> bytes:
         if isinstance(o, rdflib.Literal):
             attr = f" xml:lang={quoteattr(o.language)}" if o.language else (
                 f" rdf:datatype={quoteattr(str(o.datatype))}" if o.datatype else "")
-            body.append(f"    <{q}{attr}>{escape(str(o))}</{q}>")
+            body.append(f"    <{q}{attr}>{escape(str(o), {chr(13): '&#13;'})}</{q}>")
         else:
             body.append(f"    <{q} rdf:resource={quoteattr(str(o))}/>")
     if cur is not None:

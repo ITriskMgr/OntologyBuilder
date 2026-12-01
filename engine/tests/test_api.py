@@ -102,8 +102,11 @@ def test_signature_is_bound_to_exact_content(tmp_path):
     # a correctly signed but stale view is a conflict
     stale = [dict(m) for m in v["members"]]
     stale[0]["hash"] = "0" * 64
-    r = decide(c, key, "group", "g2", **group_params(c, stale))
-    assert r.status_code == 409 and r.json()["error"] == "conflict"
+    r = c.post("/api/owner/statement", json={"kind": "group", **group_params(c, stale)})  # refused before a signature
+    assert r.status_code == 409 and r.json()["error"] == "conflict" and "P-0001 changed since" in r.json()["message"]
+    r = c.post("/api/owner/decide", json={"kind": "group", **group_params(c, stale), "request_id": "g2",
+                                          "signature": key.sign(st["statement"].encode()), "prev": st["prev"]})
+    assert r.status_code == 409 and r.json()["error"] == "conflict"  # and by itself, whatever is signed
     r = decide(c, key, "group", "g3", **group_params(c))
     assert r.status_code == 200, r.text
     assert [m["id"] for m in r.json()["minted"]] == ["OB_0000001", "OB_0000002", "OB_0000003", "OB_0000004"]

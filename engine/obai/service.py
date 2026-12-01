@@ -28,7 +28,7 @@ from .corpus import CorpusMixin
 from .editing import EditingMixin
 from .runs import RunsMixin
 from .review import ReviewMixin
-from .terms import REFS, TermsMixin, check_wellformed
+from .terms import REFS, TermsMixin, check_languages, check_wellformed
 from .workbooks import WorkbooksMixin
 from .ops import OpsMixin
 from .safeguards import PARTS, SafeguardsMixin
@@ -297,6 +297,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         if payload["kind"] not in ("class", "object_property"):
             raise ObaiError("unsupported_construct", "increment B proposes classes and object properties only")
         check_wellformed(payload, self.proposal_kinds())
+        check_languages(payload)
         if not {"en"} <= set(payload["labels"]):
             raise ObaiError("schema_validation", "labels need at least en")
         evs = self._anchored(evidence)
@@ -338,7 +339,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
     def revise_proposal(self, pid: str, changes: dict, *, by: str = "caller", request_id: str,
                         expected_revision: int | None = None) -> dict:
         """Propose a new revision (any caller may propose; only the owner approves). An empty parent, domain or
-        range removes that link."""
+        range removes that link. None removes the text of one language, or the whole translation."""
         allowed = {"labels", "definitions", "translation", "domain", "range", "parent"}
         if not set(changes) <= allowed:
             raise ObaiError("unsupported_construct", f"increment A can revise only {sorted(allowed)}")
@@ -353,8 +354,14 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             for k, v in changes.items():
                 if k in REFS and v in (None, ""):
                     payload.pop(k, None)
+                elif k == "translation" and v is None:
+                    payload[k] = {}
+                elif isinstance(v, dict):
+                    old = payload.get(k) if isinstance(payload.get(k), dict) else {}
+                    payload[k] = {lang: text for lang, text in {**old, **v}.items() if text is not None}
                 else:
-                    payload[k] = {**payload.get(k, {}), **v} if isinstance(v, dict) else v
+                    payload[k] = v
+            check_languages(changes)
             check_wellformed(payload, self.proposal_kinds(), tuple(changes))  # what is changed now, not older content
             if self._rev_hash(payload, last["evidence"]) == last["hash"]:
                 return {"proposal": pid, "revision": last["revision"], "status": "unchanged"}
@@ -577,7 +584,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             add(s, gov + "approvalEvent", lit(e["id"]))
             add(s, gov + "proposalRevision", lit(f"{t['proposal']}@{t['revision']}"))
             add(s, gov + "introducedIn", lit(t["first_version"]))
-            for lang, st in sorted(pl.get("translation", {}).items()):
+            for lang, st in sorted((pl.get("translation") or {}).items()):
                 add(s, gov + "translationStatus", lit(f"{lang}:{st}"))
             for ev in t["evidence"]:  # logical source IDs only: never paths or passages
                 add(s, gov + "evidenceSource", lit(f"{ev['anchor']['source']}@{ev['anchor']['revision']}"))
@@ -595,7 +602,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         writer = Writer(prefixes)
         ttl = writer.serialize(T, first_subject=onto)
         # Self-check: the canonical text parses back to an isomorphic graph.
-        g1 = rdflib.Graph().parse(data=ttl.decode("utf-8"), format="turtle")
+        try:
+            g1 = rdflib.Graph().parse(data=ttl.decode("utf-8"), format="turtle")
+        except Exception:  # noqa: BLE001 - approved with an older version; what is listed before an approval explains it
+            raise ObaiError("conflict", "the ontology cannot be read back; build stopped" + self._unusable(terms)) from None
         g2 = rdflib.Graph()
         for s, p, o in T:
             g2.add((rdflib.URIRef(s), rdflib.URIRef(p),
@@ -614,6 +624,15 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         return {"ontology": ONTOLOGY_OUT, "graph_digest": sha256_bytes(ttl), "triples": len(T),
                 "approved_terms": len(terms), "pending_excluded": [p["proposal"] for p in pending],
                 "design": f"{design['design']}@{design['revision']}"}
+
+    @staticmethod
+    def _unusable(terms: list[dict]) -> str:
+        """Names the approved terms that no release can contain, and the way out."""
+        from .terms import explain, release_problems
+        found = [f"{t['id']} ({t['proposal']}): {explain(p)}" for t in terms
+                 for p in release_problems(t["payload"], [True], [], {})
+                 if p["code"] in ("character", "language", "translation")]
+        return f": {'; '.join(found[:10])}. Correct these terms, then approve them again" if found else ""
 
     @staticmethod
     def _term_tables(terms: list[dict], iri_of: dict[str, str], deprecated: dict) -> dict[str, bytes]:

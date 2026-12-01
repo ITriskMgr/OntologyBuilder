@@ -17,7 +17,7 @@ class ObaiError(Exception):
 
     code is one of: policy_denied, schema_validation, stale_revision,
     unsupported_construct, missing_dependency, unavailable_provider,
-    not_found, conflict, invalid_request, leak_detected, file_error.
+    not_found, conflict, invalid_request, leak_detected, file_error, internal_error.
     """
 
     def __init__(self, code: str, message: str, details: Any = None):
@@ -58,19 +58,57 @@ def inside(folder: Path, name: Any) -> Path:
     return at
 
 
+def utf8(text: str) -> bytes:
+    """Text as it is saved. Half of a character outside the basic plane (half an emoji, for example after a text was
+    cut) cannot be: YAML would write it as an escape that its reader refuses, and the project could not be opened."""
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise ObaiError("schema_validation", f"a text contains half of a character (U+{ord(text[e.start]):04X}), often "
+                                             "because it was cut; type it again. Nothing was saved") from None
+
+
 def canonical_json(obj: Any) -> bytes:
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return utf8(json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
 
 
 def digest(obj: Any) -> str:
     return sha256_bytes(canonical_json(obj))
 
 
+# What XML 1.0 cannot contain, so no release (RDF/XML) can. Pasted text can have some of them: Word's soft line break
+# is U+000B. A lone surrogate cannot be written as UTF-8 either.
+_UNPUBLISHABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def unpublishable(text: Any) -> str | None:
+    """The first character of a text that no release can contain, as U+XXXX (BACKLOG 102)."""
+    m = _UNPUBLISHABLE.search(text) if isinstance(text, str) else None
+    return f"U+{ord(m.group()):04X}" if m else None
+
+
+class _Dumper(yaml.SafeDumper):
+    """A YAML reader turns U+0085 into a newline unless it is escaped, so what was signed or hashed no longer matched
+    (BACKLOG 102). Only texts with this character are written differently."""
+
+
+def _represent_text(dumper, text):
+    utf8(text)  # keys too
+    return dumper.represent_scalar("tag:yaml.org,2002:str", text, style='"' if "\x85" in text else None)
+
+
+_Dumper.add_representer(str, _represent_text)
+
+
 def dump_yaml(obj: Any) -> bytes:
-    return yaml.safe_dump(obj, sort_keys=True, allow_unicode=True, default_flow_style=False).encode("utf-8")
+    return yaml.dump(obj, Dumper=_Dumper, sort_keys=True, allow_unicode=True, default_flow_style=False).encode("utf-8")
 
 
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def parse_yaml(data: bytes) -> Any:
+    return yaml.load(data.decode("utf-8"), Loader=_YAML_LOADER)  # noqa: S506 - a safe loader
 
 
 def load_yaml(path: Path) -> Any:
@@ -79,7 +117,7 @@ def load_yaml(path: Path) -> Any:
 
 
 def pretty_json(obj: Any) -> bytes:
-    return (json.dumps(obj, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    return utf8(json.dumps(obj, sort_keys=True, ensure_ascii=False, indent=2) + "\n")
 
 
 _ESCAPE = re.compile(r'\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(["\\/nrt]))')
@@ -138,9 +176,11 @@ def file_error(e: OSError) -> ObaiError:
     reason = e.strerror or type(e).__name__
     names = [str(f) for f in (e.filename, e.filename2) if f is not None]
     if not names:  # not about a file, for example the network
-        return ObaiError("file_error", f"the system refused the operation ({reason}); it was not finished",
+        return ObaiError("file_error", f"the system refused the operation ({reason}); it may not have finished",
                          {"reason": reason})
-    advice = ("; macOS or a security program may protect this folder: choose another one"
+    advice = (". macOS or a security program may protect this folder: choose another one"
               if isinstance(e, PermissionError) else "")
-    return ObaiError("file_error", f"{' → '.join(names)}: {reason}; the operation was not finished{advice}",
+    # the change itself can already be saved, or be completed later from its journal
+    return ObaiError("file_error", f"{' → '.join(names)}: {reason}. The operation may not have finished: check before "
+                                   f"you try again{advice}",
                      {"files": names, "reason": reason, "refused": isinstance(e, PermissionError)})

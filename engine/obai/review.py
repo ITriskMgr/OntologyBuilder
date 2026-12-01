@@ -15,7 +15,7 @@ import io
 import json
 import re
 
-from .util import ObaiError, check_id, digest
+from .util import ObaiError, check_id, digest, unpublishable
 
 NOTES_DIR = "reviews/notes"
 APPROVALS_TSV = "src/approvals.tsv"
@@ -219,8 +219,39 @@ class ReviewMixin:
             raise ObaiError("conflict", f"the replacement {replacement} is itself deprecated")
         if not (note or "").strip():
             raise ObaiError("schema_validation", "a deprecation needs a note for consumers")
+        if unpublishable(note):  # a signed note can never be changed, and each release contains it
+            raise ObaiError("schema_validation", "the note contains a character that cannot be published "
+                                                 f"({unpublishable(note)}), often an invisible one from pasted text; "
+                                                 "type it again. Nothing was signed or recorded")
+        self._require_releasable(ids[term_id], note)
         return {"term": {"id": term_id, "proposal": ids[term_id]["proposal"]}, "replacement": replacement,
                 "note": note.strip(), "version": self.config()["version"]}
+
+    def _require_releasable(self, row: dict, note: str) -> None:
+        """A deprecation is never undone, its note never changes, and a correction of its term can no longer be
+        approved. So neither may hold what every release refuses (its content, or the leak scan)."""
+        from .terms import explain, release_problems
+        prop = self.store.read_yaml(f"src/proposals/{row['proposal']}.yaml")
+        rev = prop["revisions"][self._state_of(row["proposal"])["approved_revision"] - 1]
+        payload = rev["payload"]
+        problems = release_problems(payload, rev["evidence"], list(self.config().get("languages") or ["en", "fr"]),
+                                    self.proposal_kinds())
+        first = "correct the term and approve it again first. Nothing was signed or recorded"
+        if problems:
+            raise ObaiError("conflict", f"{row['id']} cannot be deprecated, because no release can contain it: "
+                                        f"{'; '.join(map(explain, problems[:10]))}: {first}", {"problems": problems})
+        texts = json.dumps({k: payload.get(k) for k in ("labels", "definitions", "translation")}, ensure_ascii=False)
+        for what, text, then in (("the note", note, "write it without this text. Nothing was signed or recorded"),
+                                 (row["id"], texts, first)):
+            try:
+                self._leak_scan({what: text.encode("utf-8")})
+            except ObaiError as e:
+                if not isinstance(e.details, list):  # the scan could not run: refuse, as a release does
+                    raise
+                found = ", ".join(sorted({str(x["match"]) for x in e.details})[:5])
+                raise ObaiError("leak_detected", f"{what} contains a local path, the address of a registered source or "
+                                                 f"restricted text, which no release can contain ({found}): {then}",
+                                e.details) from None
 
     def _deprecations(self) -> dict[str, dict]:
         return {e["term"]["id"]: e for e in self.valid_events() if e["type"] == "term.deprecate"}

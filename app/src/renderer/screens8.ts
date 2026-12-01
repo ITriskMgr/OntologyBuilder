@@ -290,7 +290,7 @@ async function openImport(): Promise<void> {
 // Rejecting the proposal is always possible.
 function problemList(problems: any[]): HTMLElement {
   const FIELD: Record<string, string> = { name: "addterm.name", evidence: "addterm.evidence", kind: "addterm.kind",
-    parent: "addterm.parent", domain: "addterm.domain", range: "addterm.range" };
+    parent: "addterm.parent", domain: "addterm.domain", range: "addterm.range", content: "problem.content", translation: "problem.translation" };
   const fieldName = (f: string): string => {
     const [what, lang] = f.split(".");
     return lang ? `${t(what === "labels" ? "review.label" : "review.definition")} (${lang.toUpperCase()})` : has(FIELD[f] ?? "") ? t(FIELD[f]) : f;
@@ -305,8 +305,25 @@ function problemList(problems: any[]): HTMLElement {
     setNotice(`${t("problem.link_removed")} ${r.proposal} r${r.revision}`);
     await reopenTerm(p.proposal, true);
   };
+  let repairing = false;
+  const repair = async (p: any, changes: Record<string, unknown>, done: string): Promise<void> => {
+    if (repairing) return; // a double click
+    repairing = true;
+    setError(null);
+    const r = await call("POST", `/api/proposals/${p.proposal}/revise`, { changes, request_id: uid(), expected_revision: rv.data?.revision });
+    if (!r) { repairing = false; return; } // after a success, the list is drawn again
+    setNotice(`${t(done)} ${r.proposal} r${r.revision}`);
+    await reopenTerm(p.proposal, true);
+  };
   const wayOut = (p: any, i: number): HTMLElement | string => {
     const more = { id: "fix-" + i, ghost: true, suffix: ` (${p.proposal})` };
+    // the same content, as a new revision with its own hash
+    if (p.code === "mismatch") return btn("problem.save_again", () => { void repair(p, { labels: {} }, "problem.saved_again"); }, more);
+    if (p.code === "translation") return btn("problem.remove_text", () => { void repair(p, { translation: null }, "problem.text_removed"); }, more);
+    const other = /^(labels|definitions)\.([^]*)$/.exec(p.field); // the form shows only English and French
+    if (other && (p.code === "language" || (p.code === "character" && !["en", "fr"].includes(other[2])))) {
+      return btn("problem.remove_text", () => { void repair(p, { [other[1]]: { [other[2]]: null } }, "problem.text_removed"); }, more);
+    }
     if (p.code === "unreadable") return btn("problem.go_imports", () => goTo("sources", "imports-card"), more); // import the same file again
     if (["not_for_class", "unknown", "wrong_kind", "undeclared", "not_approved"].includes(p.code)) {
       return el("span", { class: "row" }, btn("problem.remove_link", () => { void removeLink(p); }, more),

@@ -1,10 +1,10 @@
 # OntologyBuilder AI: user guide
 
-For the desktop app, version 0.1.90, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
+For the desktop app, version 0.1.91, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
 
 > **Do not use Deprecate… in version 0.1.85 or earlier on a project you want to release.** There, a deprecated term makes the required check QA-SHACL-01 fail, so no new release can be made. A signed deprecation cannot be undone. This is fixed in version 0.1.86. Check the version at the top of the window first, and see [Retire a term](#retire-a-term).
 >
-> **If your app is older than 0.1.90:** where an older version works differently, this guide says so. Before 0.1.87, you must set the next version in the terminal. Before 0.1.90, the app cannot import a vocabulary or change a term's links.
+> **If your app is older than 0.1.91:** where an older version works differently, this guide says so. Before 0.1.87, you must set the next version in the terminal. Before 0.1.90, the app cannot import a vocabulary or change a term's links. Before 0.1.91, type the text of notes, reasons, labels and definitions instead of pasting it: an invisible character in pasted text can block a project after you sign.
 
 **Contents**
 1. [How it works](#1-how-it-works)
@@ -369,7 +369,7 @@ Click the term, then **Add evidence…** Choose the passages and say what each o
 
 1. If another term replaces it, add and approve that term first.
 2. Set the next version now (see [The steps for every update](#the-steps-for-every-update)). The deprecation records the version that is set when you sign it.
-3. In **Build / Review**, click the approved term and click **Deprecate…** Choose a **Replacement (optional)**. Fill in **Note for consumers**: it is published with the term. Then sign.
+3. In **Build / Review**, click the approved term and click **Deprecate…** Choose a **Replacement (optional)**. Fill in **Note for consumers**: it is published with the term and can never be changed. Do not put in it a path on your Mac or the address of a web page that is, or may later be, one of your sources: this can block every later release. Then sign.
 4. Build the project and check it. A check of a build made before the deprecation fails. QA-SHACL-01 must pass: it compares the term's status, note and replacement with what you signed.
 5. Change the questions and scenarios that should use the new term, and accept them again.
 
@@ -534,7 +534,13 @@ Run only a command you understand. `version set` does not create a release. Neve
 | *An imported vocabulary is missing or was changed* | In **Sources**, import the same file again, with the same ID, version and licence. First review any outside change that the app reports. |
 | *the project changed during the release* | Nothing was released. Close other programs and agents that use the project, then build again. |
 | *locked but not in the approved design* | Save a new design revision and approve it ([Import a vocabulary](#import-a-vocabulary)). |
-| **file_error** | The message names the file and the reason. If macOS or a security program refused access, choose another folder. If the disk is full, free some space. Then do the operation again. |
+| **file_error** | The message names the file and the reason. The operation may not have finished, but it may also be saved already: click **Refresh** and check before you try again. If macOS or a security program refused access, choose another folder. If the disk is full, free some space first. |
+| *a character that cannot be published* | Often an invisible character from pasted text. Delete the text and type it again. If the message names a term, correct it, then approve it again. |
+| *This text is in a language that a release cannot use* | Click **Remove this text**. In the terminal, use codes such as `fr` or `fr-CA`, not `fr_CA`. |
+| *… cannot be deprecated, because no release can contain it* | Correct the term, approve it again, then deprecate it. |
+| *the note contains a local path, the address of a registered source or restricted text* | Write the note without this text. No release can contain it, even if the source is *reusable*. |
+| *It does not match what was recorded* | Read the term. Click **Save it again**, check the new revision, then approve it. |
+| **internal_error** | The run or build has ended. Check the project, then try once more. If the error comes back, write down the kind of error that the message gives. |
 | *breaking changes … write a consumer migration note* | Follow [A breaking change](#a-breaking-change), or correct the change if it was a mistake. |
 | *project file(s) changed outside OntologyBuilder* | Find out why, then review the changes. Do not accept changes you do not recognise. |
 | A reasoner check is *inconclusive* or *timed out* | Simplify the model if you can. Or allow more time in the terminal, then build again. |

@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .util import ObaiError, canonical_json, dump_yaml, load_yaml, pretty_json, sha256_bytes
+from .util import ObaiError, canonical_json, dump_yaml, load_yaml, pretty_json, sha256_bytes, utf8
 
 # 2: project_id + owner-key signatures; 3: event hash chain, ORSD/CQ revisions; 4: safeguards.accept events;
 # 5: owner.handover events
@@ -50,7 +50,7 @@ class Transaction:
 
     def write(self, rel: str, data: bytes | str) -> None:
         if isinstance(data, str):
-            data = data.encode("utf-8")
+            data = utf8(data)
         rel = self.store.safe_rel(rel)
         self.files[rel] = data
 
@@ -227,11 +227,12 @@ class ProjectStore:
         if jdir.is_dir() and any(jdir.iterdir()):
             with self._lock(wait=False) as held:
                 if held:
-                    self.recover()
+                    self.recover(opening=True)
 
-    def recover(self) -> list[str]:
+    def recover(self, opening: bool = False) -> list[str]:
         """Finish committed journals, discard uncommitted ones. The caller has the project lock: without it, this
-        could remove or finish a change that is still being written."""
+        could remove or finish a change that is still being written. `opening`: a list of our own files that still
+        cannot be written (a full disk) waits for the next write, and the project can be read meanwhile."""
         self._check_layout()
         done = []
         jdir = self.root / JOURNAL_DIR
@@ -248,19 +249,50 @@ class ProjectStore:
                     raise ObaiError("schema_validation", f"the interrupted change {txn.name} in {self.root} cannot be "
                                                          "read; nothing was changed")
                 files = [self.safe_rel(rel) for rel in files]
+                want = self._journal_hashes(txn)  # {}: written before 0.1.91
+                moved = set()
                 for i, rel in enumerate(files):  # every path was checked before the first file moves
                     staged = txn / "files" / str(i)
                     if staged.exists():
                         dest = self.root / rel
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(staged, dest)
-                # every file of a committed transaction is ours: record it before the journal goes
-                self._remember({rel: (self.root / rel).read_bytes() for rel in files if (self.root / rel).exists()})
+                        moved.add(rel)
+                # Record what is ours before the journal goes. A file that was already in place is ours only if it
+                # still has its hash: otherwise it was edited, or removed, outside since then.
+                ours, differ = {}, {}
+                for rel in files:
+                    p = self.root / rel
+                    data = p.read_bytes() if p.exists() else None
+                    if data is not None and (rel in moved or rel not in want or sha256_bytes(data) == want[rel]):
+                        ours[rel] = data
+                    elif rel in want:
+                        differ[rel] = want[rel]
+                try:
+                    self._remember(ours, differ)
+                except OSError:
+                    if not opening:
+                        raise
+                    done.append(f"{txn.name} is in place; its list waits")
+                    continue
                 done.append(f"rolled forward {txn.name}")
             else:
                 done.append(f"discarded {txn.name}")
             shutil.rmtree(txn, ignore_errors=True)
         return done
+
+    @staticmethod
+    def _journal_hashes(txn: Path) -> dict[str, str]:
+        p = txn / "hashes.json"
+        if not p.exists():
+            return {}
+        try:
+            want = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            want = None
+        if not isinstance(want, dict) or not all(isinstance(v, str) for v in want.values()):
+            raise ObaiError("schema_validation", f"the interrupted change {txn.name} cannot be read; nothing was changed")
+        return want
 
     # ---------- writes ----------
     def mutate(self, command: str, request_id: str, expected_revision: int | None,
@@ -312,6 +344,8 @@ class ProjectStore:
                 fh.write(tx.files[rel])
                 fh.flush()
                 os.fsync(fh.fileno())
+        # what each file must be: `recover` cannot otherwise tell our change from a later outside edit
+        (txn / "hashes.json").write_text(json.dumps({rel: sha256_bytes(tx.files[rel]) for rel in rels}), encoding="utf-8")
         (txn / "manifest.json").write_text(json.dumps(rels), encoding="utf-8")
         # Commit point: once COMMITTED exists the transaction will be rolled forward.
         with open(txn / "COMMITTED", "w") as fh:
@@ -324,8 +358,12 @@ class ProjectStore:
             dest = self.root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(txn / "files" / str(i), dest)
+        try:
+            self._remember({rel: tx.files[rel] for rel in rels})
+        except OSError:
+            return  # The change is saved. Its journal stays, so `recover` finishes the list of our own files, compared
+            #         with the hashes above. Without the list, files added outside would be trusted (BACKLOG 103).
         shutil.rmtree(txn, ignore_errors=True)
-        self._remember({rel: tx.files[rel] for rel in rels})
 
     # ---------- external edits ----------
     def _is_auth(self, rel: str) -> bool:
@@ -446,7 +484,8 @@ class ProjectStore:
             return None
         return data if data is not None and sha256_bytes(data) == tree[rel][2] else None
 
-    def _remember(self, written: dict[str, bytes]) -> None:
+    def _remember(self, written: dict[str, bytes], differ: dict[str, str] | None = None) -> None:
+        """`differ`: the hash of what we wrote, for files that have changed since: they stay outside edits."""
         tree = self._load_tree()
         if tree is None:
             return  # rebuilt, and checked against the request records, before the next write
@@ -454,8 +493,12 @@ class ProjectStore:
         for rel, data in written.items():
             st = (self.root / rel).stat()
             tree[rel] = [st.st_size, st.st_mtime_ns, sha256_bytes(data)]
+        changed = {rel: sha for rel, sha in (differ or {}).items() if self._is_auth(rel)}
+        for rel, sha in changed.items():
+            tree[rel] = [-1, -1, sha]  # never equal to a real size and time, so it is compared by hash
         self._save_tree(tree)
         self._keep(written)
+        self._forget(list(changed))
 
     def external_changes(self) -> list[dict]:
         """Files added, removed or modified outside OntologyBuilder since its last write (content compared

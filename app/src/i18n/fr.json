@@ -851,7 +851,7 @@
   "orsd.f.consumer": "L'ORSD ne nomme aucun consommateur; chaque cas d'utilisation obligatoire en a besoin.",
   "orsd.f.no_cq": "ce cas d'utilisation n'a aucune question de compétence.",
   "errtext.owner_cancelled": "Vous avez annulé la confirmation. Rien n'a été enregistré.",
-  "errtext.file_error": "Un fichier n'a pas pu être lu ou écrit, donc l'opération n'est pas terminée :",
+  "errtext.file_error": "Un fichier n'a pas pu être lu ou écrit :",
   "errtext.file_refused": "macOS ou un logiciel de sécurité protège peut-être ce dossier : choisissez-en un autre.",
   "table.scroll": "Tableau large : utilisez les flèches pour voir la suite",
   "addterm.imported": "Termes des vocabulaires importés",
@@ -881,5 +881,16 @@
   "problem.go_imports": "Aller aux imports",
   "problem.code.unreadable": "Un vocabulaire importé manque ou a été modifié, donc ce lien ne peut pas être vérifié :",
   "import.wait": "Un vocabulaire est encore en cours d'importation. La fenêtre s'ouvrira après la réponse.",
-  "import.repaired": "Le même fichier a été remis en place pour cet import :"
+  "import.repaired": "Le même fichier a été remis en place pour cet import :",
+  "errtext.file_check": "L'opération n'est peut-être pas terminée. Cliquez sur Actualiser et vérifiez avant de recommencer.",
+  "problem.content": "contenu",
+  "problem.save_again": "Enregistrer de nouveau",
+  "problem.saved_again": "Enregistré de nouveau avec le contenu qui est dans le projet, pas encore approuvé. Lisez-le avant d'approuver :",
+  "problem.code.mismatch": "Il ne correspond pas à ce qui a été enregistré, donc une décision à son sujet ne serait pas valide :",
+  "problem.code.character": "Tapez ce texte de nouveau, car il contient un caractère qui ne peut pas être publié (souvent un caractère invisible d'un texte collé) :",
+  "problem.translation": "traduction",
+  "problem.remove_text": "Retirer ce texte",
+  "problem.text_removed": "Texte retiré, pas encore approuvé :",
+  "problem.code.language": "Ce texte est dans une langue qu'une livraison ne peut pas utiliser :",
+  "problem.code.translation": "Cette information ne peut pas être utilisée dans une livraison :"
 }

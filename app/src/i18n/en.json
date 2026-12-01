@@ -851,7 +851,7 @@
   "orsd.f.consumer": "The ORSD names no consumer; every mandatory use case needs one.",
   "orsd.f.no_cq": "this use case has no competency question.",
   "errtext.owner_cancelled": "You cancelled the confirmation. Nothing was recorded.",
-  "errtext.file_error": "A file could not be read or written, so the operation was not finished:",
+  "errtext.file_error": "A file could not be read or written:",
   "errtext.file_refused": "macOS or a security program may protect this folder: choose another one.",
   "table.scroll": "Wide table: use the arrow keys to see the rest",
   "addterm.imported": "Terms of imported vocabularies",
@@ -881,5 +881,16 @@
   "problem.go_imports": "Go to the imports",
   "problem.code.unreadable": "An imported vocabulary is missing or was changed, so this link cannot be checked:",
   "import.wait": "A vocabulary is still being imported. The window opens after the answer.",
-  "import.repaired": "The same file was put back for this import:"
+  "import.repaired": "The same file was put back for this import:",
+  "errtext.file_check": "The operation may not have finished. Click Refresh and check before you try again.",
+  "problem.content": "content",
+  "problem.save_again": "Save it again",
+  "problem.saved_again": "Saved again with the content that is in the project, not approved yet. Read it before you approve:",
+  "problem.code.mismatch": "It does not match what was recorded, so a decision about it would not be valid:",
+  "problem.code.character": "Type this text again, because it contains a character that cannot be published (often an invisible one from pasted text):",
+  "problem.translation": "translation",
+  "problem.remove_text": "Remove this text",
+  "problem.text_removed": "Text removed, not approved yet:",
+  "problem.code.language": "This text is in a language that a release cannot use:",
+  "problem.code.translation": "This information cannot be used in a release:"
 }

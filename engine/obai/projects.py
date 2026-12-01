@@ -79,6 +79,9 @@ def create_project(path: str, *, name, base_iri, owner=None, data_origin=None) -
     owner = _line(owner, "the owner name", 120, "Project owner")
     data_origin = _line(data_origin, "the origin of the data", 300, "not declared")
     base_iri = _line(base_iri, "the base address", 300)
+    if any(x in text for text in (name, owner, data_origin) for x in ("/Users/", str(Path.home()))):
+        raise ObaiError("schema_validation", "the project name, the owner name and the origin of the data are in every "
+                                             "release, so they cannot contain a local path")
     if not BASE_IRI.fullmatch(base_iri):
         raise ObaiError("schema_validation", "the base address must start with http:// or https://, end with / or #, "
                                              "and contain no spaces, quotes or angle brackets")

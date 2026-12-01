@@ -66,7 +66,7 @@ function showMessage(kind: "notice" | "error", text: string): void {
 function errorText(e: any): string {
   if (e.error === "owner_cancelled") return t("errtext.owner_cancelled");
   if (e.error === "file_error" && Array.isArray(e.details?.files)) {
-    return `${t("errtext.file_error")} ${e.details.files.join(" → ")} (${e.details.reason}).${e.details.refused ? " " + t("errtext.file_refused") : ""}`;
+    return `${t("errtext.file_error")} ${e.details.files.join(" → ")} (${e.details.reason}). ${t("errtext.file_check")}${e.details.refused ? " " + t("errtext.file_refused") : ""}`;
   }
   return String(e.message ?? "");
 }

@@ -225,6 +225,16 @@ async function smokePublishForm(): Promise<Record<string, any>> {
   await renderScreen();
   o.version.kept_after_redraw = (document.getElementById("version-input") as HTMLInputElement).value === "1.2";
   o.version.set = await setVersion("7.8.9", () => proj.version === "7.8.9" && $("version-now").textContent!.includes("7.8.9") && lastError === null);
+  // a double click, with two delays: while the first is sent, and after its answer but before the screen is drawn again
+  const at = proj.revision;
+  for (const [v, wait] of [["7.9.0", 0], ["7.9.1", 25]] as const) {
+    setInput(document.getElementById("version-input"), v);
+    const b = document.getElementById("btn-set-version") as HTMLElement;
+    b.click(); if (wait) await sleep(wait); b.click();
+    await waitFor(() => proj.version === v && !versionSaving, 5000);
+  }
+  await sleep(400);
+  o.version.double_click = proj.revision === at + 2 && lastError === null && ($("notice-box").textContent ?? "").includes("7.9.1");
   o.version.set_back = await setVersion(first, () => proj.version === first && $("version-now").textContent!.includes(first));
   o.version.ok = Object.values(o.version).every((x) => x === true);
   await sleep(100);
@@ -329,7 +339,7 @@ async function smokePublishForm(): Promise<Record<string, any>> {
     const cancelled = shown({ error: "owner_cancelled" });
     check("a cancelled confirmation", cancelled.includes("Vous avez annulé la confirmation") && !cancelled.includes(english));
     const file = shown({ error: "file_error", details: { files: ["/x/b.zip"], reason: "Operation not permitted", refused: true } });
-    check("a file error, with the file, the reason and what to do", ["/x/b.zip", "Operation not permitted", t("errtext.file_refused")].every((x) => file.includes(x)) && !file.includes(english));
+    check("a file error, with the file, the reason and what to do", ["/x/b.zip", "Operation not permitted", t("errtext.file_check"), t("errtext.file_refused")].every((x) => file.includes(x)) && !file.includes(english));
     check("no advice about the folder for another reason", !shown({ error: "file_error", details: { files: ["/x"], reason: "No space", refused: false } }).includes(t("errtext.file_refused")));
     check("control: any other error keeps its text", shown({ error: "conflict" }).includes(english) && shown({ error: "file_error", details: { reason: "x" } }).includes(english));
     setError(null);
@@ -518,7 +528,7 @@ const FIT_FORMS: Record<string, FitForm> = {
     } } };
 // The problems shown for the group, with the accessible name of each button (accessibility pass).
 const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld:labels.en", "missing:name", "kind:kind", "not_for_class:domain",
-  "unknown:parent", "wrong_kind:range", "undeclared:parent", "unreadable:parent", "not_approved:parent"].map((x) => {
+  "unknown:parent", "wrong_kind:range", "undeclared:parent", "unreadable:parent", "mismatch:content", "character:labels.en", "character:labels.es", "language:labels.pt_BR", "translation:translation", "not_approved:parent"].map((x) => {
   const [code, field] = x.split(":"); return { proposal: "P-0001", name: "Sample", code, field, target: "P-0002" };
 });
 // A conflict whose list is long enough to fill a small window.

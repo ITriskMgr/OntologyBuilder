@@ -12,11 +12,14 @@ of events after a release is detected then; before the first release it is not, 
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
+
+import yaml
 
 from . import ownerkey
 from .authority import AUTHORITY_FIXTURE, AUTHORITY_SIGNED, require_owner
-from .util import ObaiError, check_id, digest, sha256_bytes
+from .util import ObaiError, check_id, digest, dump_yaml, parse_yaml, sha256_bytes
 
 EVENTS_DIR = "reviews/events"
 GENESIS = "genesis"
@@ -175,7 +178,38 @@ class GovernanceMixin:
         else:
             raise ObaiError("invalid_request", "kind must be enroll, orsd, cq, design, group, run, reject, "
                                                "deprecate, apply, publish, safeguards or handover")
+        signed = json.loads(msg)
+        self._require_recordable(signed["action"], signed, ("proposal.approve", "proposal.reject", "workbook.apply"))
         return {"statement": msg.decode("utf-8"), "sha256": sha256_bytes(msg), "prev": prev, **extra}
+
+    @staticmethod
+    def _require_saved_exactly(obj: dict) -> None:
+        plain = json.loads(json.dumps(obj))
+        try:
+            same = parse_yaml(dump_yaml(plain)) == plain
+        except yaml.YAMLError:
+            same = False
+        if not same:
+            raise ObaiError("schema_validation", "a text of this decision contains a character that cannot be saved "
+                                                 "exactly; nothing was signed or recorded. Type the text again instead "
+                                                 "of pasting it")
+
+    def _require_recordable(self, etype: str, body: dict, checked: tuple[str, ...] | None = None) -> None:
+        """Nothing is signed or recorded that the next verification would refuse: a recorded event is never removed,
+        so every later build would stop. `checked`: the types whose content is compared here (None: all)."""
+        self._require_saved_exactly(body)
+        if checked is not None and etype not in checked:
+            return
+        for m in body.get("members") or body.get("rows") or []:
+            revs = (self.store.read_yaml(f"src/proposals/{m['proposal']}.yaml") or {}).get("revisions", [])
+            n = m["revision"]
+            if type(n) is not int or not 1 <= n <= len(revs) or revs[n - 1]["hash"] != m["hash"]:
+                raise ObaiError("conflict", f"{m['proposal']} changed since it was shown; nothing was signed or "
+                                            "recorded. Review it again")
+        problem = self._content_problem({**body, "type": etype})
+        if problem:
+            raise ObaiError("conflict", f"{problem}, so this decision would not be valid; nothing was signed or "
+                                        "recorded. Save the proposal again as a new revision, then review it")
 
     # convenience wrappers (CLI, tests): statement bytes against the current chain head
     def enroll_statement(self, public_key: str) -> bytes:
@@ -362,6 +396,7 @@ class GovernanceMixin:
         if prev != head:
             raise ObaiError("conflict", "another decision was recorded since this one was prepared; review it again",
                             {"prepared_against": prev, "current_head": head})
+        self._require_recordable(etype, body)
         message = self._statement(etype, prev, **self._statement_fields(etype, body))
         if reviewer_override is not None:
             reviewer, proof = reviewer_override(message)
@@ -374,6 +409,7 @@ class GovernanceMixin:
                 raise ObaiError("conflict", "another decision was recorded meanwhile; review it again")
             event = {"id": eid, "type": etype, "prev": prev, **body, "project_revision": tx.base_revision,
                      "reviewer": reviewer, **proof, "time": self.clock.now(), "rationale": rationale}
+            self._require_saved_exactly(event)  # also what is not signed: the rationale and the reviewer
             tx.write_yaml(f"{EVENTS_DIR}/{eid}.yaml", event)
             tx.write("src/approvals.tsv", self.approvals_projection(self.events() + [event]))  # projection only
             need = EVENT_SCHEMA.get(etype, 0)  # an engine that does not know this event must not open the project

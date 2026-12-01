@@ -188,9 +188,8 @@ def test_the_project_cannot_be_changed_while_a_job_runs_but_a_crashed_job_does_n
     def slow_build(self):
         started.set()
         finish.wait(20)
-        raise RuntimeError("crashed")  # not an ObaiError: the job's own state stays "running"
+        raise RuntimeError("crashed")  # not an ObaiError: before 0.1.91, the job's own state stayed "running"
     monkeypatch.setattr(ApplicationService, "build", slow_build)
-    monkeypatch.setattr(threading, "excepthook", lambda args: None)
     job = c.post("/api/jobs/pipeline").json()["job"]
     assert started.wait(10)
     for r in (_open(c, tmp_path / "b"), _create(c, tmp_path / "c"), c.post("/api/example/open")):
@@ -201,7 +200,7 @@ def test_the_project_cannot_be_changed_while_a_job_runs_but_a_crashed_job_does_n
         if _open(c, tmp_path / "b").status_code == 200:
             break
         time.sleep(0.05)
-    assert c.get(f"/api/jobs/{job}").json()["state"] == "running" and _current(c) == str((tmp_path / "b").resolve())
+    assert c.get(f"/api/jobs/{job}").json()["state"] == "failed" and _current(c) == str((tmp_path / "b").resolve())
 
 
 def test_the_routes_need_the_session_token(tmp_path):

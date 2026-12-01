@@ -14,7 +14,7 @@ from . import sources as S
 from .provider import RELATIONS
 from .runs_merge import WITHHELD
 from .store import REQUESTS_DIR
-from .util import ObaiError, check_id
+from .util import ObaiError, check_id, unpublishable
 
 NAME = re.compile(r"[^\W\d_][\w-]{0,79}")  # letters of any language first; it is not part of the term's address
 KINDS = ("class", "object_property")
@@ -22,6 +22,20 @@ LIVE = ("proposed", "approved", "changed-after-approval")
 REFS = ("parent", "domain", "range")
 LABEL_MAX, DEFINITION_MAX, EVIDENCE_MAX = 200, 4000, 20
 EXCERPT, PAGE_MAX = 600, 50
+
+
+# language[-Script][-REGION][-variant…], as in BCP 47: what rdflib, pyoxigraph and XML can all read
+_LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|[0-9]{3}))?(-([A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*")
+
+
+def bad_language(tag) -> bool:
+    return not isinstance(tag, str) or not _LANGUAGE.fullmatch(tag)
+
+
+def bad_translation(value) -> bool:
+    """`translation` says how each text was translated, and each release contains it."""
+    return value is not None and not (isinstance(value, dict) and all(
+        not bad_language(k) and isinstance(v, str) and not unpublishable(v) for k, v in value.items()))
 
 
 def _bad(message: str) -> ObaiError:
@@ -53,6 +67,11 @@ def release_problems(payload: dict, evidence: list, languages: list[str], kinds:
         given = payload.get(field) if isinstance(payload.get(field), dict) else {}
         out += [problem("missing", f"{field}.{lang}") for lang in languages
                 if not isinstance(given.get(lang), str) or not given[lang].strip()]
+        out += [problem("character", f"{field}.{lang}", target=unpublishable(text))
+                for lang, text in given.items() if unpublishable(text)]
+        out += [problem("language", f"{field}.{lang}") for lang in given if bad_language(lang)]
+    if bad_translation(payload.get("translation")):
+        out.append(problem("translation", "translation"))
     if not evidence:
         out.append(problem("missing", "evidence"))
     for ref in REFS:
@@ -77,15 +96,31 @@ WHY = {"kind": "its kind is not class or object_property", "missing": "it has no
        "wrong_kind": "its {field}, {target}, is of the wrong kind",
        "withheld": "it still has withheld text ({field}): write your own wording",
        "undeclared": "its {field}, {target}, is not declared in any locked import",
+       "character": "its {field} contains a character that cannot be published ({target}): type that text again",
+       "language": "the language of its {field} cannot be used in a release (use for example fr or fr-CA): remove it",
+       "translation": "its {field} is not a short text for each language: remove it",
+       "mismatch": "its saved {field} is not what its recorded hash was made for; save it again as a new revision",
        "unreadable": "its {field}, {target}, cannot be checked, because a locked import is missing or was changed",
        "not_approved": "its {field}, {target}, is not approved and is not in this group"}
 # these were already refused at approval, but only after the owner had signed; their error codes are unchanged
-ERRORS = {"withheld": "conflict", "undeclared": "missing_dependency",
+ERRORS = {"withheld": "conflict", "mismatch": "conflict", "undeclared": "missing_dependency",
           "unreadable": "missing_dependency", "not_approved": "missing_dependency"}
 
 
 def explain(p: dict) -> str:
     return WHY[p["code"]].format(field=p["field"], target=p.get("target", ""))
+
+
+def check_languages(given: dict) -> None:
+    """Languages and translation that are given now. Older content is only listed before an approval, so that another
+    field can still be repaired. None removes a language, or the whole translation."""
+    for field in ("labels", "definitions"):
+        for lang in given[field] if isinstance(given.get(field), dict) else ():
+            if bad_language(lang) and given[field][lang] is not None:
+                raise _bad(f"{field}: {str(lang)[:40]!a} is not a language that a release can use (use for example fr or "
+                           "fr-CA)")
+    if bad_translation(given.get("translation")):
+        raise _bad("translation: give a short text for each language")
 
 
 def check_wellformed(payload: dict, kinds: dict[str, str], fields=("name", "labels", "definitions", *REFS)) -> None:
@@ -127,6 +162,8 @@ class TermsMixin:
             rev = revs[n - 1]
             payload = rev["payload"]
             found = release_problems(payload, rev["evidence"], langs, kinds)
+            if self._rev_hash(payload, rev["evidence"]) != rev["hash"]:
+                found.append({"code": "mismatch", "field": "content"})
             wrong = {p["field"] for p in found}
             for field in ("labels", "definitions"):
                 given = payload.get(field)
@@ -231,6 +268,9 @@ class TermsMixin:
         out = {}
         for lang in langs:
             text = given[lang].strip() if isinstance(given[lang], str) else ""
+            if unpublishable(text):
+                raise _bad(f"{field}.{lang} contains a character that cannot be published ({unpublishable(text)}), often "
+                           "an invisible one from pasted text; type it again")
             if not text or len(text) > limit or text.startswith(WITHHELD) or (one_line and not text.isprintable()):
                 raise _bad(f"{field}.{lang} is required: at most {limit} characters" + (", on one line" if one_line else ""))
             out[lang] = text

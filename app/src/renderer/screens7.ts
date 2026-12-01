@@ -58,13 +58,18 @@ function suggestedVersion(): string {
   const m = /^([0-9]+\.[0-9]+\.)([0-9]+)$/.exec(now);
   return versionReleased() && m ? m[1] + (Number(m[2]) + 1) : now;
 }
+let versionSaving = false; // until the screen is drawn again: a flag in the card would be lost with it
 async function saveVersion(): Promise<void> {
-  setError(null);
-  const r = await call("POST", "/api/version", { version: (nextVersion?.text ?? "").trim(), request_id: uid(), expected_revision: proj?.revision });
-  if (!r) return;
-  nextVersion = null;
-  setNotice(`${t("nextver.done")} ${r.version}`);
-  await showScreen("publish", true);
+  if (versionSaving) return; // a double click
+  versionSaving = true;
+  try {
+    setError(null);
+    const r = await call("POST", "/api/version", { version: (nextVersion?.text ?? "").trim(), request_id: uid(), expected_revision: proj?.revision });
+    if (!r) return;
+    nextVersion = null;
+    setNotice(`${t("nextver.done")} ${r.version}`);
+    await showScreen("publish", true);
+  } finally { versionSaving = false; }
 }
 function versionCard(): HTMLElement {
   const base = `${proj.version} ${versionReleased()}`;

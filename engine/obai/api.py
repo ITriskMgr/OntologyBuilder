@@ -17,6 +17,7 @@ import secrets
 import socket
 import sys
 import threading
+import traceback
 import uuid
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,18 @@ from .util import ObaiError, file_error, obai_command
 STATUS = {"policy_denied": 403, "stale_revision": 409, "conflict": 409, "not_found": 404, "schema_validation": 422,
           "invalid_request": 422, "leak_detected": 409, "missing_dependency": 409, "unavailable_provider": 503,
           "unsupported_construct": 422, "file_error": 500}
+
+
+def job_error(e: Exception) -> ObaiError:
+    """Why a job failed. An unexpected error is written in the engine's log; its text is not shown, because it could
+    contain part of a source."""
+    if isinstance(e, ObaiError):
+        return e
+    if isinstance(e, OSError):
+        return file_error(e)
+    traceback.print_exception(e)
+    return ObaiError("internal_error", f"unexpected error in the engine ({type(e).__name__}). Check the project "
+                                       "before you try again")
 
 
 class EngineState:
@@ -112,6 +125,11 @@ def create_app(state: EngineState) -> FastAPI:
     @app.exception_handler(ObaiError)
     async def obai_error(_request, exc: ObaiError):
         return JSONResponse(exc.to_dict(), STATUS.get(exc.code, 400))
+
+    @app.exception_handler(UnicodeEncodeError)
+    async def text_error(_request, _exc: UnicodeEncodeError):  # `utf8` refuses most of these before
+        return JSONResponse({"error": "schema_validation",
+                             "message": "a text contains half of a character, often because it was cut; type it again"}, 422)
 
     @app.exception_handler(OSError)
     async def os_error(_request, exc: OSError):
@@ -624,9 +642,8 @@ def create_app(state: EngineState) -> FastAPI:
                                               request_id=b["request_id"],
                                               progress=lambda d, n: job["progress"].update(done=d, total=n))
                 job["state"] = "done"
-            except (ObaiError, OSError) as e:
-                err = e if isinstance(e, ObaiError) else file_error(e)
-                job["state"], job["error"] = "failed", err.to_dict()
+            except Exception as e:  # noqa: BLE001 - the app waits until the job ends
+                job["error"], job["state"] = job_error(e).to_dict(), "failed"
         state.start(run)
         return {"job": jid}
 
@@ -688,9 +705,8 @@ def create_app(state: EngineState) -> FastAPI:
                         results["verify"] = verify_bundle(results["release"]["path"])
                     step["status"], step["result"] = "done", results[step["name"]]
                 job["state"] = "done"
-            except (ObaiError, OSError) as e:
-                err = e if isinstance(e, ObaiError) else file_error(e)
-                job["state"], job["error"] = "failed", err.to_dict()
+            except Exception as e:  # noqa: BLE001 - the app waits until the job ends
+                job["error"], job["state"] = job_error(e).to_dict(), "failed"
                 for step in job["steps"]:
                     if step["status"] == "running":
                         step["status"] = "failed"
