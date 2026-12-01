@@ -125,7 +125,8 @@ const GET_EXACT = new Set([
   "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile", "/api/publication/metadata", "/api/safeguards",
 ]);
 const POST_EXACT = new Set(["/api/jobs/pipeline", "/api/orsd", "/api/cqs", "/api/design", "/api/design/fork",
-  "/api/runs/plan", "/api/providers/default", "/api/terms", "/api/proposals/merge", "/api/reconcile", "/api/publication/metadata"]);
+  "/api/runs/plan", "/api/providers/default", "/api/terms", "/api/proposals/merge", "/api/reconcile", "/api/publication/metadata",
+  "/api/version"]);
 const PROVIDER_IDS = "(?:claude|openai|google|omlx|ollama|lmstudio)";
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}";
 const PID = "P-[0-9]{1,8}";
@@ -892,13 +893,15 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   if (!isErr(md) && !md.metadata) {
     await engineCall("POST", "/api/publication/metadata", { metadata: { licence: "CC-BY-4.0", creators: [{ name: "Smoke Author" }], title: { en: "Smoke", fr: "Fumée" }, description: { en: "x", fr: "x" }, keywords: [] }, request_id: "ui-" + randomUUID() });
   }
-  const job = await engineCall("POST", "/api/jobs/pipeline");
-  let j: any = null;
-  for (let i = 0; i < 600; i++) { // up to 60 s: the pipeline runs the full gate (two ROBOT passes)
-    j = await engineCall("GET", `/api/jobs/${job.job}`);
-    if (j.state !== "running") break;
-    await new Promise((res) => setTimeout(res, 100));
-  }
+  const pipeline = async (): Promise<any> => {
+    const job = await engineCall("POST", "/api/jobs/pipeline");
+    for (let i = 0; ; i++) { // up to 60 s: the pipeline runs the full gate (two ROBOT passes)
+      const now = await engineCall("GET", `/api/jobs/${job.job}`);
+      if (now.state !== "running" || i >= 600) return now;
+      await new Promise((res) => setTimeout(res, 100));
+    }
+  };
+  const j = await pipeline();
   const verify = j?.steps?.[3]?.result;
   out.pipeline_state = j?.state;
   out.signatures = verify?.signatures ?? null;
@@ -933,9 +936,16 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
     const dep = await engineCall("GET", "/api/inbox?status=deprecated&limit=50");
     const listed = !isErr(dep) && (dep.items ?? []).some((i: any) => i.term_id === terms[0].term_id);
     out.deprecate = isErr(dp) ? dp : { term: terms[0].term_id, replacement: terms[1].term_id, listed_deprecated: listed };
+    const next = await pipeline(); // a second release, with the deprecated term (BACKLOG 99)
+    const gate = next?.steps?.[1]?.result?.gate?.checks ?? [];
+    const v2 = next?.steps?.[3]?.result;
+    out.release_after_deprecation = { state: next?.state, error: next?.error?.message, release: v2?.release, signatures: v2?.signatures,
+      governance: gate.find((c: any) => c.id === "QA-SHACL-01")?.status,
+      ok: next?.state === "done" && v2?.ok === true && v2?.release === "0.1.1" && v2?.signatures?.valid === 5 && v2?.signatures?.checked === 5
+        && gate.find((c: any) => c.id === "QA-SHACL-01")?.status === "pass" };
   } else out.deprecate = { error: "no_terms", message: "fewer than two approved terms" };
   out.ok = j?.state === "done" && verify?.ok === true && verify?.signatures?.valid === 4 && verify?.signatures?.checked === 4 &&
-    out.publish?.ok === true && out.workbook_apply?.applied >= 1 && out.deprecate?.listed_deprecated === true && out.reject?.status === "rejected" &&
+    out.publish?.ok === true && out.workbook_apply?.applied >= 1 && out.deprecate?.listed_deprecated === true && out.release_after_deprecation?.ok === true && out.reject?.status === "rejected" &&
     out.after_chain_screens?.rendered?.length === 9 && out.after_chain_screens?.errors?.length === 0;
   return out;
 }

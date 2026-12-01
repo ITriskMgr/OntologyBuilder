@@ -191,19 +191,48 @@ async function smokePublishForm(): Promise<Record<string, any>> {
   o.metadata = { presets: isErr(back) ? 0 : Object.keys(back.licences ?? {}).length, saved: !!md, licence: md?.licence, creators: md?.creators?.length, keywords: md?.keywords,
     ok: !!md && JSON.stringify(md.licence).includes("CC-BY-4.0") || !!md && JSON.stringify(md.licence).includes("creativecommons") };
   o.metadata.ok = !!md && (md.creators ?? []).some((c: any) => c.name === "Smoke Author" && c.orcid) && (md.keywords ?? []).length === 2 && o.metadata.presets >= 3;
-  // a failed release for missing metadata links to the form
-  pipelineJob = { id: "JOB-smoke", state: "failed", steps: [], error: { error: "policy_denied", message: "a release needs a licence and creators" } };
-  await renderScreen();
-  const link = document.getElementById("btn-goto-metadata") as HTMLElement | null;
-  link?.click();
-  o.metadata_link = !!link;
+  // a failed build links to where it can be put right, from the cause only (BACKLOG 101): the code is the same here
+  const links = ["btn-goto-metadata", "btn-goto-safeguards", "btn-goto-version"];
+  const fails = async (details: any): Promise<string> => {
+    pipelineJob = { id: "JOB-smoke", state: "failed", steps: [], error: { error: "policy_denied", message: "a release needs a licence and creators", details } };
+    await showScreen("overview");
+    return links.filter((id) => document.getElementById(id)).join();
+  };
+  const reaches = async (details: any, link: string, screen: string, part: string, focused: string): Promise<boolean> => {
+    if ((await fails(details)) !== link) return false;
+    (document.getElementById(link) as HTMLElement).click();
+    return waitFor(() => currentScreen === screen && !!document.getElementById(part) && document.activeElement?.id === focused, 5000);
+  };
+  o.links = {
+    no_cause: (await fails(undefined)) === "", other_cause: (await fails({ events: [] })) === "",
+    metadata: await reaches({ metadata: "missing" }, "btn-goto-metadata", "publish", "pub-metadata", "pub-licence"),
+    safeguards: await reaches({ safeguards: { rights: [] } }, "btn-goto-safeguards", "quality", "safeguards-card", "screen-title"),
+    version: await reaches({ version: "released" }, "btn-goto-version", "publish", "next-version", "version-input"),
+  };
+  o.metadata_link = Object.values(o.links).every((x) => x === true);
   pipelineJob = null;
+  await showScreen("publish");
+  // the next release's version (BACKLOG 100): set, refused, and a typed text that a redraw keeps
+  const first = String(proj.version);
+  const setVersion = async (v: string, done: () => boolean): Promise<boolean> => {
+    setInput(document.getElementById("version-input"), v);
+    (document.getElementById("btn-set-version") as HTMLElement).click();
+    return waitFor(done, 5000);
+  };
+  o.version = { not_released: !document.getElementById("version-released"),
+    refused: (await setVersion("1.2", () => lastError?.error === "schema_validation")) && String(proj.version) === first,
+    kept: (document.getElementById("version-input") as HTMLInputElement).value === "1.2" };
+  await renderScreen();
+  o.version.kept_after_redraw = (document.getElementById("version-input") as HTMLInputElement).value === "1.2";
+  o.version.set = await setVersion("7.8.9", () => proj.version === "7.8.9" && $("version-now").textContent!.includes("7.8.9") && lastError === null);
+  o.version.set_back = await setVersion(first, () => proj.version === first && $("version-now").textContent!.includes(first));
+  o.version.ok = Object.values(o.version).every((x) => x === true);
   await sleep(100);
   const bad = await window.obai.openDocs({ version: "../x", lang: "en" });
   const missing = await window.obai.openDocs({ version: "9.9.9", lang: "en" });
   o.docs_checks = { bad_version: isErr(bad) && bad.error === "invalid_request", missing: isErr(missing) && missing.error === "not_found" };
   o.panel = !!document.getElementById("pub-panel") && !!document.getElementById("verify-panel");
-  o.ok = o.metadata.ok && o.metadata_link && o.docs_checks.bad_version && o.docs_checks.missing && o.panel;
+  o.ok = o.metadata.ok && o.metadata_link && o.version.ok && o.docs_checks.bad_version && o.docs_checks.missing && o.panel;
   return o;
 }
 
@@ -233,7 +262,17 @@ async function smokePublishForm(): Promise<Record<string, any>> {
     o.verify = { ok: pubVerify?.ok, problems: pubVerify?.problems, scenarios: (pubVerify?.scenarios ?? []).length, languages: pubVerify?.languages };
     await renderScreen();
     o.verify_panel = !!document.getElementById("verify-result");
-    o.ok = !!pubRec && o.prepared.files > 0 && o.remote.rows === 3 && o.remote.rules_chars > 0 && o.docs.en === "found" && o.docs.fr === "found" &&
+    // the version that is set is now released: the page says so and suggests the next one (BACKLOG 100)
+    const field = document.getElementById("version-input") as HTMLInputElement;
+    o.version = { released: proj.version === o.release && !!document.getElementById("version-released"), suggested: field.value };
+    setInput(field, o.release);
+    (document.getElementById("btn-set-version") as HTMLElement).click();
+    o.version.refused = await waitFor(() => lastError?.error === "conflict", 5000);
+    setInput(document.getElementById("version-input"), o.version.suggested);
+    (document.getElementById("btn-set-version") as HTMLElement).click();
+    o.version.set = await waitFor(() => proj.version === "0.1.1" && !document.getElementById("version-released") && lastError === null, 5000);
+    o.version.ok = o.version.released && o.version.suggested === "0.1.1" && o.version.refused && o.version.set;
+    o.ok = o.version.ok && !!pubRec && o.prepared.files > 0 && o.remote.rows === 3 && o.remote.rules_chars > 0 && o.docs.en === "found" && o.docs.fr === "found" &&
       o.folder.state === "externally-verified" && o.git.state === "externally-verified" && o.verify.ok === true && o.verify_panel;
   } catch (e) { o.error = String(e); o.ok = false; }
   return o;

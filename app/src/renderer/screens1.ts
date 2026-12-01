@@ -43,6 +43,16 @@ async function pollPipeline(): Promise<void> {
   await showScreen(currentScreen, true);
 }
 
+// Show a part of a screen. The focus goes to `field` if there is one, and never to a button (it could sign).
+function goTo(screen: ScreenName, part: string, field = ""): void {
+  const go = (): void => {
+    document.getElementById(part)?.scrollIntoView({ block: "start" });
+    (document.getElementById(field || "screen-title") as HTMLElement | null)?.focus({ preventScroll: true });
+  };
+  if (currentScreen === screen) { go(); return; }
+  void whenIdle("screen", () => { void showScreen(screen, true).then(() => { if (currentScreen === screen) go(); }); });
+}
+
 function pipelineCard(): HTMLElement {
   const pl = card("pipeline.title");
   pl.append(btn("btn.pipeline", () => { void pollPipeline(); }, { id: "btn-pipeline", primary: true, disabled: !proj || (pipelineJob && pipelineJob.state === "running") }));
@@ -50,8 +60,11 @@ function pipelineCard(): HTMLElement {
     pl.append(el("div", { class: "steps" }, ...pipelineJob.steps.map((s: any) => el("span", { class: "step " + s.status }, `${s.name}: ${s.status}`))));
     if (pipelineJob.error) {
       pl.append(el("p", { class: "bad" }, `${pipelineJob.error.error} — ${pipelineJob.error.message}`));
-      // a release needs a licence and creators: link to the metadata form
-      if (pipelineJob.error.error === "policy_denied") pl.append(btn("btn.goto_metadata", () => gotoMetadata(), { id: "btn-goto-metadata", ghost: true }));
+      // where to put it right, from the cause that the engine gives, never from the code or the text (BACKLOG 101)
+      const cause = pipelineJob.error.details ?? {};
+      if (cause.metadata) pl.append(btn("btn.goto_metadata", () => goTo("publish", "pub-metadata", "pub-licence"), { id: "btn-goto-metadata", ghost: true }));
+      if (cause.safeguards) pl.append(btn("btn.goto_safeguards", () => goTo("quality", "safeguards-card"), { id: "btn-goto-safeguards", ghost: true }));
+      if (cause.version) pl.append(btn("btn.goto_version", () => goTo("publish", "next-version", "version-input"), { id: "btn-goto-version", ghost: true }));
     }
   }
   if (pipelineVerify) {

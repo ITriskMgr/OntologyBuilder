@@ -428,6 +428,8 @@ function listView(main: HTMLElement): void {
       review.items.map((i: any) => [i.proposal, String(i.revision), String(i.kind), String(i.name), String(i.labels?.en ?? ""), String(i.labels?.fr ?? ""), mono(short(i.hash))])));
     const problems: any[] = review.problems ?? [];
     if (problems.length) gv.append(problemList(problems));
+    if (versionReleased()) gv.append(el("p", { class: "warn", id: "group-version" }, `${t("nextver.review")} (${proj.version})`),
+      btn("btn.goto_version", () => goTo("publish", "next-version", "version-input"), { id: "btn-review-version", ghost: true }));
     gv.append(el("p", { id: "group-digest" }, `${t("review.digest")}: `, mono(short(review.approval_digest))));
     gv.append(btn("btn.approve_group", () => { void (async () => {
       setError(null);

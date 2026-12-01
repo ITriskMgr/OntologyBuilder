@@ -49,13 +49,34 @@ screenLoaders.publish = async () => {
   await loadPublish();
 };
 
-function gotoMetadata(): void {
-  void (async () => {
-    if (currentScreen !== "publish") await showScreen("publish", true);
-    const f = document.getElementById("pub-metadata");
-    f?.scrollIntoView({ block: "start" });
-    (document.getElementById("pub-licence") as HTMLElement | null)?.focus();
-  })();
+// ------------------------------------------------------------------ the next release's version (BACKLOG 100)
+let nextVersion: { base: string; text: string } | null = null; // what is typed; base: the version it was typed for
+const versionReleased = (): boolean => releaseVersions().includes(String(proj?.version));
+// only a suggestion (the last number plus one): the engine decides which versions are accepted
+function suggestedVersion(): string {
+  const now = String(proj?.version ?? "");
+  const m = /^([0-9]+\.[0-9]+\.)([0-9]+)$/.exec(now);
+  return versionReleased() && m ? m[1] + (Number(m[2]) + 1) : now;
+}
+async function saveVersion(): Promise<void> {
+  setError(null);
+  const r = await call("POST", "/api/version", { version: (nextVersion?.text ?? "").trim(), request_id: uid(), expected_revision: proj?.revision });
+  if (!r) return;
+  nextVersion = null;
+  setNotice(`${t("nextver.done")} ${r.version}`);
+  await showScreen("publish", true);
+}
+function versionCard(): HTMLElement {
+  const base = `${proj.version} ${versionReleased()}`;
+  if (nextVersion?.base !== base) nextVersion = { base, text: suggestedVersion() };
+  const c = card("nextver.title", el("p", { class: "muted" }, t("nextver.note")),
+    el("p", { id: "version-now" }, `${t("nextver.now")}: `, mono(proj.version)),
+    versionReleased() ? el("p", { class: "warn", id: "version-released" }, t("nextver.released")) : null,
+    el("div", { class: "row" }, textField("nextver.field", nextVersion, "text"),
+      btn("btn.set_version", () => { void saveVersion(); }, { id: "btn-set-version", primary: versionReleased(), disabled: pipelineJob?.state === "running" })));
+  c.id = "next-version";
+  c.querySelector("input")!.id = "version-input";
+  return c;
 }
 
 // ------------------------------------------------------------------ metadata form
@@ -249,7 +270,7 @@ const publishBase = screenRenderers.publish;
 screenRenderers.publish = async () => {
   const main = $("screen");
   if (!proj) { main.append(needProject()!); return; }
-  main.append(metadataCard());
+  main.append(versionCard(), metadataCard());
   await publishBase(); // pipeline and the releases list
   main.append(publicationCard());
   const rc = remoteCard();

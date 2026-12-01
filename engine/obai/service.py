@@ -724,7 +724,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
     # ======================================================================
     def set_version(self, version: str, *, request_id: str, expected_revision: int | None = None) -> dict:
         """Set the version the next release will carry (must be newer than every existing release)."""
-        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", version):
             raise ObaiError("schema_validation", "version must look like 1.2.3")
         if any(_version_key(v) >= _version_key(version) for v in self.releases()):
             raise ObaiError("conflict", f"version {version} is not newer than every existing release")
@@ -780,7 +780,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         meta = self.publication_metadata()
         if not meta or not meta.get("licence"):
             raise ObaiError("policy_denied", "choose the ontology's licence and creators before releasing "
-                                             "(obai publish metadata FILE, or Publish → Metadata)")
+                                             "(obai publish metadata FILE, or Publish → Metadata)", {"metadata": "missing"})
         build = self.build()
         report = self.check()
         if not report["ok"]:
@@ -921,7 +921,9 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             if _tree_digest(dest) == _tree_digest(staging):
                 shutil.rmtree(staging)
                 return {"release": version, "path": str(dest), "status": "unchanged", "graph_digest": build["graph_digest"]}
-            raise ObaiError("conflict", f"release {version} already exists with different content; bundles are immutable")
+            raise ObaiError("conflict", f"release {version} already exists with different content; bundles are immutable. "
+                                        "Set the next version first (obai version set, or Publish → Next release version)",
+                            {"version": "released"})
         dest.parent.mkdir(parents=True, exist_ok=True)
         os.replace(staging, dest)
         return {"release": version, "path": str(dest), "status": "prepared", "graph_digest": build["graph_digest"],

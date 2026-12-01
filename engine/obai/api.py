@@ -139,6 +139,18 @@ def create_app(state: EngineState) -> FastAPI:
     def status():
         return state.svc().status()
 
+    @app.post("/api/version")
+    async def version_set(request: Request):
+        """The next release's version. A build reads it more than once, so never change it while one is at work."""
+        b = await request.json()
+        svc = state.svc()
+        with state.lock:  # no job can start in between
+            if state.working():
+                raise ObaiError("conflict", "a run or a build is still running; wait for it to finish, or cancel the "
+                                            "run, then set the version")
+            return svc.set_version(b.get("version"), request_id=b["request_id"],
+                                   expected_revision=b.get("expected_revision"))
+
     @app.get("/api/orsd")
     def orsd():
         svc = state.svc()

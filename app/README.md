@@ -160,6 +160,12 @@ sent (`termSending`, `screens8.ts`), "Add a term…" waits for the answer before
 through `sendForm`, so that `projects.late` in the smoke JSON can hold made-up answers back; `late_signs_nothing` checks that no signature was
 asked for. `refused_after_closing` covers New project with the engine's real refusal.
 
+## Next release version, and the button after a failed build (0.1.87)
+`versionCard` (`screens7.ts`) sets the version through `POST /api/version`, which the engine refuses while a run or a build is at work.
+`pipelineCard` chooses its button only from the error's `details` (`metadata`, `safeguards` or `version`). `goTo` shows a part of a screen and
+gives the focus to a field or to the title, never to a button. In the smoke JSON: `publish_form.version`, `publish_form.links`,
+`approvals.publish.version` and `approvals.release_after_deprecation`.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

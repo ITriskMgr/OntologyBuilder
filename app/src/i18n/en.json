@@ -829,5 +829,15 @@
   "problem.code.kind": "Not supported:",
   "problem.code.not_for_class": "A class cannot have this link:",
   "problem.code.unknown": "This link leads to no term of this project:",
-  "problem.code.wrong_kind": "This link leads to a term of the wrong type:"
+  "problem.code.wrong_kind": "This link leads to a term of the wrong type:",
+  "nextver.title": "Next release version",
+  "nextver.note": "A release never changes, so each update needs a new version. Set it before you approve changes: a new term keeps the version that is set when you approve it.",
+  "nextver.now": "Version set",
+  "nextver.released": "This version is already released. Set a higher one before you approve changes or build again.",
+  "nextver.field": "New version (for example 0.2.0)",
+  "nextver.done": "Version set for the next release:",
+  "nextver.review": "The version that is set is already released. Set the next one in Publish before you approve: a new term keeps the version that is set at that time.",
+  "btn.set_version": "Set the version",
+  "btn.goto_safeguards": "Go to the safeguards",
+  "btn.goto_version": "Go to the next release version"
 }

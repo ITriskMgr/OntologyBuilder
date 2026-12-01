@@ -829,5 +829,15 @@
   "problem.code.kind": "Non pris en charge :",
   "problem.code.not_for_class": "Une classe ne peut pas avoir ce lien :",
   "problem.code.unknown": "Ce lien ne mène à aucun terme de ce projet :",
-  "problem.code.wrong_kind": "Ce lien mène à un terme du mauvais type :"
+  "problem.code.wrong_kind": "Ce lien mène à un terme du mauvais type :",
+  "nextver.title": "Version de la prochaine livraison",
+  "nextver.note": "Une livraison ne change jamais, donc chaque mise à jour a besoin d'une nouvelle version. Choisissez-la avant d'approuver des changements : un nouveau terme garde la version choisie au moment de son approbation.",
+  "nextver.now": "Version choisie",
+  "nextver.released": "Cette version est déjà livrée. Choisissez-en une plus élevée avant d'approuver des changements ou de construire à nouveau.",
+  "nextver.field": "Nouvelle version (par exemple 0.2.0)",
+  "nextver.done": "Version choisie pour la prochaine livraison :",
+  "nextver.review": "La version choisie est déjà livrée. Choisissez la suivante dans Publication avant d'approuver : un nouveau terme garde la version choisie à ce moment.",
+  "btn.set_version": "Choisir cette version",
+  "btn.goto_safeguards": "Aller aux garde-fous",
+  "btn.goto_version": "Aller à la prochaine version"
 }

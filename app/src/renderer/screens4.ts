@@ -6,6 +6,7 @@ let safeData: any = null;
 // Everything the owner's one signature covers, with what changed since the last one (BACKLOG 18, 19, 31).
 function safeguardsCard(): HTMLElement {
   const c = card("quality.safeguards");
+  c.id = "safeguards-card";
   const s = safeData;
   if (!s) return c;
   c.append(el("p", { class: "muted" }, t("quality.safeguards_note")),
