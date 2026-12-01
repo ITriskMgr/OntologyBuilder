@@ -21,6 +21,7 @@ Owner decisions (design and term approvals) are signatures by your Secure Enclav
 The demo data is **synthetic** (original EN/FR text in `examples/dependency-demo/`) and extraction uses a **recorded provider** (hand-authored responses, not a language model). Both are labelled in every project, run record and release manifest.
 
 ## Documents
+- `docs/user-guide.md` — how to use the desktop app: create and update an ontology, release it, publish it locally, and solve problems.
 - `AGENTS.md` — rules for anyone (human or agent) changing the code.
 - `docs/spec/` — product specification (rev 0.2) with the owner's 0.1 baseline.
 - `docs/handoff/increment-A.md`, `increment-B-checkpoint-1.md`, `increment-B-checkpoint-2.md`, `increment-C-checkpoint.md`, `increment-D-checkpoint.md`, `increment-E-checkpoint.md`, `increment-F-checkpoint.md` (release readiness), `docs/security/` — what each round delivered, evidence (real, simulated, pending), limits and the next round.
