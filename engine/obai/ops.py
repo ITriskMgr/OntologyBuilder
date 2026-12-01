@@ -41,7 +41,8 @@ def _diff(before: bytes, after: bytes) -> dict:
         a, b = before.decode("utf-8"), after.decode("utf-8")
     except UnicodeDecodeError:
         return {"diff": None, "diff_note": "not-text"}
-    lines = list(difflib.unified_diff(a.splitlines(), b.splitlines(), "before", "now", lineterm=""))
+    one, two = (x.removesuffix("\n").split("\n") if x else [] for x in (a, b))  # not splitlines: it hides U+0085, U+2028…
+    lines = list(difflib.unified_diff(one, two, "before", "now", lineterm=""))
     return {"diff": "\n".join(lines[:DIFF_LINES]), "diff_note": "cut" if len(lines) > DIFF_LINES else ""}
 
 

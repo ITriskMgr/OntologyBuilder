@@ -713,7 +713,11 @@ def create_app(state: EngineState) -> FastAPI:
                 for step in job["steps"]:
                     if step["status"] == "running":
                         step["status"] = "failed"
-        state.start(run)
+        try:
+            state.start(run)
+        except BaseException:  # nothing would end this job, so every later build would be refused
+            del state.jobs[jid]
+            raise
         return {"job": jid}
 
     @app.get("/api/jobs/{jid}")

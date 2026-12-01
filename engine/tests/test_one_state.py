@@ -283,3 +283,99 @@ def test_the_cost_of_an_answer_that_cannot_be_saved_is_counted_once(tmp_path, mo
     cache = svc.store.path(f"private/run-cache/{r.get('run') or r.get('id')}")
     assert json.loads((cache / "state.json").read_text())["spent_usd"] == 0.25 * stub.calls
     assert sha256_bytes(b"") and costs
+
+
+# ---------------------------------------------------------------- found by a third review, in 0.1.92
+def _paid(svc, monkeypatch, stub, **k):
+    from obai import runs
+    monkeypatch.setattr(runs, "_cost", lambda i, o, price: 0.25 if (i, o) == (10, 20) else 0.0)
+    return svc.start_run(stub, merge=False, **k)
+
+
+def test_a_full_disk_never_empties_the_state_of_a_run(tmp_path, monkeypatch):
+    """`write_text` empties a file before it writes: the spending was lost, and no other paid run could start."""
+    import errno
+    real, seen = Path.write_text, []
+
+    def full(self, data, *a, **k):
+        if self.name.startswith("state.") and len(seen) < 99:
+            seen.append(1)
+            if len(seen) > 3:
+                real(self, "")  # what a full disk leaves
+                raise OSError(errno.ENOSPC, "No space left on device", str(self))
+        return real(self, data, *a, **k)
+    svc = build_demo(tmp_path / "p", approve=False)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_text", full)
+        with pytest.raises(OSError):
+            svc.start_run(_Stub(False), request_id="run", merge=False)
+    state = next(svc.store.path("private/run-cache").glob("RUN-*/state.json"))
+    saved = json.loads(state.read_text())
+    assert saved["status"] == "running" and "spent_usd" in saved
+    r = svc.start_run(_Stub(False), run_id=state.parent.name, resume=True, request_id="again", merge=False)
+    assert r["status"] == "completed"
+
+
+@pytest.mark.parametrize("kind", [PermissionError, OSError])
+def test_an_answer_that_cannot_be_read_stops_the_run(tmp_path, kind):
+    """It was taken as missing: sent and paid again, or left out of the merge for good."""
+    from obai import runs
+    svc = build_demo(tmp_path / "p", approve=False)
+    first = _Stub(False)
+    rid = svc.start_run(first, request_id="run", merge=False)["run"]
+    cache = svc.store.path(f"private/run-cache/{rid}")
+    answer = next(p for p in sorted(cache.glob("*.json")) if p.name not in ("state.json", "summary.json"))
+    real = Path.read_text
+
+    def unreadable(self, *a, **k):
+        if self == answer:
+            raise kind(5, "Input/output error", str(self))
+        return real(self, *a, **k)
+    before, mp = answer.read_bytes(), pytest.MonkeyPatch()
+    mp.setattr(Path, "read_text", unreadable)
+    try:
+        with pytest.raises(OSError):
+            runs._answer(answer)
+        again = _Stub(False)
+        with pytest.raises(OSError):
+            svc.start_run(again, run_id=rid, resume=True, request_id="again")
+        assert again.calls == 0
+    finally:
+        mp.undo()
+    assert answer.read_bytes() == before and json.loads((cache / "state.json").read_text())["status"] != "merged"
+    assert svc.start_run(_Stub(False), run_id=rid, resume=True, request_id="later")["status"] == "merged"
+
+
+def test_a_run_is_never_merged_without_one_of_its_answers(tmp_path, monkeypatch):
+    svc = build_demo(tmp_path / "p", approve=False)
+    real = ApplicationService._merge_run
+
+    def lost(self, rid, plan, state, **k):
+        cache = self.store.path(f"private/run-cache/{rid}")
+        next(cache / f"{i['key']}.json" for i in plan["planned"]).unlink()
+        return real(self, rid, plan, state, **k)
+    with monkeypatch.context() as m:
+        m.setattr(ApplicationService, "_merge_run", lost)
+        with pytest.raises(ObaiError) as e:
+            svc.start_run(_Stub(False), request_id="run")
+    assert e.value.code == "conflict" and "resume" in e.value.message
+    state = next(svc.store.path("private/run-cache").glob("RUN-*/state.json"))
+    assert json.loads(state.read_text())["status"] == "completed"
+    again = _Stub(False)
+    assert svc.start_run(again, run_id=state.parent.name, resume=True, request_id="again")["status"] == "merged"
+    assert again.calls == 1
+
+
+def test_a_build_that_cannot_start_does_not_block_the_next_one(svc, tmp_path, monkeypatch):
+    state = EngineState(tmp_path, svc.store.root, TOKEN)
+    c = TestClient(create_app(state), raise_server_exceptions=False)
+    c.headers["Authorization"] = f"Bearer {TOKEN}"
+    with monkeypatch.context() as m:
+        def fails(run):
+            raise RuntimeError("can't start new thread")
+        m.setattr(state, "start", fails)
+        assert c.post("/api/jobs/pipeline").status_code == 500
+    assert c.post("/api/jobs/pipeline").status_code == 200
+    for th in state.threads:
+        th.join(120)
+

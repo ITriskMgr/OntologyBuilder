@@ -49,12 +49,19 @@ def _cost(tokens_in: int, tokens_out: int, price: dict | None) -> float:
     return tokens_in * price["input"] / 1e6 + tokens_out * price["output"] / 1e6
 
 
+def _save_state(path: Path, state: dict) -> None:
+    """Never in place: a full disk would leave it empty, the spending would be lost, and no paid run could start."""
+    tmp = path.with_name("state.json.tmp")
+    tmp.write_text(json.dumps(state, sort_keys=True))
+    tmp.replace(path)
+
+
 def _answer(path: Path) -> dict | None:
     """A saved answer, or None if there is none, or only part of one (older versions could leave an empty file)."""
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    except (FileNotFoundError, ValueError):
+        return None  # any other error stops the run: the answer can be there, and paid
     return d if isinstance(d, dict) and "response" in d and isinstance(d.get("usage"), dict) else None
 
 
@@ -191,7 +198,7 @@ class RunsMixin:
         if plan["price"] is not None and self._claim(authorization, rid, plan["plan_digest"]) \
                 and expected_revision is not None:
             expected_revision = int(expected_revision) + 1  # the claim is our own write
-        state_p.write_text(json.dumps(state, sort_keys=True))
+        _save_state(state_p, state)
         state["status"] = "running"
         state.pop("stop_detail", None)
         if state["failures"]:  # a resume retries the failed passages: the log restarts with this attempt
@@ -240,8 +247,8 @@ class RunsMixin:
                     raise ObaiError(e.code, "the answer contains half of a character, so it cannot be saved", usage) \
                         from None
                 state["spent_usd"] = round(state["spent_usd"] + cost, 6)
-                if price is not None:  # the cost first: a paid answer that cannot be written is still paid
-                    state_p.write_text(json.dumps(state, sort_keys=True))
+                if price is not None:  # the cost first: if then only the answer cannot be written, the cost is kept
+                    _save_state(state_p, state)
                 tmp = out_p.with_suffix(".tmp")  # never half an answer: a resume would take it as done
                 tmp.write_bytes(answer)
                 tmp.replace(out_p)
@@ -266,7 +273,7 @@ class RunsMixin:
                                             f"fix the cause, then resume {rid}")
             with open(outbound, "a", encoding="utf-8") as fh:  # metadata only: never passage text
                 fh.write(json.dumps(meta, sort_keys=True, ensure_ascii=False) + "\n")
-            state_p.write_text(json.dumps(state, sort_keys=True))
+            _save_state(state_p, state)
             if state["status"] != "running":
                 break
             if progress:
@@ -276,7 +283,7 @@ class RunsMixin:
                        for i in plan["planned"])
         if state["status"] == "running" and complete:
             state["status"] = "completed"
-        state_p.write_text(json.dumps(state, sort_keys=True))
+        _save_state(state_p, state)
         summary = self._run_summary(rid, plan, state)
         # private summary of every run (an unmerged run has no runs/RUN-n.yaml): provider, usage, passages
         (cache / "summary.json").write_text(json.dumps({k: v for k, v in summary.items() if k != "withheld"},
@@ -285,7 +292,7 @@ class RunsMixin:
             return summary
         res = self._merge_run(rid, plan, state, request_id=request_id, expected_revision=expected_revision)
         state["status"] = "merged"
-        state_p.write_text(json.dumps(state, sort_keys=True))
+        _save_state(state_p, state)
         if hasattr(provider, "id") and provider.id in __import__("obai.providers", fromlist=["SPECS"]).SPECS:
             from .providers import record_used
             record_used(provider.id)
@@ -365,6 +372,8 @@ class RunsMixin:
         responses = []
         for i in plan["planned"]:
             answer = _answer(cache / f"{i['key']}.json")
+            if answer is None and i["key"] not in {f["key"] for f in state["failures"]}:
+                raise ObaiError("conflict", f"an answer of {rid} is missing, so nothing was merged; resume the run")
             if answer is not None and i["key"] in passages:
                 responses.append((passages[i["key"]], answer["response"]))
         from .runs_merge import merge_candidates

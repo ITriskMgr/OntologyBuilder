@@ -43,6 +43,8 @@ def read_vocabulary(name: str, data: bytes) -> tuple[rdflib.Graph, str, str | No
             if str(node).startswith(NO_BASE):
                 raise bad("it has a relative address (<...> or a prefix without http://) but no @base, so nothing says "
                           "what this address is")
+            if str(node).lower().startswith("file:") and "/Users/" in str(node):
+                raise bad(f"it contains a path on a Mac ({str(node)[:200]!a}), which no release can contain")
             if NOT_IN_ADDRESS.search(str(node)):
                 raise bad(f"the address {str(node)[:200]!a} contains a character that an address cannot have")
         elif isinstance(node, rdflib.Literal) and SURROGATE.search(str(node)):
@@ -79,7 +81,10 @@ class ImportsMixin:
         if not src.is_file():
             raise ObaiError("not_found", f"no file {path}")
         data = src.read_bytes()  # read once; the original is never modified
-        _, ont, viri = read_vocabulary(src.name, data)
+        # the very content that is locked under this ID and version (perhaps by an older version) can be put back
+        same = next((e for e in self.lock() if (e["id"], e["version"], e["sha256"]) ==
+                     (import_id, version, sha256_bytes(data))), None)
+        ont, viri = (same["ontology_iri"], same["version_iri"]) if same else read_vocabulary(src.name, data)[1:]
         base = self.config()["base_iri"]
         ns = ont.rsplit("/", 1)[0] + "/"
         if base.startswith(ns) or ns.startswith(base):

@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import shutil
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -41,7 +42,7 @@ from .imports import ImportsMixin
 from .provider import RELATIONS, load_prompt
 from .turtle import RDF_TYPE, XSD, Writer, iri, lit
 from .util import (Clock, FixedClock, ObaiError, check_id, digest, dump_yaml, load_yaml, pretty_json, sha256_bytes,
-                   scan_text, sha256_file)
+                   scan_text, sha256_file, unpublishable, utf8)
 
 OWL = "http://www.w3.org/2002/07/owl#"
 RDFS = "http://www.w3.org/2000/01/rdf-schema#"
@@ -121,7 +122,11 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         from .store import ProjectStore
         if not base_iri.endswith(("/", "#")):
             raise ObaiError("schema_validation", "base IRI must end with / or #")
-        import uuid
+        utf8("".join(x for x in (name, owner, data_origin) if x))  # refused before the folder is made
+        for text in (name, owner):  # they are in the ontology of every release
+            if unpublishable(text):
+                raise ObaiError("schema_validation", "the project name or the owner name contains a character that "
+                                                     f"cannot be published ({unpublishable(text)})")
         project_id = digest({"fixture": name})[:32] if fixture else uuid.uuid4().hex
         ProjectStore.create(Path(root), {
             "project_id": project_id, "name": name, "base_iri": base_iri, "owner": {"name": owner}, "fixture": bool(fixture),
@@ -938,6 +943,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         self._leak_scan(files)
         # a folder of its own: another release of the same version, in another program, must not empty or fill it
         staging = self.store.path(f"release-staging/{version}-{uuid.uuid4().hex[:8]}")
+        self._remove_old_staging(staging.parent)
         dest = self.store.path(f"releases/{version}")
         try:
             for rel, data in files.items():
@@ -965,6 +971,20 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             shutil.rmtree(staging, ignore_errors=True)  # already gone after a release
         return {"release": version, "path": str(dest), "status": "prepared", "graph_digest": build["graph_digest"],
                 "files": len(files)}
+
+    @staticmethod
+    def _remove_old_staging(root: Path) -> None:
+        """What a killed release left. Only folders that a release makes, and not those of the last day: another
+        program can still use them."""
+        for p in root.iterdir() if root.is_dir() else ():
+            if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{8}", p.name) or p.is_symlink() or not p.is_dir():
+                continue
+            try:
+                old = time.time() - p.stat().st_mtime > 86400
+            except FileNotFoundError:  # another release has just moved or removed it
+                continue
+            if old:
+                shutil.rmtree(p, ignore_errors=True)
 
     def _readme(self, lang: str, version: str, build: dict, notice: str | None) -> str:
         cfg = self.config()
