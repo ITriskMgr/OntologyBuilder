@@ -608,7 +608,9 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         _atomic_write(self.store.path(SHAPES_OUT), shapes_bytes(self, sorted(base + t["id"] for t in terms)))
         for name, data in self._term_tables(terms, iri_of, deprecated).items():
             _atomic_write(self.store.path(f"{TABLES_OUT}/{name}"), data)
-        pending = [s for s in self.proposal_states() if s["status"] != "approved"]
+        pending = [s for s in self.proposal_states()  # what the release does not include (a deprecated term is in it)
+                   if s["status"] != "approved" and not (s["status"] == "deprecated"
+                                                         and s["approved_revision"] == s["latest_revision"])]
         return {"ontology": ONTOLOGY_OUT, "graph_digest": sha256_bytes(ttl), "triples": len(T),
                 "approved_terms": len(terms), "pending_excluded": [p["proposal"] for p in pending],
                 "design": f"{design['design']}@{design['revision']}"}

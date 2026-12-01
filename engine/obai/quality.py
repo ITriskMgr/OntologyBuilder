@@ -6,7 +6,8 @@
     QA-REASON-02  no unsatisfiable named classes, HermiT via ROBOT              error
     QA-ELK-01     ELK classification of the EL-supported portion, via ROBOT     warning
     QA-PROFILE-01 OWL 2 DL profile over the imports closure, via ROBOT          error
-    QA-SHACL-01   generated governance shapes (status, approver, date, event, evidence)   error
+    QA-SHACL-01   generated governance shapes (status, approver, date, event, evidence), and a status and
+                  deprecation that say exactly what the owner signed (status_problems)   error
     QA-SHACL-02   generated language shapes (label and definition in every project language)   error
     QA-SHACL-03   hand-written shapes (shapes/*.ttl) on every positive CQ fixture          error
     QA-IMPORT-01  import lock: each locked file matches its checksum and the design      error
@@ -41,6 +42,7 @@ OWL = "http://www.w3.org/2002/07/owl#"
 RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 XSD = "http://www.w3.org/2001/XMLSchema#"
+DCTERMS = "http://purl.org/dc/terms/"
 
 
 DEFAULT_TIMEOUT = 120
@@ -121,25 +123,42 @@ def _robot(args: list[str], cwd: Path, timeout: float) -> tuple[str, str]:
 
 
 # ----------------------------------------------------------------------------- shapes
-def generated_shapes(terms: list[str], languages: list[str], gov: str) -> bytes:
-    """SHACL shapes for governance and language coverage, as named nodes (canonical Turtle)."""
+def generated_shapes(terms: list[str], languages: list[str], gov: str, deprecated=()) -> bytes:
+    """SHACL shapes for governance and language coverage, as named nodes (canonical Turtle). `deprecated`: the terms
+    with a valid signed deprecation, never read from the graph. They need what the others need, but marked
+    deprecated, with the note and the event. Without any, the shapes are those of the versions before 0.1.86."""
     S = gov + "shape/"
     T: set[tuple] = set()
     add = lambda s, p, o: T.add((s, p, o))  # noqa: E731
     gshape, lshape = S + "Governance", S + "Language"
-    for shape in (gshape, lshape):
-        add(shape, RDF_TYPE, iri(SH + "NodeShape"))
-        for t in terms:
+    dshape, retired = S + "GovernanceDeprecated", set(deprecated) & set(terms)
+    for shape, targets in ((gshape, set(terms) - retired), (lshape, terms), (dshape, retired)):
+        if shape != dshape or retired:
+            add(shape, RDF_TYPE, iri(SH + "NodeShape"))
+        for t in targets:
             add(shape, SH + "targetNode", iri(t))
     for prop, extra in (("governanceStatus", {"hasValue": lit("approved")}), ("approvedBy", {}),
                         ("approvalDate", {"datatype": iri(XSD + "date")}), ("approvalEvent", {}),
                         ("evidenceSource", {})):
         ps = S + "Governance-" + prop
         add(gshape, SH + "property", iri(ps))
+        if retired and prop != "governanceStatus":
+            add(dshape, SH + "property", iri(ps))  # the same approval and evidence
         add(ps, SH + "path", iri(gov + prop))
         add(ps, SH + "minCount", lit("1", datatype=XSD + "integer"))
         add(ps, SH + "name", lit(prop))
         for k, v in extra.items():
+            add(ps, SH + k, v)
+    one = lit("1", datatype=XSD + "integer")
+    for prop, path, extra in (("governanceStatus", gov + "governanceStatus", {"hasValue": lit("deprecated")}),
+                              ("deprecated", OWL + "deprecated",
+                               {"hasValue": lit("true", datatype=XSD + "boolean")}),
+                              ("deprecationNote", gov + "deprecationNote", {"pattern": lit("\\S")}),
+                              ("deprecationEvent", gov + "deprecationEvent", {}),
+                              ("deprecatedIn", gov + "deprecatedIn", {})) if retired else ():
+        ps = S + "GovernanceDeprecated-" + prop
+        add(dshape, SH + "property", iri(ps))
+        for k, v in {"path": iri(path), "minCount": one, "maxCount": one, "name": lit(prop), **extra}.items():
             add(ps, SH + k, v)
     for lang in languages:
         for what, path in (("label", RDFS + "label"), ("definition", SKOS + "definition")):
@@ -165,6 +184,28 @@ def _shacl(data: rdflib.Graph, shapes_ttl: str) -> list[str]:
            for o in shapes.objects(None, rdflib.URIRef(SH + p))):
         raise offline.TaskFailed(f"the shapes were {offline.SERVICE_REFUSED}".replace("not run", "not applied"))
     return offline.call("shacl", data=data.serialize(format="nt"), shapes=shapes_ttl)
+
+
+def status_problems(g: rdflib.Graph, terms: list[str], deprecated: dict[str, dict], base: str) -> list[str]:
+    """Where the status of a term, or what is said of its deprecation, is not exactly what the owner signed. The
+    shapes cannot see this: `sh:hasValue` accepts an "approved" beside a "deprecated", and they do not know the
+    signed note. `deprecated`: the signed event of each deprecated term, by term ID (never read from the graph)."""
+    gov, L, U = base + "gov/", rdflib.Literal, rdflib.URIRef
+    out = []
+    for t in terms:
+        e = deprecated.get(t.removeprefix(base))
+        want = {gov + "governanceStatus": {L("deprecated" if e else "approved")},
+                OWL + "deprecated": {L(True)} if e else set(),
+                gov + "deprecationNote": {L(e["note"], lang="en")} if e else set(),
+                gov + "deprecatedIn": {L(e["version"])} if e else set(),
+                gov + "deprecationEvent": {L(e["id"])} if e else set(),
+                DCTERMS + "isReplacedBy": {U(base + e["replacement"])} if e and e["replacement"] else set()}
+        for prop, values in want.items():
+            if set(g.objects(U(t), U(prop))) != values:
+                name = re.split("[/#]", prop)[-1]
+                out.append(f"{t} Governance-{name}: not what the owner signed "
+                           + ("(this term has a signed deprecation)" if e else "(this term has no signed deprecation)"))
+    return out
 
 
 def _not_applied(e: Exception) -> tuple[str, str]:
@@ -296,7 +337,7 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
             shutil.rmtree(work, ignore_errors=True)
 
     # SHACL
-    shapes = generated_shapes(terms, cfg.get("languages", ["en", "fr"]), gov).decode("utf-8")
+    shapes = shapes_bytes(svc, terms).decode("utf-8")
     from .offline import TaskFailed
     try:
         viol = _shacl(graph, shapes)
@@ -304,7 +345,8 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
         for cid in ("QA-SHACL-01", "QA-SHACL-02"):
             checks.append(result(cid, *_not_applied(e)))
     else:
-        gov_v = [v for v in viol if "Governance" in v]
+        gov_v = sorted({v for v in viol if "Governance" in v}
+                       | set(status_problems(graph, terms, svc._deprecations(), cfg["base_iri"])))
         lang_v = [v for v in viol if "Language" in v]
         checks.append(result("QA-SHACL-01", "fail" if gov_v else "pass", "", gov_v))
         checks.append(result("QA-SHACL-02", "fail" if lang_v else "pass", "", lang_v))
@@ -341,8 +383,11 @@ def run_gate(svc, release_graph_ttl: str, terms: list[str], cq_report: dict, inj
 
 
 def shapes_bytes(svc, terms: list[str]) -> bytes:
+    """The shapes of a release. The gate checks with the same ones, so what is shipped is what was checked."""
     cfg = svc.config()
-    return generated_shapes(terms, cfg.get("languages", ["en", "fr"]), cfg["base_iri"] + "gov/")
+    base = cfg["base_iri"]
+    return generated_shapes(terms, cfg.get("languages", ["en", "fr"]), base + "gov/",
+                            [base + t for t in svc._deprecations()])
 
 
 def require_toolchain() -> None:

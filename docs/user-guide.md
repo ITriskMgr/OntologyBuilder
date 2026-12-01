@@ -2,7 +2,7 @@
 
 For the desktop app, version 0.1.85, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
 
-> **Do not use Deprecate… in version 0.1.85 on a project you want to release.** A deprecated term makes the required check QA-SHACL-01 fail, so no new release can be made. A signed deprecation cannot be undone. See [Retire a term](#retire-a-term).
+> **Do not use Deprecate… in version 0.1.85 or earlier on a project you want to release.** There, a deprecated term makes the required check QA-SHACL-01 fail, so no new release can be made. A signed deprecation cannot be undone. This is fixed in version 0.1.86. Check the version in **Settings** first, and see [Retire a term](#retire-a-term).
 
 **Contents**
 1. [How it works](#1-how-it-works)
@@ -350,15 +350,23 @@ Click the term, then **Add evidence…** Choose the passages and say what each o
 Version 0.1.85 cannot do this in the term's detail. Choose the case that applies:
 
 - **The term was never approved:** reject it with a reason, then add a new one. A rejected name stays in use, so the new term needs another name. Check the links and bindings that used the old proposal. **Split…** can replace a proposal with several new ones, but it keeps the same links and evidence, so it is not a way to change a link.
-- **The term is approved:** its name, type and address are part of what people may use. Do not try to force a change. A new term gets a new address, but **version 0.1.85 cannot safely retire the old one**. Wait for a fix before you replace it.
+- **The term is approved:** its name, type and address are part of what people may use. Do not try to force a change. Add a new term, which gets a new address, then [retire the old one](#retire-a-term) with the new one as its replacement. **Do this only with version 0.1.86 or later.**
 - **The list of problems offers "Remove this link":** use it only if the term is still correct without the link. On a released term, removing a link is breaking.
 
 ### Retire a term
-**Wait: do not use Deprecate… in version 0.1.85 on a project you want to release.** It marks the old term as *deprecated*, but QA-SHACL-01 still expects *approved*. Every later release then fails. This was confirmed with and without a replacement term, and a signed deprecation cannot be undone.
+**Use version 0.1.86 or later** (see **Settings**). In 0.1.85 and earlier, QA-SHACL-01 expects every term to be *approved*, so a deprecated term makes every later release fail, with or without a replacement.
 
-Until this is fixed, keep the approved term as it is. You can add a separate term and explain it in the new term's definition, but do not say that the old term is officially retired.
+**A signed deprecation cannot be undone.** The term stays in the ontology with the same address, marked as deprecated.
 
-**If you have already deprecated a term:** older releases are unchanged. Keep the project and its backups as they are. Do not edit its files to remove the decision: that would break the signed history. Wait for a fixed version. If you have a backup from before the deprecation, you can restore it into a new folder and continue there. You will lose everything done after that backup. **Do not then work on both copies**: they have the same project identity but different histories.
+1. If another term replaces it, add and approve that term first.
+2. Set the next version now (see [The steps for every update](#the-steps-for-every-update)). The deprecation records the version that is set when you sign it.
+3. In **Build / Review**, click the approved term and click **Deprecate…** Choose a **Replacement (optional)**. Fill in **Note for consumers**: it is published with the term. Then sign.
+4. Build the project and check it. A check of a build made before the deprecation fails. QA-SHACL-01 must pass: it compares the term's status, note and replacement with what you signed.
+5. Change the questions and scenarios that should use the new term, and accept them again.
+
+A deprecation is an editorial change, so it needs no migration note by itself.
+
+**If you deprecated a term with an older version:** your older releases are unchanged. Keep the project and its backups as they are, and do not edit its files to remove the decision: that would break the signed history. With version 0.1.86 or later, you can build and release again.
 
 ### Change the requirements
 1. In **Requirements**, change the ORSD, click **Save the ORSD draft**, check **Findings**, and click **Accept revision …** for the new revision.
@@ -496,7 +504,7 @@ Run only a command you understand. `version set` does not create a release. Neve
 | **draft_stub** for a question | A binding has no approved term. Check its proposal ID, approve the right term, or correct the binding and accept the new question revision. |
 | A question has *failed* or *error*. | Compare the rows with the expected answer. Check the query, fixtures, column names, bindings and the direction of properties. |
 | **QA-REQ-01** | Accept the ORSD and every question. Approve a design built on the accepted ORSD. |
-| **QA-SHACL-01**, with a deprecated term | Version 0.1.85 cannot make another release after a deprecation. See [Retire a term](#retire-a-term). Other QA-SHACL-01 errors have other causes. |
+| **QA-SHACL-01**, with a deprecated term | In version 0.1.85 and earlier, no other release can be made after a deprecation: use 0.1.86 or later. In newer versions, build the project again first. See [Retire a term](#retire-a-term). Other QA-SHACL-01 errors have other causes. |
 | *choose the ontology's licence and creators* | Click **Go to the metadata form**. Complete it and save. |
 | *a release needs your signature first* | Open **Quality → Safeguards**, check the changes, then sign. **If the app shows a "Go to the metadata form" button here, ignore it.** |
 | *release … already exists with different content* | Set a new version. Even a pending proposal can change the release. Never delete or edit the old release. |
