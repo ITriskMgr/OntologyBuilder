@@ -58,6 +58,7 @@ scripts/check.sh                 # all checks (tests, sandboxed offline demo, ve
 scripts/package-spike.sh         # unsigned .app with the frozen engine + packaged smoke (spike, not a release)
 scripts/package-app.sh           # signed release build (Developer ID, bundled Java/ROBOT/MiniLM), zip + dmg
 scripts/notarize.sh --check      # checks before notarization; sends nothing (agents may run this)
+scripts/notarize.sh --verify     # only the last checks of a notarized release; sends nothing (agents may run this)
 scripts/notarize.sh PROFILE      # owner only: uploads to Apple and staples
 scripts/vm-install-test.sh       # fresh macOS 26 VM (tart) install + journey test; add --gatekeeper for a notarized build (opens the VM in a window; the owner sets Gatekeeper there). scripts/vm_verdict.py decides; runs made before 0.1.84 could hide a failed screen check (BACKLOG 96): read the own `ok` of their smoke.json
 ```
