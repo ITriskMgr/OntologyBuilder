@@ -685,7 +685,10 @@ def create_app(state: EngineState) -> FastAPI:
         jid = f"JOB-{uuid.uuid4().hex[:8]}"
         job = {"id": jid, "state": "running", "steps": [{"name": n, "status": "pending"} for n in
                                                         ("build", "check", "release", "verify")], "error": None}
-        state.jobs[jid] = job
+        with state.lock:
+            if any(j["state"] == "running" and "steps" in j for j in state.jobs.values()):
+                raise ObaiError("conflict", "a build is already running; wait for it to end")
+            state.jobs[jid] = job
 
         def run():
             from .release import verify_bundle

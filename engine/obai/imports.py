@@ -104,7 +104,15 @@ class ImportsMixin:
             if old is not None and keep_role and old["role"] != role:
                 raise ObaiError("conflict", f"{import_id} is a {old['role']}, so it cannot be replaced by an {role} "
                                             "here; use the terminal (obai import add)")
-            if old == entry and self._import_graph(old) is None:  # the same import again: put back what was damaged
+            mine = {entry["file"], *companions}
+            for e in entries:  # IDs and versions can contain hyphens, so two of them can give the same file name
+                if mine & {e["file"], *(c["file"] for c in e.get("companions", []))}:
+                    raise ObaiError("conflict", f"its files would have the same names as those of {e['id']} "
+                                                f"{e['version']}; choose another ID or version")
+            damaged = old == entry and (self._import_graph(old) is None or any(
+                not self.store.exists(c["file"]) or sha256_bytes(self.store.read_bytes(c["file"])) != c["sha256"]
+                for c in old.get("companions", [])))
+            if damaged:  # the same import again: put back what was damaged
                 tx.write(entry["file"], data)
                 for k, v in companions.items():
                     tx.write(k, v)

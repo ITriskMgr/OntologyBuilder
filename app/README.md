@@ -160,6 +160,12 @@ sent (`termSending`, `screens8.ts`), "Add a term…" waits for the answer before
 through `sendForm`, so that `projects.late` in the smoke JSON can hold made-up answers back; `late_signs_nothing` checks that no signature was
 asked for. `refused_after_closing` covers New project with the engine's real refusal.
 
+## Problems before an approval, and double clicks (0.1.91)
+`problemList` (`screens8.ts`) has a button for each new problem: `mismatch` ("Save it again"), `language`, `translation` and `character` in
+another language than English or French ("Remove this text", which sends `null` for that language). `repair` sends all of them once.
+`saveVersion` and `openImport` keep their flag outside the window, because the window is drawn again. In the smoke JSON:
+`publish_form.version.double_click`, and held answers in `projects.vocabulary`.
+
 ## Links and imported vocabularies (0.1.90)
 `openLinks` (`screens8.ts`) changes the links of the term its button was drawn with, through `POST /api/proposals/<id>/links`. `linkSelects` is
 shared with "Add a term…": live proposals first, then the terms from `GET /api/imports/terms`. `openImport` asks main

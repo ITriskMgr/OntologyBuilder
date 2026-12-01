@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -791,7 +792,8 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                                         "(events removed or rewritten); release blocked", chain)
 
     def prepare_release(self) -> dict:
-        revision, lock = self.store.revision(), self.lock()  # compared again just before the bundle is written
+        with self.store.frozen() as start:  # compared again, under the same lock, when the bundle is moved into place
+            lock = self.lock()
         cfg = self.config()
         version = cfg["version"]
         parent = self.parent_release(version)
@@ -807,10 +809,11 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
             raise ObaiError("conflict", "quality checks failed; release blocked", report)
         design = self.approved_design()
         orsd = self.accepted_orsd()
-        staging = self.store.path(f"release-staging/{version}")
-        shutil.rmtree(staging, ignore_errors=True)
-        files: dict[str, bytes] = {"ontology/core.ttl": self.store.read_bytes(ONTOLOGY_OUT),
-                                   "ontology/shapes.ttl": self.store.read_bytes(SHAPES_OUT)}
+        from .quality import shapes_bytes
+        files: dict[str, bytes] = {
+            "ontology/core.ttl": self.store.read_bytes(ONTOLOGY_OUT),  # compared with the build's digest below
+            # made again as the gate does, not read: another build could have replaced the file meanwhile
+            "ontology/shapes.ttl": shapes_bytes(self, sorted(cfg["base_iri"] + r["id"] for r in self.ids()))}
         formats = self.serializations(files["ontology/core.ttl"])
         files.update({f"ontology/{k}": v for k, v in formats.items()})
         docs = self.widoco_docs(files["ontology/core.ttl"], formats, version, parent)
@@ -929,29 +932,37 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         }
         file_list = [{"path": k, "sha256": sha256_bytes(v)} for k, v in sorted(files.items())]
         manifest["files"] = file_list
-        # Other programs can change the project while this reads it. A bundle never changes, so one that mixes two
-        # states, or holds a file that was not the one checked, must not be made.
-        if self.store.revision() != revision or self.lock() != lock \
-                or sha256_bytes(files["ontology/core.ttl"]) != build["graph_digest"] \
-                or any(sha256_bytes(files[name]) != sha for name, sha in pinned.items()):
-            raise ObaiError("conflict", "the project changed during the release, so none was made; run it again when "
-                                        "nothing else uses the project")
         files["manifest.json"] = pretty_json(manifest)
         sums = "".join(f"{sha256_bytes(v)}  {k}\n" for k, v in sorted(files.items()))
         files["SHA256SUMS"] = sums.encode("utf-8")
         self._leak_scan(files)
-        for rel, data in files.items():
-            _atomic_write(staging / rel, data)
+        # a folder of its own: another release of the same version, in another program, must not empty or fill it
+        staging = self.store.path(f"release-staging/{version}-{uuid.uuid4().hex[:8]}")
         dest = self.store.path(f"releases/{version}")
-        if dest.exists():
-            if _tree_digest(dest) == _tree_digest(staging):
-                shutil.rmtree(staging)
-                return {"release": version, "path": str(dest), "status": "unchanged", "graph_digest": build["graph_digest"]}
-            raise ObaiError("conflict", f"release {version} already exists with different content; bundles are immutable. "
-                                        "Set the next version first (obai version set, or Publish → Next release version)",
-                            {"version": "released"})
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(staging, dest)
+        try:
+            for rel, data in files.items():
+                _atomic_write(staging / rel, data)
+            # Other programs can change the project while this reads it. A bundle never changes, so one that mixes
+            # two states, holds a file that was not the one checked, or is incomplete, must not be made.
+            with self.store.frozen() as now:
+                if now != start or sha256_bytes(files["ontology/core.ttl"]) != build["graph_digest"] \
+                        or any(sha256_bytes(files[name]) != sha for name, sha in pinned.items()):
+                    raise ObaiError("conflict", "the project changed during the release, so none was made; run it again "
+                                                "when nothing else uses the project")
+                staged = {p.relative_to(staging).as_posix(): sha256_file(p) for p in staging.rglob("*") if p.is_file()}
+                if staged != {rel: sha256_bytes(data) for rel, data in files.items()}:
+                    raise ObaiError("conflict", "the files of the release are not complete, so none was made; run it again")
+                if dest.exists():
+                    if _tree_digest(dest) == _tree_digest(staging):
+                        return {"release": version, "path": str(dest), "status": "unchanged",
+                                "graph_digest": build["graph_digest"]}
+                    raise ObaiError("conflict", f"release {version} already exists with different content; bundles are "
+                                                "immutable. Set the next version first (obai version set, or "
+                                                "Publish → Next release version)", {"version": "released"})
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(staging, dest)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)  # already gone after a release
         return {"release": version, "path": str(dest), "status": "prepared", "graph_digest": build["graph_digest"],
                 "files": len(files)}
 

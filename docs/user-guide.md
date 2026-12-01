@@ -1,10 +1,10 @@
 # OntologyBuilder AI: user guide
 
-For the desktop app, version 0.1.91, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
+For the desktop app, version 0.1.92, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
 
 > **Do not use Deprecate… in version 0.1.85 or earlier on a project you want to release.** There, a deprecated term makes the required check QA-SHACL-01 fail, so no new release can be made. A signed deprecation cannot be undone. This is fixed in version 0.1.86. Check the version at the top of the window first, and see [Retire a term](#retire-a-term).
 >
-> **If your app is older than 0.1.91:** where an older version works differently, this guide says so. Before 0.1.87, you must set the next version in the terminal. Before 0.1.90, the app cannot import a vocabulary or change a term's links. Before 0.1.91, type the text of notes, reasons, labels and definitions instead of pasting it: an invisible character in pasted text can block a project after you sign.
+> **If your app is older than 0.1.92:** where an older version works differently, this guide says so. Before 0.1.87, you must set the next version in the terminal. Before 0.1.90, the app cannot import a vocabulary or change a term's links. Before 0.1.91, type the text of notes, reasons, labels and definitions instead of pasting it: an invisible character in pasted text can block a project after you sign.
 
 **Contents**
 1. [How it works](#1-how-it-works)

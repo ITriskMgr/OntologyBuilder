@@ -26,7 +26,7 @@ import yaml
 
 from . import sources as S
 from .provider import load_prompt
-from .util import ObaiError, digest, pretty_json, sha256_bytes
+from .util import ObaiError, digest, pretty_json, sha256_bytes, utf8
 
 REPO = Path(__file__).resolve().parents[2]
 CLAIMS = "runs/claims"  # tracked: one file per paid-run authorization, written before anything is sent
@@ -47,6 +47,15 @@ def _cost(tokens_in: int, tokens_out: int, price: dict | None) -> float:
     if not price:
         return 0.0
     return tokens_in * price["input"] / 1e6 + tokens_out * price["output"] / 1e6
+
+
+def _answer(path: Path) -> dict | None:
+    """A saved answer, or None if there is none, or only part of one (older versions could leave an empty file)."""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and "response" in d and isinstance(d.get("usage"), dict) else None
 
 
 class RunsMixin:
@@ -198,7 +207,7 @@ class RunsMixin:
         in_a_row = 0  # transient failures in a row (offline, asleep, rate limited, server errors)
         for item in plan["planned"]:
             out_p = cache / f"{item['key']}.json"
-            if out_p.exists():
+            if _answer(out_p) is not None:
                 done += 1
                 continue
             if cancel_flag.exists():
@@ -224,9 +233,18 @@ class RunsMixin:
                     resp, usage = provider.complete(prompt_version, prompt_text, passage), {
                         "input_tokens": 0, "output_tokens": 0, "calls": 1, "latency_ms": 0}
                 cost = _cost(usage.get("input_tokens", 0), usage.get("output_tokens", 0), price)
+                try:
+                    answer = utf8(json.dumps({"response": resp, "usage": usage, "cost_usd": round(cost, 6)},
+                                             ensure_ascii=False, sort_keys=True))
+                except ObaiError as e:  # a failed passage; its cost is counted once, below
+                    raise ObaiError(e.code, "the answer contains half of a character, so it cannot be saved", usage) \
+                        from None
                 state["spent_usd"] = round(state["spent_usd"] + cost, 6)
-                out_p.write_text(json.dumps({"response": resp, "usage": usage, "cost_usd": round(cost, 6)},
-                                            ensure_ascii=False, sort_keys=True), encoding="utf-8")
+                if price is not None:  # the cost first: a paid answer that cannot be written is still paid
+                    state_p.write_text(json.dumps(state, sort_keys=True))
+                tmp = out_p.with_suffix(".tmp")  # never half an answer: a resume would take it as done
+                tmp.write_bytes(answer)
+                tmp.replace(out_p)
                 meta.update(status="ok", usage=usage, cost_usd=round(cost, 6))
                 done += 1
                 in_a_row = 0
@@ -254,7 +272,8 @@ class RunsMixin:
             if progress:
                 progress(done, len(plan["planned"]))
         failed_keys = {f["key"] for f in state["failures"]}
-        complete = all((cache / f"{i['key']}.json").exists() or i["key"] in failed_keys for i in plan["planned"])
+        complete = all(_answer(cache / f"{i['key']}.json") is not None or i["key"] in failed_keys
+                       for i in plan["planned"])
         if state["status"] == "running" and complete:
             state["status"] = "completed"
         state_p.write_text(json.dumps(state, sort_keys=True))
@@ -324,10 +343,10 @@ class RunsMixin:
         usage = {"input_tokens": 0, "output_tokens": 0, "calls": 0, "latency_ms": 0}
         done = 0
         for i in plan["planned"]:
-            f = cache / f"{i['key']}.json"
-            if f.exists():
+            answer = _answer(cache / f"{i['key']}.json")
+            if answer is not None:
                 done += 1
-                u = json.loads(f.read_text())["usage"]
+                u = answer["usage"]
                 for k in usage:
                     usage[k] += u.get(k, 0) or 0
         return {"run": rid, "status": state["status"], "provider": plan["provider"],
@@ -345,9 +364,9 @@ class RunsMixin:
         passages = {p["key"]: p for p in self._passages()}
         responses = []
         for i in plan["planned"]:
-            f = cache / f"{i['key']}.json"
-            if f.exists() and i["key"] in passages:
-                responses.append((passages[i["key"]], json.loads(f.read_text())["response"]))
+            answer = _answer(cache / f"{i['key']}.json")
+            if answer is not None and i["key"] in passages:
+                responses.append((passages[i["key"]], answer["response"]))
         from .runs_merge import merge_candidates
         summary = self._run_summary(rid, plan, state)
 

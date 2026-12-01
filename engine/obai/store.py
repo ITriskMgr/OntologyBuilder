@@ -194,6 +194,15 @@ class ProjectStore:
         finally:
             os.close(fd)
 
+    @contextmanager
+    def frozen(self) -> Iterator[dict[str, str]]:
+        """The hash of every authoritative file, with the project lock held and interrupted changes finished: inside
+        this block, OntologyBuilder changes nothing, in any program. Another editor still can. Never call `mutate` or
+        `frozen` in it: the lock cannot be taken twice."""
+        with self._lock():
+            self.recover()
+            yield {rel: sha256_bytes((self.root / rel).read_bytes()) for rel in sorted(self._scan())}
+
     # ---------- recovery ----------
     def _check_layout(self) -> None:
         """A project can come from someone else (a folder, a clone, a backup). The store writes and deletes in these
