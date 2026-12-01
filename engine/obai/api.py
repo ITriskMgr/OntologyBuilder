@@ -69,6 +69,12 @@ class EngineState:
             raise ObaiError("not_found", "no project is open; create or open one first")
         return ApplicationService(self.project)
 
+    def refuse_while_working(self, what: str) -> None:
+        """For a change to what a build reads more than once. The caller holds `lock`."""
+        if self.working():
+            raise ObaiError("conflict", "a run or a build is still running; wait for it to finish, or cancel the run, "
+                                        f"then {what}")
+
     def start(self, run) -> None:
         with self.lock:
             self.threads = [th for th in self.threads if th.is_alive()]
@@ -147,12 +153,9 @@ def create_app(state: EngineState) -> FastAPI:
     async def version_set(request: Request):
         """The next release's version. A build reads it more than once, so never change it while one is at work."""
         b = await request.json()
-        svc = state.svc()
-        with state.lock:  # no job can start in between
-            if state.working():
-                raise ObaiError("conflict", "a run or a build is still running; wait for it to finish, or cancel the "
-                                            "run, then set the version")
-            return svc.set_version(b.get("version"), request_id=b["request_id"],
+        with state.lock:  # no job can start, and no other project can be opened, in between
+            state.refuse_while_working("set the version")
+            return state.svc().set_version(b.get("version"), request_id=b["request_id"],
                                    expected_revision=b.get("expected_revision"))
 
     @app.get("/api/orsd")
@@ -295,6 +298,24 @@ def create_app(state: EngineState) -> FastAPI:
         svc = state.svc()
         return {"lock": svc.lock(), "problems": svc.import_problems()}
 
+    @app.post("/api/imports")
+    async def imports_add(request: Request):
+        """File chosen by the owner in the main process's open dialog (not forwarded from the renderer). Baselines,
+        which can bring their own queries, stay in the terminal."""
+        b = await request.json()
+        given = {k: b.get(k).strip() if isinstance(b.get(k), str) else "" for k in ("id", "version", "license")}
+        if not all(given.values()):
+            raise ObaiError("schema_validation", "an import needs an ID, a version and a licence")
+        with state.lock:
+            state.refuse_while_working("import the vocabulary")
+            return state.svc().add_import(b["path"], import_id=given["id"], version=given["version"],
+                                          license=given["license"], replace=b.get("replace") is True, keep_role=True,
+                                          request_id=b["request_id"], expected_revision=b.get("expected_revision"))
+
+    @app.get("/api/imports/terms")
+    def imports_terms():
+        return state.svc().external_terms()
+
     @app.get("/api/imports/{import_id}/inventory")
     def inventory(import_id: str):
         return state.svc().inspect_import(import_id)
@@ -327,6 +348,12 @@ def create_app(state: EngineState) -> FastAPI:
         b = await request.json()
         return state.svc().revise_proposal(pid, b["changes"], by="api", request_id=b["request_id"],
                                            expected_revision=b.get("expected_revision"))
+
+    @app.post("/api/proposals/{pid}/links")
+    async def links_change(pid: str, request: Request):
+        b = await request.json()
+        return state.svc().change_links(pid, b.get("links"), by="app", request_id=b["request_id"],
+                                        expected_revision=b.get("expected_revision"))
 
     @app.post("/api/proposals/{pid}/evidence")
     async def evidence_add(pid: str, request: Request):

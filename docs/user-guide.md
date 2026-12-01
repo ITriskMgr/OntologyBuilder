@@ -1,8 +1,10 @@
 # OntologyBuilder AI: user guide
 
-For the desktop app, version 0.1.85, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
+For the desktop app, version 0.1.90, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
 
-> **Do not use Deprecate… in version 0.1.85 or earlier on a project you want to release.** There, a deprecated term makes the required check QA-SHACL-01 fail, so no new release can be made. A signed deprecation cannot be undone. This is fixed in version 0.1.86. Check the version in **Settings** first, and see [Retire a term](#retire-a-term).
+> **Do not use Deprecate… in version 0.1.85 or earlier on a project you want to release.** There, a deprecated term makes the required check QA-SHACL-01 fail, so no new release can be made. A signed deprecation cannot be undone. This is fixed in version 0.1.86. Check the version at the top of the window first, and see [Retire a term](#retire-a-term).
+>
+> **If your app is older than 0.1.90:** where an older version works differently, this guide says so. Before 0.1.87, you must set the next version in the terminal. Before 0.1.90, the app cannot import a vocabulary or change a term's links.
 
 **Contents**
 1. [How it works](#1-how-it-works)
@@ -60,12 +62,12 @@ Enrol only your own key: the project then accepts only decisions signed with it.
 |---|---|
 | **Overview** | Create or open a project, see its progress, manage the owner key, and build a release. |
 | **Requirements** | Write and accept the ORSD and the competency questions. |
-| **Sources** | Register documents and web pages, and see which ones changed or are missing. |
+| **Sources** | Register documents and web pages, see which ones changed or are missing, and import vocabularies. |
 | **Design** | Write, compare and approve the ontology's design. |
 | **Build / Review** | Add, edit, review and approve terms. See the graph, the tree and the pending changes. Use review workbooks. |
 | **Runs** | Ask a model to propose terms (optional). |
 | **Quality** | Sign the safeguards and read the results of the checks. |
-| **Publish** | Enter the licence and creators, build a release, open its documentation, and publish it to a folder or a local Git repository. |
+| **Publish** | Set the next version, enter the licence and creators, build a release, open its documentation, and publish it to a folder or a local Git repository. |
 | **Settings** | Language, model providers, backup and restore. |
 
 ## 4. Create an ontology
@@ -204,7 +206,8 @@ For each term, fill in the fields, choose the source under **Evidence**, click *
 
 - A property goes **from** its domain **to** its range. Here: *Equipment → hasResponsibleTeam → Team*. Check the direction.
 - **Broader term (parent)** makes a class more specific. For example, *Printer* can have *Equipment* as its parent.
-- Choose names and links carefully. The app can remove a wrong link only when it lists it as a problem. It cannot change a short name or a type, or add or replace a link. Fixing those depends on whether the term is approved ([Update an ontology](#change-a-name-type-or-link)).
+- Choose names and types carefully: the app cannot change them later. You can change the links with **Change links…** ([Change a name, type or link](#change-a-name-type-or-link)).
+- The lists also show the terms of any [imported vocabulary](#import-a-vocabulary), after the terms of the project.
 
 ### Step 6. Write and accept the competency question
 In **Requirements → Competency questions**, click **New question**. The new question is `CQ-001`.
@@ -309,10 +312,8 @@ Releases never change. **Each update needs a new version.** Use this order every
 
 ### The steps for every update
 1. **Back up the project** ([section 9](#9-back-up-restore-and-stay-safe)).
-2. **Set the next version before you approve anything.** New terms record the version that is set when you approve them. Version 0.1.85 cannot set it in the app:
-   - Quit OntologyBuilder, so that the project is not open in two places.
-   - Run the `version set` command in [section 10](#10-the-terminal-for-what-the-app-cannot-do), for example with `0.1.1`.
-   - Open the app and the project again.
+2. **Set the next version before you approve anything.** New terms record the version that is set when you approve them. In **Publish → Next release version**, enter the new version, for example `0.1.1`, and click **Set the version**. The app suggests one when the current version is already released: replace it if the table below says so. The version cannot change during a run or a build.
+   - **Before version 0.1.87:** quit OntologyBuilder, run the `version set` command in [section 10](#10-the-terminal-for-what-the-app-cannot-do), then open the app and the project again.
 3. **Make the changes** (sections below).
 4. **Compare:** in **Build / Review**, open **Pending changes**. After a first release, you can also use **Compare with the latest release**. Open the changed terms, and compare their revisions with **Compare** under **Revision diff**.
 5. **Accept or approve** each changed requirement, question, design or group of terms.
@@ -347,14 +348,22 @@ You cannot reject a pending change to an approved term: **Reject…** works only
 Click the term, then **Add evidence…** Choose the passages and say what each one does (*supports*, *contradicts* or *context*), then click **Add the chosen passages**. If the term was approved, approve the group again. The app has no button to remove evidence.
 
 ### Change a name, type or link
-Version 0.1.85 cannot do this in the term's detail. Choose the case that applies:
+**To change a link:** in **Build / Review**, click the term, then **Change links…** Choose its **Broader term (parent)** and, for a property, where it **starts from (domain)** and **leads to (range)**. Choose *None* to remove a link. Click **Save as new revision**, then approve the group.
 
-- **The term was never approved:** reject it with a reason, then add a new one. A rejected name stays in use, so the new term needs another name. Check the links and bindings that used the old proposal. **Split…** can replace a proposal with several new ones, but it keeps the same links and evidence, so it is not a way to change a link.
+- You can choose a term of the project or of an [imported vocabulary](#import-a-vocabulary). A linked term of the project must be approved before this one, or at the same time.
+- The app refuses a link of the wrong type, and a hierarchy that would loop.
+- If a saved link is no longer possible, the window names it. It is removed when you save, unless you choose another one.
+- **On a released term, changing or removing a link is breaking.** Follow [A breaking change](#a-breaking-change).
+
+**The app cannot change a short name or a type.** Choose the case that applies:
+
+- **The term was never approved:** reject it with a reason, then add a new one. A rejected name stays in use, so the new term needs another name. Check the links and bindings that used the old proposal. **Split…** can replace a proposal with several new ones, but it keeps the same links and evidence.
 - **The term is approved:** its name, type and address are part of what people may use. Do not try to force a change. Add a new term, which gets a new address, then [retire the old one](#retire-a-term) with the new one as its replacement. **Do this only with version 0.1.86 or later.**
-- **The list of problems offers "Remove this link":** use it only if the term is still correct without the link. On a released term, removing a link is breaking.
+
+**If a link is listed as a problem,** use **Change links…** next to it. Use **Remove this link** only if the term is still correct without the link. Versions before 0.1.90 have only **Remove this link**.
 
 ### Retire a term
-**Use version 0.1.86 or later** (see **Settings**). In 0.1.85 and earlier, QA-SHACL-01 expects every term to be *approved*, so a deprecated term makes every later release fail, with or without a replacement.
+**Use version 0.1.86 or later** (shown at the top of the window). In 0.1.85 and earlier, QA-SHACL-01 expects every term to be *approved*, so a deprecated term makes every later release fail, with or without a replacement.
 
 **A signed deprecation cannot be undone.** The term stays in the ontology with the same address, marked as deprecated.
 
@@ -367,6 +376,19 @@ Version 0.1.85 cannot do this in the term's detail. Choose the case that applies
 A deprecation is an editorial change, so it needs no migration note by itself.
 
 **If you deprecated a term with an older version:** your older releases are unchanged. Keep the project and its backups as they are, and do not edit its files to remove the decision: that would break the signed history. With version 0.1.86 or later, you can build and release again.
+
+### Import a vocabulary
+Do this to link your terms to the terms of another ontology (version 0.1.90 or later).
+
+1. **Check its licence.** A copy of the vocabulary is included in your releases.
+2. Get it as one **Turtle file (`.ttl`)** that declares one ontology, with a full address. A file with relative addresses needs its own `@base`. The app downloads nothing, not even the vocabularies that this one imports.
+3. In **Sources → Pinned imports and baselines**, click **Import a vocabulary…** Enter a **Short ID**, its **Version** and its **Licence**. Click **Choose the file…**
+4. **Save and approve a new design revision**, even if its text did not change: each design revision records the imported vocabularies. In **Design**, click **Save as new draft revision**, then approve it. Until then, the build stops, and **Sources** lists the problem.
+5. Choose its terms in **Add a term…** or **Change links…**
+
+To use a newer file, import it with the same ID and tick **Replace the import that has this ID**. Then approve a new design revision again, and check the links: the new file may not have the same terms. This can be a [breaking change](#a-breaking-change).
+
+Its address must not overlap your project's base address. To extend an existing ontology with its own tests (a *baseline*), use the terminal. This guide does not cover it.
 
 ### Change the requirements
 1. In **Requirements**, change the ORSD, click **Save the ORSD draft**, check **Findings**, and click **Accept revision …** for the new revision.
@@ -448,7 +470,7 @@ To test the base address for real use, publish with a web server that you contro
 
 **Include private material** adds private project files, including allowed source text and run data. Leave it off if you plan to share the backup, but remember that even a normal backup contains project content, settings, and notes. **A normal backup is not a public version of your project.** Share a prepared release instead.
 
-A backup does not include the original source files, your owner key or your cloud keys. Back up your source files separately. If saving to Downloads fails, use another folder, such as one in your home folder, and write down the exact error.
+A backup does not include the original source files, your owner key or your cloud keys. Back up your source files separately. If saving to Downloads fails, use a new file name or another folder, such as one in your home folder, and write down the exact error. Since version 0.1.88, the app shows the file and the reason.
 
 ### Restore
 Click **Restore…**, choose a backup that you made, and choose a **new, empty folder**. Then click **Open the restored project**. The original project is not replaced. Check its revision, releases and any event log problem. Check in **Sources** that the original source files are available.
@@ -479,18 +501,18 @@ To find the path, look at **Folder** in **Overview → Project** before you quit
 
 | To do this | Command |
 |---|---|
-| Set the next version | `"$OBAI" --project "$PROJECT" version set 0.1.1` |
+| Set the next version (or use **Publish**, from version 0.1.87) | `"$OBAI" --project "$PROJECT" version set 0.1.1` |
 | Show changes made outside the app | `"$OBAI" --project "$PROJECT" reconcile` |
 | Accept exactly those changes, after reading them | `"$OBAI" --project "$PROJECT" reconcile --accept` |
 | List imported vocabularies | `"$OBAI" --project "$PROJECT" import list` |
-| Import a vocabulary | `"$OBAI" --project "$PROJECT" import add "/path/to/file.ttl" --id ID --version VERSION --license LICENCE` |
+| Import a vocabulary (or use **Sources**, from version 0.1.90) | `"$OBAI" --project "$PROJECT" import add "/path/to/file.ttl" --id ID --version VERSION --license LICENCE` |
 | Allow each reasoner check more time, for example 300 seconds | `"$OBAI" --project "$PROJECT" reasoner-timeout set 300` |
 | Check whether cloud keys are stored, without showing them | `"$OBAI" secrets status` |
 | Enter a cloud key yourself | `"$OBAI" secrets set anthropic` (or `openai`, `google` or `omlx`) |
 
 Run only a command you understand. `version set` does not create a release. Never put an API key in the command: `secrets set` asks for it securely.
 
-**Imported vocabularies:** check their licence first. Then save and approve a new design revision, because each design revision records the imported vocabularies. The app can use imported vocabularies, but **Add a term…** cannot link a term to them. Linking one is an advanced task that this guide does not cover.
+**Imported vocabularies:** see [Import a vocabulary](#import-a-vocabulary). In the terminal, an import with an existing ID replaces it without asking.
 
 ## 11. Solve problems
 
@@ -506,9 +528,13 @@ Run only a command you understand. `version set` does not create a release. Neve
 | **QA-REQ-01** | Accept the ORSD and every question. Approve a design built on the accepted ORSD. |
 | **QA-SHACL-01**, with a deprecated term | In version 0.1.85 and earlier, no other release can be made after a deprecation: use 0.1.86 or later. In newer versions, build the project again first. See [Retire a term](#retire-a-term). Other QA-SHACL-01 errors have other causes. |
 | *choose the ontology's licence and creators* | Click **Go to the metadata form**. Complete it and save. |
-| *a release needs your signature first* | Open **Quality → Safeguards**, check the changes, then sign. **If the app shows a "Go to the metadata form" button here, ignore it.** |
-| *release … already exists with different content* | Set a new version. Even a pending proposal can change the release. Never delete or edit the old release. |
+| *a release needs your signature first* | Click **Go to the safeguards**, check the changes, then sign. Before version 0.1.87, ignore the "Go to the metadata form" button here, and open **Quality → Safeguards**. |
+| *release … already exists with different content* | Click **Go to the next release version**, and set a higher one. Even a pending proposal can change the release. Never delete or edit the old release. |
 | *version … is not newer than every existing release* | Choose a higher version. |
+| *An imported vocabulary is missing or was changed* | In **Sources**, import the same file again, with the same ID, version and licence. First review any outside change that the app reports. |
+| *the project changed during the release* | Nothing was released. Close other programs and agents that use the project, then build again. |
+| *locked but not in the approved design* | Save a new design revision and approve it ([Import a vocabulary](#import-a-vocabulary)). |
+| **file_error** | The message names the file and the reason. If macOS or a security program refused access, choose another folder. If the disk is full, free some space. Then do the operation again. |
 | *breaking changes … write a consumer migration note* | Follow [A breaking change](#a-breaking-change), or correct the change if it was a mistake. |
 | *project file(s) changed outside OntologyBuilder* | Find out why, then review the changes. Do not accept changes you do not recognise. |
 | A reasoner check is *inconclusive* or *timed out* | Simplify the model if you can. Or allow more time in the terminal, then build again. |

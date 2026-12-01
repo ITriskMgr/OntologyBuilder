@@ -126,10 +126,18 @@ def test_what_is_refused_here_and_what_the_other_way_accepts(svc, case):
     assert svc.propose_term(copy.deepcopy(payload), evidence=copy.deepcopy(evidence), request_id="loose")["status"] == "proposed"
 
 
-@pytest.mark.parametrize("parent,code", [("P-9999", "not_found"), ("https://example.org/obuv/ArtifactRevision", "not_found"),
-                                         (["P-0001"], "not_found"), (5, "not_found")])
-def test_a_link_must_be_to_a_proposal_of_this_project(svc, parent, code):
+@pytest.mark.parametrize("parent,code", [("P-9999", "not_found"), ("https://example.org/nowhere/X", "not_found"),
+                                         (["P-0001"], "not_found"), (5, "not_found"),
+                                         ("https://example.org/obuv/relatesTo", "schema_validation")])
+def test_a_link_must_be_to_a_proposal_or_to_an_imported_term_of_the_right_kind(svc, parent, code):
     _refused(svc, {**TERM, "parent": parent}, code=code)
+
+
+def test_a_link_can_be_to_an_imported_term(svc):
+    """BACKLOG 77: the terminal could already do this."""
+    pid = svc.add_term({**TERM, "parent": "https://example.org/obuv/ArtifactRevision"}, evidence=EV, request_id="a")["proposal"]
+    assert svc.member_problems(svc.group_view("terms/core")["members"]) == []
+    assert svc._load_proposals()[-1]["id"] == pid
 
 
 def test_a_link_to_a_term_that_is_no_longer_live_is_refused(svc):

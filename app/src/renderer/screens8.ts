@@ -13,15 +13,36 @@ let termSending: Promise<{ refusal: any; here: boolean }> | null = null;
 const PASSAGES = 10;
 const LIVE_STATUSES = ["proposed", "approved", "changed-after-approval"];
 
-// A list of this project's live terms of one kind. A choice that is no longer possible is cleared.
-function termSelect(labelKey: string, key: "parent" | "domain" | "range", kind: TermKind, states: any[]): HTMLElement {
-  const possible = states.filter((s) => s.kind === kind && LIVE_STATUSES.includes(s.status));
-  if (!possible.some((s) => s.proposal === termDraft[key])) termDraft[key] = "";
-  const sel = el("select", { id: "term-" + key, "aria-label": t(labelKey), onchange: () => { termDraft[key] = sel.value; } },
+type Links = { parent: string; domain: string; range: string };
+type LinkTargets = { states: any[]; external: any[]; unreadable: string[]; saved?: Links }; // saved: a link can stay on a deprecated term, not be moved to one
+async function linkTargets(): Promise<LinkTargets | null> {
+  const [states, external] = await Promise.all([call("GET", "/api/proposals"), call("GET", "/api/imports/terms")]);
+  return states && external ? { states, external: external.terms, unreadable: external.unreadable } : null;
+}
+// An import that cannot be read does not close the forms: its terms are not offered, and this says so.
+const unreadableNote = (targets: LinkTargets): HTMLElement | string => targets.unreadable.length
+  ? el("p", { class: "warn", id: "imports-unreadable" }, `${t("links.unreadable")} ${targets.unreadable.join(", ")}. ${t("links.unreadable_fix")}`) : "";
+// A list of this project's live terms of one kind, then the imported ones. A choice that is no longer possible is cleared.
+function termSelect(labelKey: string, into: Links, key: keyof Links, kind: TermKind, targets: LinkTargets): HTMLElement {
+  const possible = targets.states.filter((s) => s.kind === kind
+    && (LIVE_STATUSES.includes(s.status) || (s.status === "deprecated" && targets.saved?.[key] === s.proposal)));
+  const imported = targets.external.filter((x) => x.kind === kind);
+  // a saved link that cannot be checked now is kept, and the engine refuses to save it until it can be checked
+  const unchecked = targets.unreadable.length && /^https?:/.test(into[key]) && targets.saved?.[key] === into[key] && !imported.some((x) => x.iri === into[key]) ? into[key] : "";
+  if (!unchecked && !possible.some((s) => s.proposal === into[key]) && !imported.some((x) => x.iri === into[key])) into[key] = "";
+  const option = (value: string, text: string): HTMLElement => el("option", { value, selected: into[key] === value }, text);
+  const sel = el("select", { id: "term-" + key, "aria-label": t(labelKey), onchange: () => { into[key] = sel.value; } },
     el("option", { value: "" }, t("addterm.nothing")),
-    ...possible.map((s) => el("option", { value: s.proposal, selected: termDraft[key] === s.proposal },
-      `${s.proposal} ${s.name} (${tv("pstatus.", s.status)})`)));
+    unchecked ? option(unchecked, `${t("links.unchecked")} <${unchecked}>`) : null,
+    ...possible.map((s) => option(s.proposal, `${s.proposal} ${s.name} (${tv("pstatus.", s.status)})`)),
+    imported.length ? el("optgroup", { label: t("addterm.imported") }, ...imported.map((x) =>
+      option(x.iri, `${x.labels[LANG] ?? x.labels.en ?? x.labels[""] ?? ""} <${x.iri}>`.trim()))) : null);
   return el("label", { class: "field" }, el("span", { class: "flabel" }, t(labelKey)), sel);
+}
+function linkSelects(into: Links, kind: TermKind, targets: LinkTargets): HTMLElement[] {
+  if (kind !== "object_property") { into.domain = ""; into.range = ""; return [termSelect("addterm.parent", into, "parent", kind, targets)]; }
+  return [termSelect("addterm.parent", into, "parent", kind, targets), termSelect("addterm.domain", into, "domain", "class", targets),
+    termSelect("addterm.range", into, "range", "class", targets)];
 }
 
 // Passages chosen as evidence, and the list to choose from. Where a source may not be quoted, the engine sends only
@@ -112,16 +133,11 @@ async function openAddTerm(): Promise<void> {
     if (refusal) setNotice(null);
     if (!late.here) return;
   }
-  const [states, sources] = await Promise.all([call("GET", "/api/proposals"), usableSources()]);
-  if (!states || !sources) return;
+  const [targets, sources] = await Promise.all([linkTargets(), usableSources()]);
+  if (!targets || !sources) return;
   const problem = el("p", { class: "bad", role: "alert", id: "add-term-error" });
   const links = el("div", { id: "term-links" });
-  const drawLinks = (): void => {
-    const property = termDraft.kind === "object_property";
-    if (!property) { termDraft.domain = ""; termDraft.range = ""; }
-    links.replaceChildren(termSelect("addterm.parent", "parent", termDraft.kind, states),
-      ...(property ? [termSelect("addterm.domain", "domain", "class", states), termSelect("addterm.range", "range", "class", states)] : []));
-  };
+  const drawLinks = (): void => links.replaceChildren(...linkSelects(termDraft, termDraft.kind, targets));
   const kind = el("select", { id: "term-kind", "aria-label": t("addterm.kind"), onchange: () => {
     termDraft.kind = kind.value === "object_property" ? "object_property" : "class"; drawLinks();
   } }, ...["class", "object_property"].map((k) => el("option", { value: k, selected: termDraft.kind === k }, t("addterm.kind." + k))));
@@ -130,7 +146,7 @@ async function openAddTerm(): Promise<void> {
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("addterm.kind")), kind),
     textField("addterm.name", termDraft, "name"), el("p", { class: "muted" }, t("addterm.name_note")),
     biField("review.label", termDraft, "labels"), biField("review.definition", termDraft, "definitions", true, 3),
-    el("h3", {}, t("addterm.links")), el("p", { class: "muted" }, t("addterm.links_note")), links,
+    el("h3", {}, t("addterm.links")), el("p", { class: "muted" }, t("addterm.links_note")), unreadableNote(targets), links,
     evidenceOrSources(sources, termDraft, "addterm.evidence_note", () => dlg.close()));
   const dlg = openDialog("addterm.title", body, [btn("addterm.add", () => {
     if (termSending) return; // a double click adds one term
@@ -198,6 +214,78 @@ async function openAddEvidence(pid: string, name: string, fromList = false): Pro
   document.getElementById("term-source")?.focus();
 }
 
+// Change the links of the term that the button was drawn with (BACKLOG 77). It makes a new revision; nothing is signed
+// here. What is shown is what is saved: a link that is no longer possible is shown as "None", and said above the list.
+async function openLinks(pid: string, fromList = false): Promise<void> {
+  setError(null);
+  const [targets, p] = await Promise.all([linkTargets(), call("GET", `/api/proposals/${pid}`)]);
+  if (!targets || !p) return;
+  const now = p.revisions[p.revisions.length - 1].payload, kind = now.kind as TermKind;
+  const links: Links = { parent: now.parent ?? "", domain: now.domain ?? "", range: now.range ?? "" };
+  const before = { ...links };
+  const others = { ...targets, saved: before, states: targets.states.filter((s) => s.proposal !== pid) };
+  const selects = linkSelects(links, kind, others); // clears a link that is no longer possible
+  const lost = (["parent", "domain", "range"] as const).filter((k) => before[k] && !links[k]);
+  const problem = el("p", { class: "bad", role: "alert", id: "links-error" });
+  const body = el("div", { class: "form" }, el("p", {}, el("b", {}, `${pid} ${now.name}`)), el("p", { class: "muted" }, t("links.note")),
+    p.state.approved_revision ? el("p", { class: "warn", id: "links-breaking" }, t("links.breaking")) : "",
+    lost.length ? el("p", { class: "warn", id: "links-lost" }, `${t("links.lost")} ${lost.map((k) => `${t("addterm." + k)} (${before[k]})`).join(", ")}`) : "",
+    unreadableNote(targets), ...selects);
+  let sending = false;
+  const dlg = openDialog("links.title", body, [btn("links.save", () => { void (async () => {
+    if (sending) return; // a double click
+    setError(null); problem.textContent = "";
+    sending = true;
+    const r = await sendForm(`/api/proposals/${pid}/links`, { links, request_id: uid(), expected_revision: p.revision_of_project });
+    sending = false;
+    if (isErr(r)) { showRefusal(dlg, problem, r); return; }
+    dlg.close();
+    setNotice(r.status === "unchanged" ? t("links.unchanged") : `${t("links.done")} ${r.proposal} r${r.revision}`);
+    await reopenTerm(pid, fromList);
+  })(); }, { primary: true, id: "btn-do-links" })], "dlg-links");
+  fitDialog(dlg, problem);
+  document.getElementById("term-parent")?.focus();
+}
+
+// Pin a vocabulary (BACKLOG 77). main opens the native dialog for the file. Nothing is signed here: a new design
+// revision has to be approved before the next build, and the Sources screen says so until then.
+const vocabulary = { id: "", version: "", license: "", replace: false };
+let sendImport = (a: ObaiImportArgs): Promise<any> => window.obai.importVocabulary(a); // so that the smoke check can hold an answer back
+let importSending: Promise<void> | null = null; // until the answer is handled: an import that works empties the draft
+async function openImport(): Promise<void> {
+  setError(null);
+  if (importSending) {
+    setNotice(t("import.wait"));
+    await importSending;
+    if ($("notice-box").textContent === t("import.wait")) setNotice(null); // a cancelled dialog says nothing
+    if (currentScreen !== "sources" || dialogOpen()) return;
+  }
+  const problem = el("p", { class: "bad", role: "alert", id: "import-error" });
+  const again = el("input", { type: "checkbox", id: "import-replace", checked: vocabulary.replace, onchange: () => { vocabulary.replace = again.checked; } });
+  const body = el("div", { class: "form" }, el("p", { class: "muted" }, t("import.note")), el("p", { class: "warn" }, t("import.design")),
+    textField("import.id", vocabulary, "id"), el("p", { class: "muted" }, t("import.id_note")),
+    textField("imports.version", vocabulary, "version"), textField("imports.licence", vocabulary, "license"),
+    el("p", { class: "muted" }, t("import.licence_note")), el("label", { class: "field check" }, again, t("import.replace")));
+  const dlg = openDialog("import.title", body, [btn("import.choose", () => {
+    if (importSending) return; // a double click
+    setError(null); problem.textContent = "";
+    const v = { id: vocabulary.id.trim(), version: vocabulary.version.trim(), license: vocabulary.license.trim(), replace: vocabulary.replace };
+    if (!v.id || !v.version || !v.license) { problem.textContent = t("import.missing"); return; }
+    importSending = (async () => {
+      const r = await sendImport({ ...v, expected_revision: proj?.revision }).catch((e) => ({ error: "internal", message: String(e) }));
+      if (isErr(r)) { showRefusal(dlg, problem, r); return; }
+      if (r.cancelled) return;
+      Object.assign(vocabulary, { id: "", version: "", license: "", replace: false });
+      dlg.close();
+      setNotice(r.status === "unchanged" ? t("import.unchanged") : r.status === "repaired" ? `${t("import.repaired")} ${r.import} ${r.version}`
+        : `${t("import.done")} ${r.import} ${r.version}. ${t("import.design")}`);
+      if (currentScreen === "sources") await showScreen("sources", true);
+    })().finally(() => { importSending = null; });
+  }, { primary: true, id: "btn-do-import" })], "dlg-import");
+  fitDialog(dlg, problem);
+  dlg.querySelector("input")?.focus();
+}
+
 // Why the group cannot be approved yet (BACKLOG 87): each problem, with a button for its way out when the app has one.
 // Rejecting the proposal is always possible.
 function problemList(problems: any[]): HTMLElement {
@@ -219,7 +307,11 @@ function problemList(problems: any[]): HTMLElement {
   };
   const wayOut = (p: any, i: number): HTMLElement | string => {
     const more = { id: "fix-" + i, ghost: true, suffix: ` (${p.proposal})` };
-    if (["not_for_class", "unknown", "wrong_kind", "undeclared", "not_approved"].includes(p.code)) return btn("problem.remove_link", () => { void removeLink(p); }, more);
+    if (p.code === "unreadable") return btn("problem.go_imports", () => goTo("sources", "imports-card"), more); // import the same file again
+    if (["not_for_class", "unknown", "wrong_kind", "undeclared", "not_approved"].includes(p.code)) {
+      return el("span", { class: "row" }, btn("problem.remove_link", () => { void removeLink(p); }, more),
+        btn("links.open", () => { void openLinks(p.proposal, true); }, { ...more, id: "links-" + i }));
+    }
     if (p.field === "evidence") return btn("addev.open", () => { void openAddEvidence(p.proposal, p.name, true); }, more);
     const text = /^(labels|definitions)\.(en|fr)$/.exec(p.field); // open it at the text to complete
     if (text) return btn("problem.open", () => openTerm(p.proposal, `edit-${text[1] === "labels" ? "label" : "def"}-${text[2]}`), more);

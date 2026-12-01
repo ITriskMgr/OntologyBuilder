@@ -11,6 +11,9 @@ interface ObaiApproveGroupArgs {
   design_digest: string;
   expected_revision?: number;
 }
+interface ObaiImportArgs {
+  id: string; version: string; license: string; replace: boolean; expected_revision?: number;
+}
 interface ObaiRegisterArgs {
   kind: "file" | "folder" | "url";
   rights: string;
@@ -58,6 +61,7 @@ interface ObaiBridge {
   openDocs(args: { version: string; lang: "en" | "fr" }): Promise<any>;
   smokeTouch(): Promise<any>;
   rejectProposals(args: { members: { proposal: string; revision: number; hash: string }[]; reason: string }): Promise<any>;
+  importVocabulary(args: ObaiImportArgs): Promise<any>;
   deprecateTerm(args: { term: string; replacement?: string | null; note: string }): Promise<any>;
   applyImport(args: { import: string; rows?: number[] }): Promise<any>;
   exportWorkbook(args: { group?: string; audience: "internal" | "external" }): Promise<any>;

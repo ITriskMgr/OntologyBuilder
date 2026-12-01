@@ -360,7 +360,8 @@ function detailPane(): HTMLElement | null {
       a.language ? el("span", { class: "muted" }, ` (${a.language})`) : null);
   })) : el("p", { class: "muted" }, rv.detailMissing ? t("review.evidence_unavailable") : t("findings.none")));
   if (rv.detail && LIVE_STATUSES.includes(rv.detail.state?.status)) {
-    c.append(el("div", { class: "actions" }, btn("addev.open", () => { void openAddEvidence(it.id, it.name ?? ""); }, { id: "btn-add-evidence", ghost: true })));
+    c.append(el("div", { class: "actions" }, btn("addev.open", () => { void openAddEvidence(it.id, it.name ?? ""); }, { id: "btn-add-evidence", ghost: true }),
+      btn("links.open", () => { void openLinks(it.id); }, { id: "btn-links", ghost: true })));
   }
   // notes
   c.append(el("h3", {}, t("review.notes")), notesPanel(it.id));

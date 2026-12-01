@@ -11,6 +11,7 @@ and stops the build (QA-IMPORT-01). The deterministic build never fetches anythi
 from __future__ import annotations
 
 import re
+from html import escape
 from pathlib import Path
 
 import rdflib
@@ -20,6 +21,42 @@ from .util import ObaiError, digest, sha256_bytes
 LOCK = "imports/lock.yaml"
 OWL = rdflib.OWL
 DECLARED = (OWL.Class, OWL.ObjectProperty, OWL.DatatypeProperty, OWL.AnnotationProperty, OWL.NamedIndividual)
+NO_BASE = "http://no-base.invalid/"  # what a relative address becomes; without it, rdflib uses the current folder
+# rdflib only warns about these, then cannot write them: the build would stop after the owner has signed. A surrogate
+# cannot be written as UTF-8 either.
+NOT_IN_ADDRESS = re.compile(r"[\s<>\"{}|\\^`\x00-\x20\x7f-\x9f\ud800-\udfff]")
+SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def read_vocabulary(name: str, data: bytes) -> tuple[rdflib.Graph, str, str | None]:
+    """(graph, ontology address, version address) of a file that can come from anyone. Everything that a later build
+    could not use, or that would depend on this Mac, is refused before anything is written."""
+    def bad(why: str) -> ObaiError:
+        return ObaiError("schema_validation", f"{name}: {why}")
+    try:
+        g = rdflib.Graph().parse(data=data.decode("utf-8"), format="turtle", publicID=NO_BASE)
+    except Exception as e:  # noqa: BLE001 - whatever the parser raises: the file comes from outside
+        raise bad(f"this is not a Turtle file in UTF-8 ({type(e).__name__})") from None
+    nodes = {n for triple in g for n in triple}
+    for node in nodes | {n.datatype for n in nodes if isinstance(n, rdflib.Literal) and n.datatype}:
+        if isinstance(node, rdflib.URIRef):
+            if str(node).startswith(NO_BASE):
+                raise bad("it has a relative address (<...> or a prefix without http://) but no @base, so nothing says "
+                          "what this address is")
+            if NOT_IN_ADDRESS.search(str(node)):
+                raise bad(f"the address {str(node)[:200]!a} contains a character that an address cannot have")
+        elif isinstance(node, rdflib.Literal) and SURROGATE.search(str(node)):
+            raise bad("a text contains a character that cannot be saved")
+    onts = list(g.subjects(rdflib.RDF.type, OWL.Ontology))
+    if len(onts) != 1:
+        raise ObaiError("unsupported_construct", "an import must declare exactly one owl:Ontology")
+    versions = list(g.objects(onts[0], OWL.versionIRI))
+    if len(versions) > 1:
+        raise bad("its ontology has more than one owl:versionIRI")
+    for what, node in (("ontology", onts[0]), *(("version", v) for v in versions)):
+        if not isinstance(node, rdflib.URIRef) or not str(node).startswith(("http://", "https://", "urn:")):
+            raise bad(f"its {what} needs an address that starts with http://, https:// or urn:")
+    return g, str(onts[0]), str(versions[0]) if versions else None
 
 
 class ImportsMixin:
@@ -27,8 +64,10 @@ class ImportsMixin:
         return (self.store.read_yaml(LOCK) or {}).get("imports", [])
 
     def add_import(self, path: str, *, import_id: str, version: str, license: str, role: str = "import",
-                   companions_dir: str | None = None, request_id: str, expected_revision: int | None = None) -> dict:
-        """Pin an ontology. A baseline may bring companions (queries/, fixtures/, expected/): its own
+                   companions_dir: str | None = None, replace: bool = True, keep_role: bool = False,
+                   request_id: str, expected_revision: int | None = None) -> dict:
+        """Pin an ontology. With `replace=False`, another content or version under the same ID is refused. With
+        `keep_role`, so is an import that would change role: a baseline would lose its own queries. A baseline may bring companions (queries/, fixtures/, expected/): its own
         downstream queries, pinned with checksums and rerun against baseline + extension (QA-BASELINE-01)."""
         if role not in ("import", "baseline"):
             raise ObaiError("schema_validation", "role must be import or baseline")
@@ -40,12 +79,7 @@ class ImportsMixin:
         if not src.is_file():
             raise ObaiError("not_found", f"no file {path}")
         data = src.read_bytes()  # read once; the original is never modified
-        g = rdflib.Graph().parse(data=data.decode("utf-8"), format="turtle")
-        onts = list(g.subjects(rdflib.RDF.type, OWL.Ontology))
-        if len(onts) != 1:
-            raise ObaiError("unsupported_construct", "an import must declare exactly one owl:Ontology")
-        ont = str(onts[0])
-        viri = g.value(onts[0], OWL.versionIRI)
+        _, ont, viri = read_vocabulary(src.name, data)
         base = self.config()["base_iri"]
         ns = ont.rsplit("/", 1)[0] + "/"
         if base.startswith(ns) or ns.startswith(base):
@@ -59,7 +93,7 @@ class ImportsMixin:
                     if f.is_file():
                         companions[f"imports/{import_id}-{version}/{sub_}/{f.name}"] = f.read_bytes()
         entry = {"id": import_id, "version": version, "role": role, "ontology_iri": ont,
-                 "version_iri": str(viri) if viri else None, "namespace": ns,
+                 "version_iri": viri, "namespace": ns,
                  "file": f"imports/{import_id}-{version}.ttl", "sha256": sha256_bytes(data),
                  "license": license, "source_name": src.name,
                  "companions": [{"file": k, "sha256": sha256_bytes(v)} for k, v in sorted(companions.items())]}
@@ -67,8 +101,19 @@ class ImportsMixin:
         def fn(tx):
             entries = [e for e in self.lock() if e["id"] != import_id]
             old = next((e for e in self.lock() if e["id"] == import_id), None)
+            if old is not None and keep_role and old["role"] != role:
+                raise ObaiError("conflict", f"{import_id} is a {old['role']}, so it cannot be replaced by an {role} "
+                                            "here; use the terminal (obai import add)")
+            if old == entry and self._import_graph(old) is None:  # the same import again: put back what was damaged
+                tx.write(entry["file"], data)
+                for k, v in companions.items():
+                    tx.write(k, v)
+                return {"import": import_id, "version": version, "sha256": entry["sha256"], "status": "repaired"}
             if old == entry:
-                return {"import": import_id, "status": "unchanged", "sha256": entry["sha256"]}
+                return {"import": import_id, "version": version, "status": "unchanged", "sha256": entry["sha256"]}
+            if old is not None and not replace:
+                raise ObaiError("conflict", f"an import with the ID {import_id} exists ({old['version']}); choose "
+                                            "another ID, or replace it")
             tx.write(entry["file"], data)
             for k, v in companions.items():
                 tx.write(k, v)
@@ -108,17 +153,56 @@ class ImportsMixin:
                 out.append(f"{i[0]} {i[1]}: in the approved design but not in the lock")
         return out
 
+    def _import_graph(self, e: dict) -> rdflib.Graph | None:
+        """A locked import, or None if it is missing, is not the locked file, or cannot be read."""
+        if not self.store.exists(e["file"]):
+            return None
+        data = self.store.read_bytes(e["file"])
+        if sha256_bytes(data) != e["sha256"]:
+            return None
+        try:
+            return rdflib.Graph().parse(data=data.decode("utf-8"), format="turtle", publicID=NO_BASE)
+        except Exception:  # noqa: BLE001 - an import added by an older version can be anything
+            return None
+
+    def _can_be_imported(self, node) -> bool:
+        """Never an address of this project: a vocabulary can mention it, and its own checks would not be made."""
+        return (isinstance(node, rdflib.URIRef) and not NOT_IN_ADDRESS.search(str(node))
+                and not str(node).startswith((NO_BASE, self.config()["base_iri"])))
+
+    def unreadable_imports(self) -> list[str]:
+        return [f"{e['id']} {e['version']}" for e in self.lock() if self._import_graph(e) is None]
+
     def declared_external_iris(self) -> set[str]:
         out: set[str] = set()
-        for text in self.locked_import_texts():
-            g = rdflib.Graph().parse(data=text, format="turtle")
-            for t in DECLARED:
-                out.update(str(s) for s in g.subjects(rdflib.RDF.type, t) if isinstance(s, rdflib.URIRef))
+        for e in self.lock():
+            g = self._import_graph(e)
+            for t in DECLARED if g is not None else ():
+                out.update(str(s) for s in g.subjects(rdflib.RDF.type, t) if self._can_be_imported(s))
         return out
 
+    def external_terms(self) -> dict:
+        """terms: the classes and object properties that a term of this project can have a link to. unreadable: the
+        locked imports that cannot be used, so a link to one of their terms can be neither checked nor offered."""
+        out: dict[tuple[str, str], dict] = {}
+        unreadable = []
+        for e in self.lock():
+            g = self._import_graph(e)
+            if g is None:
+                unreadable.append(f"{e['id']} {e['version']}")
+                continue
+            for kind, rdf_type in (("class", OWL.Class), ("object_property", OWL.ObjectProperty)):
+                for s in g.subjects(rdflib.RDF.type, rdf_type):
+                    if self._can_be_imported(s) and str(s).startswith(("http://", "https://")):
+                        labels = {lb.language or "": str(lb) for lb in g.objects(s, rdflib.RDFS.label)
+                                  if isinstance(lb, rdflib.Literal) and not SURROGATE.search(str(lb))}
+                        out.setdefault((str(s), kind), {"iri": str(s), "kind": kind, "labels": labels,
+                                                        "import": e["id"]})
+        return {"terms": [out[k] for k in sorted(out)], "unreadable": unreadable}
+
     def catalog_xml(self) -> bytes:
-        rows = "".join(f'  <uri name="{e["version_iri"] or e["ontology_iri"]}" uri="{e["file"]}"/>\n'
-                       f'  <uri name="{e["ontology_iri"]}" uri="{e["file"]}"/>\n' for e in self.lock())
+        rows = "".join(f'  <uri name="{escape(iri)}" uri="{e["file"]}"/>\n' for e in self.lock()
+                       for iri in (e["version_iri"] or e["ontology_iri"], e["ontology_iri"]))
         return ('<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
                 '<catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">\n'
                 f"{rows}</catalog>\n").encode("utf-8")

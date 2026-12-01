@@ -403,6 +403,7 @@ async function smokePublishForm(): Promise<Record<string, any>> {
         leaveThen(async () => ({}), "trust.open"); await run(`dialog-leave-warning/${lang}`); closeDialogs();
         warnThen("trust.restore_title", "trust.restore", () => undefined); await run(`dialog-restore/${lang}`); closeDialogs();
         warnThen("trust.backup_title", "trust.backup", () => undefined); await run(`dialog-backup/${lang}`); closeDialogs();
+        openImport(); await run(`dialog-import/${lang}`); closeDialogs();
         const real = readActivity;
         readActivity = async () => ({ working: true, also_used_by: ["agent", "app", "terminal"] });
         await checkActivity(); await run(`banner/${lang}`);
@@ -517,7 +518,7 @@ const FIT_FORMS: Record<string, FitForm> = {
     } } };
 // The problems shown for the group, with the accessible name of each button (accessibility pass).
 const SAMPLE_PROBLEMS = ["missing:evidence", "missing:definitions.fr", "withheld:labels.en", "missing:name", "kind:kind", "not_for_class:domain",
-  "unknown:parent", "wrong_kind:range", "undeclared:parent", "not_approved:parent"].map((x) => {
+  "unknown:parent", "wrong_kind:range", "undeclared:parent", "unreadable:parent", "not_approved:parent"].map((x) => {
   const [code, field] = x.split(":"); return { proposal: "P-0001", name: "Sample", code, field, target: "P-0002" };
 });
 // A conflict whose list is long enough to fill a small window.
@@ -665,6 +666,162 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
 
 // Add a term (BACKLOG 78), with the real buttons and fields. The example has a source that may be quoted (SRC-001)
 // and one that may not (SRC-002).
+// Change the links of a term, also to an imported one (BACKLOG 77), with the real buttons. The example has the import.
+(window as any).smokeLinks = async (): Promise<Record<string, any>> => {
+  const failed: string[] = [], out: Record<string, any> = {};
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const UV = "https://example.org/obuv/", lang = LANG;
+  const pick = (id: string, value: string): void => { const s = $$(id); if (!s) { failed.push(`no ${id}`); return; } s.value = value; s.dispatchEvent(new Event("change")); };
+  const imported = (id: string): string[] => Array.from(document.querySelectorAll(`#${id} optgroup option`)).map((o: any) => o.value);
+  const last = async (pid: string): Promise<any> => { const p = await window.obai.api("GET", `/api/proposals/${pid}`); return p.revisions[p.revisions.length - 1]; };
+  const make = async (name: string, more: any): Promise<string> => (await window.obai.api("POST", "/api/proposals", { payload: { kind: "class", name,
+    labels: { en: name, fr: name }, definitions: { en: "A.", fr: "Un." }, ...more }, evidence: [], group: "terms/smoke", request_id: uid() })).proposal;
+  const open = async (pid: string): Promise<void> => { // the cursor is elsewhere: the button must act on the term shown
+    await loadDetail(pid); rv.cur = items().findIndex((i) => i.id !== pid); await renderScreen();
+    check(`control: the cursor is not on ${pid}`, curItem()?.id !== pid && rv.detail?.id === pid);
+    $$("btn-links")?.click();
+    check(`the window opens for ${pid}`, await waitFor(() => windowOpen("dlg-links") && ($$("dlg-links").textContent ?? "").includes(pid)));
+  };
+  const close = async (): Promise<void> => { $$("dlg-links-close")?.click(); await waitFor(() => !$$("dlg-links")); };
+  // after a save, the app opens the term again and moves to it at the very end: wait for that before opening another
+  const reopened = async (pid: string): Promise<void> => {
+    check(`${pid} is shown again`, await waitFor(() => !$$("dlg-links") && rv.detail?.id === pid && curItem()?.id === pid && document.activeElement?.id === "detail", 8000));
+  };
+  try {
+    LANG = "fr"; rv.view = "list"; rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" };
+    const a = await make("SmokeLinkA", {}), b = await make("SmokeLinkB", { parent: a });
+    const p = await make("SmokeLinkProperty", { kind: "object_property", domain: a, range: b });
+    await showScreen("review");
+    await open(p);
+    check("a property has three links, with what is saved", $$("term-domain")?.value === a && $$("term-range")?.value === b && $$("term-parent")?.value === "");
+    check("only imported terms of the right kind", imported("term-domain").includes(UV + "Artifact") && !imported("term-domain").includes(UV + "relatesTo")
+      && imported("term-parent").includes(UV + "relatesTo") && !imported("term-parent").includes(UV + "Artifact"));
+    check("not itself", !Array.from($$("term-parent").options).some((o: any) => o.value === p));
+    check("a term never approved has no warning about a release", !$$("links-breaking") && !$$("links-lost"));
+    pick("term-domain", UV + "Artifact"); pick("term-range", "");
+    const revision = (await last(p)).revision;
+    $$("btn-do-links")?.click(); $$("btn-do-links")?.click(); // a double click
+    check("the links are saved", await waitFor(() => !$$("dlg-links") && rv.detail?.id === p && rv.detail.revisions.length === revision + 1, 8000));
+    await reopened(p);
+    const saved = await last(p);
+    check("once, and only the links changed", saved.revision === revision + 1 && saved.payload.domain === UV + "Artifact" && saved.payload.range === undefined && saved.payload.labels.fr === "SmokeLinkProperty");
+    check("the notice names it", ($("notice-box").textContent ?? "") === `${t("links.done")} ${p} r${revision + 1}`);
+
+    await open(a);
+    check("a class has only a parent", !!$$("term-parent") && !$$("term-domain") && !$$("term-range"));
+    pick("term-parent", b); $$("btn-do-links")?.click(); // b is below a
+    check("a loop is refused, in the window", await waitFor(() => ($$("links-error")?.textContent ?? "").includes("loop"), 8000) && windowOpen("dlg-links"));
+    check("nothing was written", (await last(a)).revision === 1);
+    pick("term-parent", ""); $$("btn-do-links")?.click();
+    check("no change makes no revision", await waitFor(() => !$$("dlg-links") && ($("notice-box").textContent ?? "") === t("links.unchanged"), 8000) && (await last(a)).revision === 1);
+    await reopened(a);
+
+    const approved = (await window.obai.api("GET", "/api/proposals")).find((s: any) => s.status === "approved");
+    if (approved) {
+      await open(approved.proposal);
+      check("an approved term has the warning about a release", !!$$("links-breaking"));
+      await close();
+    }
+    // a saved link to a deprecated term stays possible, for that link only (the plain smoke has no deprecated term)
+    const all: any[] = await window.obai.api("GET", "/api/proposals");
+    const child = all.find((s) => s.kind === "object_property" && s.status === "approved");
+    const old = child ? (await last(child.proposal)).payload.domain : "";
+    if (child && all.some((s) => s.proposal === old && s.status === "deprecated")) {
+      out.deprecated = true;
+      await open(child.proposal);
+      const offered = (id: string): boolean => Array.from($$(id)?.options ?? []).some((o: any) => o.value === old);
+      check("a saved link to a deprecated term is kept", $$("term-domain")?.value === old && !$$("links-lost"));
+      check("control: no other link can be moved to it", !offered("term-range"));
+      await close();
+    }
+    // an import that cannot be read: its saved link is kept, the others can be chosen, and the window says so
+    const kept: Links = { parent: UV + "Artifact", domain: "", range: "" };
+    const broken: LinkTargets = { states: await window.obai.api("GET", "/api/proposals"), external: [], unreadable: ["obuv 0.1.0"], saved: { ...kept } };
+    const shownLink = linkSelects(kept, "class", broken)[0].querySelector("select") as HTMLSelectElement;
+    check("a saved link that cannot be checked is kept", kept.parent === UV + "Artifact" && shownLink.value === kept.parent && (shownLink.selectedOptions[0]?.textContent ?? "").includes(t("links.unchecked")));
+    check("the other terms are still listed", shownLink.options.length > 2 && (unreadableNote(broken) as HTMLElement).textContent!.includes("obuv 0.1.0"));
+    const notSaved: Links = { ...kept };
+    linkSelects(notSaved, "class", { ...broken, saved: undefined });
+    check("control: it cannot be a new choice, or stay when every import can be read", notSaved.parent === "");
+    const again: Links = { ...kept };
+    linkSelects(again, "class", { ...broken, unreadable: [] });
+    check("control: nor when every import can be read", again.parent === "" && unreadableNote({ ...broken, unreadable: [] }) === "");
+    // a saved link that is no longer possible: it is named, not silently changed
+    const gone = await make("SmokeLinkGone", { parent: "https://example.org/nowhere/X" });
+    await showScreen("review", true);
+    await open(gone);
+    check("a link that is no longer possible is named", ($$("links-lost")?.textContent ?? "").includes("https://example.org/nowhere/X"));
+    await close();
+    check("closing changes nothing", (await last(gone)).revision === 1);
+    for (const bad of ["/api/imports", "/api/proposals/P-0001/links?x=1", "/api/proposals/../links"]) {
+      check(`not forwarded: ${bad}`, (await window.obai.api("POST", bad, {})).error === "path_not_allowed");
+    }
+  } catch (e) { failed.push(String(e)); }
+  LANG = lang;
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  rv.detailId = null; setError(null);
+  await showScreen("overview");
+  return { ...out, failed, ok: failed.length === 0 };
+};
+// Import a vocabulary into a project without one; main gives the file in place of the native dialog.
+(window as any).smokeVocabulary = async (): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const error = (): string => $$("import-error")?.textContent ?? "";
+  const fill = (...values: string[]): void => Array.from(document.querySelectorAll("#dlg-import input[type=text]")).forEach((n, i) => setInput(n, values[i]));
+  const open = async (): Promise<void> => {
+    $$("btn-import")?.click();
+    check("the window opens", await waitFor(() => windowOpen("dlg-import")));
+  };
+  try {
+    await showScreen("sources");
+    check("control: no import, no problem", (importsData?.lock ?? []).length === 0 && (importsData?.problems ?? []).length === 0);
+    // the window is closed before the answer, then opened again (BACKLOG 98), with made-up answers
+    const real = sendImport, field = (): string => (document.querySelector("#dlg-import input[type=text]") as HTMLInputElement | null)?.value ?? "";
+    let answer: ((r: any) => void) | null = null, sent = 0;
+    sendImport = () => { sent += 1; return new Promise((res) => { answer = res; }); };
+    const held = async (): Promise<void> => {
+      answer = null; $$("btn-do-import")?.click(); $$("btn-do-import")?.click(); // a double click
+      check("it is sent once", (await waitFor(() => !!answer)) && sent === 1); sent = 0;
+      $$("dlg-import-close")?.click(); await waitFor(() => !$$("dlg-import"));
+      $$("btn-import")?.click(); await sleep(250);
+      check("the window waits for the answer, and says so", !windowOpen("dlg-import") && $("notice-box").textContent === t("import.wait"));
+    };
+    try {
+      await open(); fill("late", "1.0", "CC0-1.0"); await held();
+      answer!({ error: "conflict", message: "HELD BACK" });
+      check("after a refusal, it opens with its text", (await waitFor(() => windowOpen("dlg-import"))) && field() === "late" && vocabulary.id === "late");
+      check("and the refusal is on the page", lastError?.error === "conflict" && ($("error-box").textContent ?? "").includes("HELD BACK") && $("notice-box").textContent !== t("import.wait"));
+      await held(); answer!({ cancelled: true });
+      check("after a cancelled choice, it opens with its text, and no message is left", (await waitFor(() => windowOpen("dlg-import"))) && field() === "late" && $("notice-box").textContent !== t("import.wait"));
+      await held(); answer!({ import: "late", version: "1.0", status: "added" });
+      check("after an import, it opens empty", (await waitFor(() => windowOpen("dlg-import"))) && field() === "" && vocabulary.id === "" && ($("notice-box").textContent ?? "").includes("late 1.0"));
+      $$("dlg-import-close")?.click(); await waitFor(() => !$$("dlg-import"));
+    } finally { sendImport = real; }
+    check("nothing was really imported", (await window.obai.api("GET", "/api/imports")).lock.length === 0);
+    await open();
+    $$("btn-do-import")?.click();
+    check("everything is needed", error() === t("import.missing"));
+    fill("Not An ID", "1.0", "CC0-1.0"); $$("btn-do-import")?.click();
+    check("a refusal is shown in the window", await waitFor(() => error().startsWith("schema_validation")) && windowOpen("dlg-import"));
+    fill("vocab", "1.0", "CC0-1.0"); $$("btn-do-import")?.click(); $$("btn-do-import")?.click(); // a double click
+    check("it is imported", await waitFor(() => !$$("dlg-import") && (importsData?.lock ?? []).length === 1 && !!$$("btn-inv-vocab"), 8000));
+    check("once, as an import", importsData?.lock?.[0]?.id === "vocab" && importsData.lock[0].role === "import" && importsData.lock[0].license === "CC0-1.0");
+    check("the next step is said", ($("notice-box").textContent ?? "").includes(t("import.design")));
+    check("the form is empty again", vocabulary.id === "" && vocabulary.license === "");
+    const terms = await window.obai.api("GET", "/api/imports/terms");
+    check("its terms can be used", !isErr(terms) && terms.unreadable.length === 0 && terms.terms.length === 1 && terms.terms[0].iri === "https://example.org/vocab/Thing" && terms.terms[0].kind === "class" && terms.terms[0].labels.fr === "chose");
+    await open(); fill("vocab", "2.0", "CC0-1.0"); $$("btn-do-import")?.click();
+    check("the same ID is refused", await waitFor(() => error().startsWith("conflict")));
+    $$("import-replace").click(); $$("btn-do-import")?.click();
+    check("unless it is replaced", await waitFor(() => !$$("dlg-import") && importsData?.lock?.[0]?.version === "2.0", 8000) && importsData.lock.length === 1);
+  } catch (e) { failed.push(String(e)); }
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  setError(null);
+  return { failed, ok: failed.length === 0 };
+};
 (window as any).smokeAddTermNoSource = async (): Promise<boolean> => {
   await showScreen("review");
   document.getElementById("btn-add-term")?.click();
@@ -701,7 +858,7 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
     const own = classes.split(",").filter((id) => before.some((s) => s.proposal === id && s.group === "terms/core"));
     const from = own[0], to = own[1] ?? own[0];
     check("the plain check uses two classes", own.length >= 2 || before.some((s) => s.status === "deprecated"));
-    const shownIn = (id: string): string => options(id).sort().join();
+    const shownIn = (id: string): string => options(id).filter((v) => v.startsWith("P-")).sort().join(); // imported terms: smokeLinks
     check("the project has two live classes and a live property", classes.split(",").length >= 2 && !!from && !!props);
     if (before.some((s) => s.status === "deprecated")) check("control: a rejected term too", before.some((s) => s.status === "rejected"));
     out.not_live = before.filter((s) => !LIVE_STATUSES.includes(s.status)).map((s) => `${s.proposal} ${s.status}`);

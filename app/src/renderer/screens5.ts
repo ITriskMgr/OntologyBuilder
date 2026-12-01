@@ -184,7 +184,8 @@ screenRenderers.sources = () => {
   main.append(gc);
   // imports and baselines (increment B)
   const lock: any[] = importsData?.lock ?? [];
-  const ic = card("imports.title");
+  const ic = card("imports.title", el("div", { class: "actions" }, btn("import.open", () => { void openImport(); }, { id: "btn-import" })));
+  ic.id = "imports-card";
   if (!lock.length) ic.append(el("p", { class: "muted" }, t("imports.none")));
   else ic.append(table(["imports.id", "imports.version", "imports.role", "imports.sha", "imports.licence", ""], lock.map((e) => [
     e.id, String(e.version), String(e.role), mono(short(e.sha256, 12)), String(e.license ?? e.licence ?? "—"),

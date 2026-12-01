@@ -123,7 +123,7 @@ const APP_NAME = "OntologyBuilder AI";
 
 const GET_EXACT = new Set([
   "/api/health", "/api/status", "/api/proposals", "/api/design", "/api/review/terms/core", "/api/owner/key",
-  "/api/orsd", "/api/cqs", "/api/trace", "/api/quality", "/api/releases", "/api/imports",
+  "/api/orsd", "/api/cqs", "/api/trace", "/api/quality", "/api/releases", "/api/imports", "/api/imports/terms",
   "/api/sources", "/api/providers", "/api/runs", "/api/prompts", "/api/reports/compare",
   "/api/diff/pending", "/api/workbooks/imports", "/api/reconcile", "/api/publication/metadata", "/api/safeguards",
 ]);
@@ -153,7 +153,7 @@ const GET_PATTERNS = [
 const POST_PATTERNS = [
   new RegExp(`^/api/providers/${PROVIDER_IDS}/configure$`),
   /^\/api\/runs\/RUN-[0-9]{1,6}\/cancel$/,
-  new RegExp(`^/api/proposals/${PID}/(?:revise|notes|split|evidence)$`),
+  new RegExp(`^/api/proposals/${PID}/(?:revise|notes|split|evidence|links)$`),
   /^\/api\/sources\/SRC-[0-9]{1,8}\/authority$/,
   new RegExp(`^/api/publications/${VER}/(?:prepare|submit)$`),
 ];
@@ -535,6 +535,17 @@ async function importWorkbook(): Promise<any> {
   return engineCall("POST", "/api/workbooks/import", { path: file, request_id: "ui-" + randomUUID() });
 }
 
+// The path comes from the native dialog: POST /api/imports is not forwarded from the page.
+async function importVocabulary(a: ObaiImportArgs): Promise<any> {
+  if (!a || !isStr(a.id) || !isStr(a.version) || !isStr(a.license) || typeof a.replace !== "boolean") {
+    return { error: "invalid_request", message: "an ID, a version, a licence and replace are required" };
+  }
+  const file = await pickOpenFile("ttl", "vocabulary.ttl");
+  if (!file) return { cancelled: true };
+  return engineCall("POST", "/api/imports", { path: file, id: a.id, version: a.version, license: a.license, replace: a.replace,
+    request_id: "ui-" + randomUUID(), ...(Number.isInteger(a.expected_revision) ? { expected_revision: a.expected_revision } : {}) });
+}
+
 async function backupProject(a: { include_private: boolean }): Promise<any> {
   const target = await pickSave("ontologybuilder-backup.zip", "zip");
   if (!target) return { cancelled: true };
@@ -792,6 +803,7 @@ function registerIpc(): void {
   ipcMain.handle("obai:accept-orsd", (_e, a) => acceptOrsd(a));
   ipcMain.handle("obai:accept-cq", (_e, a) => acceptCq(a));
   ipcMain.handle("obai:register-source", (_e, a) => registerSource(a));
+  ipcMain.handle("obai:import-vocabulary", (_e, a) => importVocabulary(a));
   ipcMain.handle("obai:confirm-source-move", (_e, a) => confirmSourceMove(a));
   ipcMain.handle("obai:start-run", (_e, a) => startRun(a));
   ipcMain.handle("obai:smoke-touch", async () => { // smoke harness only: an external edit for the reconcile flow
@@ -1018,6 +1030,11 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.b_start = await js("window.smokeStartProject('Projet B', 'TEXT-B')");
   o.term_needs_source = await js("window.smokeAddTermNoSource()");
 
+  fs.writeFileSync(path.join(smokeDir(), "vocabulary.ttl"), "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n" +
+    "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n<https://example.org/vocab/ontology> a owl:Ontology .\n" +
+    "<https://example.org/vocab/Thing> a owl:Class ; rdfs:label \"thing\"@en , \"chose\"@fr .\n");
+  o.vocabulary = await js("window.smokeVocabulary()");
+
   // a folder that is not a project: an error, and B stays open
   smokeOpenDir = workspace;
   o.refused_folder = await js("window.smokeOpenRefused('not_found')");
@@ -1096,6 +1113,9 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.authority_signs_nothing = signaturesAsked === askedBefore;
   o.late = await js("window.smokeLate()");
   o.late_signs_nothing = signaturesAsked === askedBefore;
+  o.links = await js("window.smokeLinks()");
+  o.links_deprecated = !SMOKE_APPROVALS || o.links.deprecated === true; // the plain smoke has no deprecated term
+  o.links_sign_nothing = signaturesAsked === askedBefore;
   o.words = await js("window.smokeWords()");
 
   // the language: nothing above saved it; then each choice is saved, and is there after a plain reload (which reads

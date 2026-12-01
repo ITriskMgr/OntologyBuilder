@@ -160,6 +160,12 @@ sent (`termSending`, `screens8.ts`), "Add a term…" waits for the answer before
 through `sendForm`, so that `projects.late` in the smoke JSON can hold made-up answers back; `late_signs_nothing` checks that no signature was
 asked for. `refused_after_closing` covers New project with the engine's real refusal.
 
+## Links and imported vocabularies (0.1.90)
+`openLinks` (`screens8.ts`) changes the links of the term its button was drawn with, through `POST /api/proposals/<id>/links`. `linkSelects` is
+shared with "Add a term…": live proposals first, then the terms from `GET /api/imports/terms`. `openImport` asks main
+(`obai:import-vocabulary`) to open the native dialog; `POST /api/imports` is not forwarded from the page. In the smoke JSON:
+`projects.links`, `links_deprecated` (approvals smoke), `links_sign_nothing` and `vocabulary`.
+
 ## Wide tables, and texts in the interface language (0.1.88)
 `table()` (`core.ts`) puts each table in a `.tablewrap`. `tableFocus` makes it reachable with Tab only while it scrolls: after each draw, and
 when a size changes. `errorText` and `findingText` give the engine's messages that the app can say in the interface language; every other one

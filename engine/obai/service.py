@@ -772,6 +772,7 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
                                         "(events removed or rewritten); release blocked", chain)
 
     def prepare_release(self) -> dict:
+        revision, lock = self.store.revision(), self.lock()  # compared again just before the bundle is written
         cfg = self.config()
         version = cfg["version"]
         parent = self.parent_release(version)
@@ -801,11 +802,10 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         if problems:
             raise ObaiError("conflict", "documentation would load remote resources or lacks a language", problems)
         files.update(docs["files"])
-        for e in self.lock():
-            files[e["file"]] = self.store.read_bytes(e["file"])
-            for c in e.get("companions", []):
-                files[c["file"]] = self.store.read_bytes(c["file"])
-        if self.lock():
+        pinned = {x["file"]: x["sha256"] for e in lock for x in (e, *e.get("companions", []))}
+        for name in pinned:
+            files[name] = self.store.read_bytes(name)
+        if lock:
             files["catalog-v001.xml"] = self.catalog_xml()
         expected = {}
         accepted_cqs = self.accepted_cqs()
@@ -910,6 +910,13 @@ class ApplicationService(GovernanceMixin, ImportsMixin, EditingMixin, CorpusMixi
         }
         file_list = [{"path": k, "sha256": sha256_bytes(v)} for k, v in sorted(files.items())]
         manifest["files"] = file_list
+        # Other programs can change the project while this reads it. A bundle never changes, so one that mixes two
+        # states, or holds a file that was not the one checked, must not be made.
+        if self.store.revision() != revision or self.lock() != lock \
+                or sha256_bytes(files["ontology/core.ttl"]) != build["graph_digest"] \
+                or any(sha256_bytes(files[name]) != sha for name, sha in pinned.items()):
+            raise ObaiError("conflict", "the project changed during the release, so none was made; run it again when "
+                                        "nothing else uses the project")
         files["manifest.json"] = pretty_json(manifest)
         sums = "".join(f"{sha256_bytes(v)}  {k}\n" for k, v in sorted(files.items()))
         files["SHA256SUMS"] = sums.encode("utf-8")

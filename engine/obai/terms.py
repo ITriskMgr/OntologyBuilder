@@ -77,9 +77,11 @@ WHY = {"kind": "its kind is not class or object_property", "missing": "it has no
        "wrong_kind": "its {field}, {target}, is of the wrong kind",
        "withheld": "it still has withheld text ({field}): write your own wording",
        "undeclared": "its {field}, {target}, is not declared in any locked import",
+       "unreadable": "its {field}, {target}, cannot be checked, because a locked import is missing or was changed",
        "not_approved": "its {field}, {target}, is not approved and is not in this group"}
 # these were already refused at approval, but only after the owner had signed; their error codes are unchanged
-ERRORS = {"withheld": "conflict", "undeclared": "missing_dependency", "not_approved": "missing_dependency"}
+ERRORS = {"withheld": "conflict", "undeclared": "missing_dependency",
+          "unreadable": "missing_dependency", "not_approved": "missing_dependency"}
 
 
 def explain(p: dict) -> str:
@@ -137,7 +139,8 @@ class TermsMixin:
                 if is_external(target):
                     declared = self.declared_external_iris() if declared is None else declared
                     if target not in declared:
-                        found.append({"code": "undeclared", "field": ref, "target": target})
+                        found.append({"code": "unreadable" if self.unreadable_imports() else "undeclared",
+                                      "field": ref, "target": target})
                 elif target not in usable:
                     found.append({"code": "not_approved", "field": ref, "target": target})
             out += [{"proposal": m["proposal"], "name": str(payload.get("name") or ""), **p} for p in found]
@@ -233,8 +236,11 @@ class TermsMixin:
             out[lang] = text
         return out
 
-    def _checked_refs(self, payload: dict, kind: str) -> dict[str, str]:
+    def _checked_refs(self, payload: dict, kind: str, saved: dict | None = None) -> dict[str, str]:
+        """Links to live proposals, or to terms that a locked import declares, of the right kind. A link that is
+        already in `saved` can also stay on a deprecated term, which is still in the ontology."""
         states = {s["proposal"]: s for s in self.proposal_states()}
+        declared = None  # read only if a link needs it: every locked import has to be parsed
         out = {}
         for ref in REFS:
             pid = payload.get(ref)
@@ -242,13 +248,28 @@ class TermsMixin:
                 continue
             if ref != "parent" and kind != "object_property":
                 raise _bad(f"only a property can have a {ref}")
+            want = kind if ref == "parent" else "class"
+            if is_external(pid):
+                if declared is None:
+                    declared, external = {}, self.external_terms()
+                    for x in external["terms"]:
+                        declared.setdefault(x["iri"], set()).add(x["kind"])
+                if pid not in declared and external["unreadable"]:
+                    raise ObaiError("missing_dependency", f"{ref}: {pid[:200]!r} cannot be checked, because a locked "
+                                    f"import is missing or was changed: {', '.join(external['unreadable'])}. Import "
+                                    "the same file again")
+                if pid not in declared:
+                    raise ObaiError("not_found", f"{ref}: no locked import declares {pid[:200]!r}")
+                if want not in declared[pid]:
+                    raise _bad(f"{ref}: {pid[:200]} must be a {want}")
+                out[ref] = pid
+                continue
             target = states.get(pid) if isinstance(pid, str) else None
             if target is None:
-                raise ObaiError("not_found", f"{ref}: {str(pid)[:80]!r} is not a proposal of this project (terms of an "
-                                             "imported vocabulary can be used only in the terminal)")
-            if target["status"] not in LIVE:
+                raise ObaiError("not_found", f"{ref}: {str(pid)[:80]!r} is not a proposal of this project")
+            kept = target["status"] == "deprecated" and (saved or {}).get(ref) == pid
+            if target["status"] not in LIVE and not kept:
                 raise ObaiError("conflict", f"{ref}: {pid} is {target['status']}")
-            want = kind if ref == "parent" else "class"
             if target["kind"] != want:
                 raise _bad(f"{ref}: {pid} must be a {want}, and it is a {target['kind']}")
             out[ref] = pid
@@ -276,6 +297,33 @@ class TermsMixin:
         if need_support and not any(ev["relation"] == "supports" for ev in out):
             raise _bad("evidence: at least one passage must support the term")
         return out
+
+    def change_links(self, pid: str, links: dict, *, by: str = "caller", request_id: str,
+                     expected_revision: int | None = None) -> dict:
+        """Replace the parent, domain and range of a proposal, as a new revision that the owner must approve. A link
+        that is left out is removed. The checks are those of `add_term`, and a hierarchy cannot loop."""
+        if self.store.exists(f"{REQUESTS_DIR}/{request_id}.json"):  # repeated: its first answer
+            return self.mutate("proposal.revise", request_id, None, lambda tx: None)
+        if expected_revision is None:  # a change made between the checks below and the write is then refused
+            expected_revision = self.store.revision()
+        state = self._state_of(pid)
+        if state["status"] not in LIVE:
+            raise ObaiError("conflict", f"{pid} is {state['status']}; its links can no longer be changed")
+        if not isinstance(links, dict) or not set(links) <= set(REFS):
+            raise _bad("the links are a parent, a domain and a range")
+        latest = {p["id"]: p["revisions"][-1]["payload"] for p in self._load_proposals()}
+        clean = self._checked_refs(links, state["kind"], latest[pid])
+        parents = {p: payload.get("parent") for p, payload in latest.items()}
+        seen, at = {pid}, clean.get("parent")
+        while isinstance(at, str) and at in parents:  # an imported parent ends the walk
+            if at == pid:
+                raise _bad(f"parent: {clean['parent']} is {pid} itself or is below it, so the hierarchy would loop")
+            if at in seen:
+                break  # an older loop that does not include this term
+            seen.add(at)
+            at = parents[at]
+        return self.revise_proposal(pid, {ref: clean.get(ref) for ref in REFS}, by=by, request_id=request_id,
+                                    expected_revision=expected_revision)
 
     def add_term(self, payload: dict, *, evidence: list[dict], request_id: str,
                  expected_revision: int | None = None) -> dict:

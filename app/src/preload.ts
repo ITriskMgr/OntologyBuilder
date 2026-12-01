@@ -16,6 +16,7 @@ const bridge: ObaiBridge = {
   openDocs: (args) => ipcRenderer.invoke("obai:open-docs", args),
   smokeTouch: () => ipcRenderer.invoke("obai:smoke-touch"),
   rejectProposals: (args) => ipcRenderer.invoke("obai:reject", args),
+  importVocabulary: (args) => ipcRenderer.invoke("obai:import-vocabulary", args),
   deprecateTerm: (args) => ipcRenderer.invoke("obai:deprecate", args),
   applyImport: (args) => ipcRenderer.invoke("obai:apply-import", args),
   exportWorkbook: (args) => ipcRenderer.invoke("obai:export-workbook", args),
