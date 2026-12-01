@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.83 — 2026-11-30 — The check before notarization understands an engine that is already notarized
+- **`scripts/notarize.sh` no longer stops only because the engine program is already notarized** (BACKLOG 95, the owner's decision). It stopped on the 0.1.82 app, whose engine program is the same as in the notarized 0.1.81. Apple's `syspolicy_check` then leaves out the one warning that the script accepts, and gives only a generic refusal of the main program.
+- **That refusal passes only if all of this is true:** it is the only finding, with the exact text, level, kind and exit code seen on 0.1.82; it is on the app's main program; the app's signature is valid; the engine program is already notarized; and Gatekeeper's answer is exactly "Unnotarized Developer ID", with the app's signing identity. If a condition is not met or cannot be checked (for example without a network), the script stops and says why. These conditions are checked only for this refusal.
+- **Everything else is as before:** the one known warning passes, and any other answer stops the script before anything is sent. The checks of the signatures and of each program are unchanged. Apple does not document the generic refusal; its notary service still decides.
+- Tried with real apps, with nothing uploaded. With 0.1.82, before the version changed, `notarize.sh --check` says "READY TO NOTARIZE". Through the same rule, 0.1.57, 0.1.59, 0.1.82 with another signing identity, and a copy of 0.1.82 with one byte added are refused. That copy passes before the change and after it is put back.
+- Tests: 56 new cases in `tests/test_syspolicy_verdict.py` (75 in all), mostly refusals. An engine that is not notarized, most of Gatekeeper's other answers, and a tool that cannot run were tried only with stand-ins for macOS's tools, not with real apps.
+- The app and the engine are not changed. No new app is built yet. The 0.1.82 app was not notarized. The notarized and installed app is 0.1.81.
+
 ## 0.1.82 — 2026-11-30 — Only the ticked rows that are shown count
 - **In Build / Review, a tick counts only while its row is in the list** (BACKLOG 89). Before, Reject in the list bar and the `r` key also included ticked rows that a filter or another page had hidden, while Merge left them out. Now Reject, `r`, Merge and the count all use the same rows.
 - **Ticks are now removed when their row leaves the list:** after a filter, another page, a change to the term, or a button that opens another term (it filters the list). They do not come back on their own, so rows can no longer be ticked across several pages. A text next to the count says how many were unticked. Scrolling the list keeps the ticks.

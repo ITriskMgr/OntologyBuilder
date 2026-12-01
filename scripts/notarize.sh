@@ -28,9 +28,10 @@ security find-identity -v -p codesigning | grep -qF "\"$ID\"" || stop "the ident
 scripts/preflight-notarize.sh "$APP" || stop "the pre-flight found problems (listed above)"
 # Apple's own check (macOS 14 and later); it also finds the fault behind the 0.1.59 rejection
 command -v syspolicy_check >/dev/null || stop "syspolicy_check is missing (it comes with macOS 14 and later)"
-# it exits with an error even for a warning: scripts/syspolicy_verdict.py accepts one known warning, nothing else
+# it exits with an error even for a warning: scripts/syspolicy_verdict.py accepts only one known warning or, under
+# strict conditions, one generic refusal (BACKLOG 95), never together or with anything else
 POLICY=0; OUT="$(syspolicy_check notary-submission "$APP" --json 2>/dev/null)" || POLICY=$?
-/usr/bin/env python3 scripts/syspolicy_verdict.py "$POLICY" <<<"$OUT" \
+/usr/bin/env python3 scripts/syspolicy_verdict.py "$POLICY" "$APP" "$ID" <<<"$OUT" \
   || stop "Apple's syspolicy_check found problems (above). Details: syspolicy_check notary-submission $APP"
 echo "   Apple's syspolicy_check: no problem that stops the upload"
 echo "   version $VERSION, signed by $ID"
