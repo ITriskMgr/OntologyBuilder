@@ -98,10 +98,10 @@ function openNewProject(): void {
     textField("project.owner", f, "owner"), textField("project.data_origin", f, "data_origin"),
     el("p", { class: "muted" }, t("project.folder_note")));
   const dlg = openDialog("project.new_title", body, [btn("btn.create_project", () => { void (async () => {
-    problem.textContent = "";
+    setError(null); problem.textContent = "";
     if (!f.name.trim() || !f.base_iri.trim()) { problem.textContent = t("project.needed"); return; }
     const r = await window.obai.newProject({ ...f, lang: LANG });
-    if (isErr(r)) problem.textContent = `${r.error} — ${r.message}`;
+    if (isErr(r)) showRefusal(dlg, problem, r);
   })(); }, { primary: true, id: "btn-do-new-project" })], "dlg-new-project");
   fitDialog(dlg, problem);
   dlg.querySelector("input")?.focus(); // when the fields scroll, the dialog does not focus the first one itself

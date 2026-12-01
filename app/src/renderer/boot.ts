@@ -363,15 +363,24 @@ async function smokePublishForm(): Promise<Record<string, any>> {
 
 // Fill the New project dialog and press its button. expect: "" = it works (the page is then reloaded),
 // "projects.error" = the form's own message, anything else = the engine's error code, shown in the dialog.
-(window as any).smokeNewProject = async (name: string, iri: string, expect: string): Promise<boolean> => {
+// `closed`: the window is closed at once, so the refusal must be shown on the page (BACKLOG 98).
+(window as any).smokeNewProject = async (name: string, iri: string, expect: string, closed = false): Promise<boolean> => {
   LANG = "fr"; // kept across the reload
   await showScreen("overview");
   document.getElementById("btn-new-project")?.click();
   const dlg = document.getElementById("dlg-new-project");
   const inputs = Array.from(dlg?.querySelectorAll("input[type=text]") ?? []);
   setInput(inputs[0], name); setInput(inputs[1], iri); setInput(inputs[3], "Synthetic smoke data");
+  setError({ error: "smoke", message: "an earlier error" });
   document.getElementById("btn-do-new-project")?.click();
+  if (!$("error-box").hidden) return false; // the form starts by clearing it
   if (!expect) return true;
+  if (closed) {
+    (dlg as HTMLDialogElement | null)?.close();
+    const onPage = await waitFor(() => !$("error-box").hidden && lastError?.error === expect, 5000);
+    setError(null);
+    return onPage && !dialogOpen();
+  }
   const want = expect === "projects.error" ? t("project.needed") : expect;
   const shown = await waitFor(() => (document.getElementById("new-project-error")?.textContent ?? "").startsWith(want), 5000);
   const still = !!document.getElementById("dlg-new-project");
@@ -919,6 +928,109 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
   rv.f = { status: "", group: "", kind: "", q: "", changes: false, sort: "id" }; rv.cur = 0; rv.detailId = null; rv.sel.clear(); setError(null);
   await showScreen("overview");
   return { failed, ok: failed.length === 0 };
+};
+
+// An answer that comes after its window was closed (BACKLOG 98). The answers are made up and held back, so these
+// requests do not reach the engine. `seen` says what was there when a check failed.
+(window as any).smokeLate = async (): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const out: Record<string, any> = {};
+  const $$ = (id: string): any => document.getElementById(id);
+  const pageError = (): string => ($("error-box").hidden ? "" : $("error-box").textContent ?? "");
+  const notice = (): string => ($("notice-box").hidden ? "" : $("notice-box").textContent ?? "");
+  const check = (what: string, ok: boolean): void => { if (!ok) { failed.push(what); (out.seen ??= {})[what] = {
+    windows: Array.from(document.querySelectorAll("dialog.app-dialog")).map((d: any) => `${d.id} ${d.open ? "open" : "closed"}`),
+    term_error: $$("add-term-error")?.textContent ?? "", page_error: pageError(), notice: notice() }; } };
+  const lang = LANG, real = sendForm, filters = { ...rv.f };
+  const REFUSAL = { error: "schema_validation", message: "smoke refusal" };
+  const told = (): boolean => pageError().includes(REFUSAL.message);
+  let sent = 0, answer: (r: any) => void = () => undefined;
+  const hold = (): void => { sent = 0; sendForm = () => { sent += 1; return new Promise((r) => { answer = r; }); }; };
+  const closes = async (id: string): Promise<void> => { $$(id + "-close")?.click(); check(`${id} closes`, await waitFor(() => !$$(id))); };
+  const field = (key: string): any => document.querySelector(`#dlg-add-term [aria-label="${t(key)}"]`);
+  const add = (): void => $$("btn-do-add-term")?.click();
+  const termError = (): string => $$("add-term-error")?.textContent ?? "";
+  const reopen = (): void => $$("btn-add-term")?.click();
+  const fill = async (name: string): Promise<void> => {
+    setError(null); termDraft = emptyTerm(); await showScreen("review"); reopen();
+    check(`the form opens for ${name}`, await waitFor(() => windowOpen("dlg-add-term")));
+    setInput(field("addterm.name"), name);
+    for (const l of ["en", "fr"] as const) { termDraft.labels[l] = "x"; termDraft.definitions[l] = "x"; }
+    termDraft.evidence = [{ source: "SRC-001", block: 1, relation: "supports" }];
+    hold();
+  };
+  // a refusal: in the window while it is open (control), and on the page when it was closed
+  const refusals = async (what: string, id: string, button: string, problem: string, open: () => Promise<void>): Promise<void> => {
+    await open(); hold(); $$(button)?.click();
+    check(`${what}: sent`, sent === 1);
+    answer(REFUSAL);
+    check(`${what}: control: shown in its open window, and not on the page`, await waitFor(() => ($$(problem)?.textContent ?? "").includes(REFUSAL.message)) && !told());
+    $$(button)?.click();
+    check(`${what}: it can be sent again`, sent === 2);
+    await closes(id);
+    check(`${what}: nothing is said before the answer`, !told());
+    answer(REFUSAL);
+    check(`${what}: shown on the page when its window is closed`, (await waitFor(told)) && !dialogOpen());
+    setError(null);
+  };
+  try {
+    LANG = "fr";
+    const pid = (await window.obai.api("GET", "/api/proposals")).find((s: any) => s.status === "proposed")?.proposal;
+    check("there is a proposed term", !!pid);
+
+    await fill("lateAdded"); add(); add(); // a double click
+    check("the term is sent once", sent === 1);
+    await closes("dlg-add-term"); reopen(); reopen(); await sleep(600);
+    check("the form waits for the answer, and says so", !windowOpen("dlg-add-term") && notice() === t("addterm.wait"));
+    answer({ proposal: pid });
+    check("then it opens", await waitFor(() => windowOpen("dlg-add-term"))); await sleep(600);
+    check("it is empty", field("addterm.name")?.value === "" && document.querySelectorAll("dialog.app-dialog").length === 1);
+    check("the notice names the term", notice() === `${t("addterm.done")} ${pid}`);
+    setInput(field("addterm.name"), "typed"); add();
+    check("what is typed in it is used", termDraft.name === "typed" && termError().startsWith(t("addterm.missing")) && !termError().includes(t("addterm.name")));
+    check("nothing else is sent", sent === 1);
+    await closes("dlg-add-term");
+
+    await fill("lateRefused"); add(); await closes("dlg-add-term"); reopen(); await sleep(400);
+    answer(REFUSAL);
+    check("after a refusal, the form opens with its text and the reason", (await waitFor(() => windowOpen("dlg-add-term")))
+      && field("addterm.name")?.value === "lateRefused" && termDraft.name === "lateRefused" && termError().includes(REFUSAL.message));
+    check("the page says it too, and nothing waits any more", told() && notice() === "");
+    add(); check("the term can be sent again", sent === 2);
+    answer({ proposal: pid });
+    check("then the old refusal is gone", (await waitFor(() => !$$("dlg-add-term"))) && pageError() === "" && notice() === `${t("addterm.done")} ${pid}`);
+    await sleep(600);
+
+    await fill("lateLeft"); add(); await closes("dlg-add-term"); reopen(); await sleep(200);
+    await showScreen("sources"); answer(REFUSAL); await sleep(600);
+    check("the form does not open on another screen", currentScreen === "sources" && !dialogOpen() && told());
+    await fill("lateLeftAdded"); add(); await closes("dlg-add-term"); reopen(); await sleep(200);
+    await showScreen("sources"); answer({ proposal: pid }); await sleep(1000);
+    check("nor after the term is added", !dialogOpen() && notice() === `${t("addterm.done")} ${pid}`);
+    await fill("lateLost"); sendForm = () => Promise.reject(new Error(REFUSAL.message)); add();
+    check("a request that fails is told, and nothing waits for it", (await waitFor(() => termError().includes(REFUSAL.message))) && termSending === null);
+    await closes("dlg-add-term");
+
+    await refusals("term", "dlg-add-term", "btn-do-add-term", "add-term-error", () => fill("lateTerm"));
+    await refusals("evidence", "dlg-add-evidence", "btn-do-add-evidence", "add-evidence-error", async () => {
+      await showScreen("review"); await openAddEvidence(pid, "Sample");
+      const sel = $$("term-source"); sel.value = "SRC-001"; sel.dispatchEvent(new Event("change"));
+      check("evidence: passages", await waitFor(() => !!document.querySelector("#term-passages [data-block]")));
+      (document.querySelector("#term-passages [data-block]") as HTMLElement | null)?.click();
+    });
+    const openSource = async (): Promise<void> => { await showScreen("sources"); $$("authority-SRC-002")?.click(); };
+    await refusals("authority", "dlg-authority", "btn-do-authority", "authority-error", openSource);
+    await openSource(); hold(); $$("btn-do-authority")?.click(); await closes("dlg-authority");
+    answer({ error: "stale_revision", message: "smoke" });
+    check("an older view, with its window closed: the page says so", await waitFor(() => pageError().includes("stale_revision") && notice() === t("stale.reloaded")));
+    await sleep(600);
+    check("nothing is left waiting", termSending === null);
+  } catch (e) { failed.push(String(e)); }
+  sendForm = real; LANG = lang; termDraft = emptyTerm();
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  rv.f = filters; rv.detailId = null; setError(null); setNotice(null);
+  await showScreen("overview");
+  return { ...out, failed, ok: failed.length === 0 };
 };
 
 // A source's authority (BACKLOG 71, 92), with the real buttons. The URL is added only as a lead, so nothing is fetched.

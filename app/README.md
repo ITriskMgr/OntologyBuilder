@@ -154,6 +154,12 @@ window's height. `layoutMessages` writes its height to `--messages`, for the men
 space above the buttons of each window (at least 8 px), and `gap_control` is the same measure without it. In the smoke JSON, `projects.messages_default` and `messages_small` (600 px)
 cover this; `messages_sign_nothing` checks that no signature was asked for, and `messages_with_key` that Reject was tried in the approvals smoke.
 
+## Answers after a window was closed (0.1.85)
+`showRefusal` (`core.ts`) shows a form's refusal in its window, or on the page if the window was closed before the answer. While a term is being
+sent (`termSending`, `screens8.ts`), "Add a term…" waits for the answer before it opens the form. The term, evidence and authority forms send
+through `sendForm`, so that `projects.late` in the smoke JSON can hold made-up answers back; `late_signs_nothing` checks that no signature was
+asked for. `refused_after_closing` covers New project with the engine's real refusal.
+
 ## Smoke (increment E)
 Plain smoke: the metadata form path (fill the form, save, read back), the policy_denied link to the form, docs path checks, the panels.
 A release needs accepted requirements and approvals, so the release-dependent steps run in the approvals smoke, driven from main after

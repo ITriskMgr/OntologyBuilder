@@ -805,6 +805,7 @@
   "addterm.go_sources": "Aller aux sources",
   "addterm.supporting": "au moins un passage qui appuie le terme",
   "addterm.missing": "Il manque encore :",
+  "addterm.wait": "Un terme est encore en cours d'envoi. Le formulaire s'ouvrira après la réponse.",
   "addterm.done": "Terme ajouté, pas encore approuvé :",
   "addev.open": "Ajouter une preuve…",
   "addev.title": "Ajouter une preuve",

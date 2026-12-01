@@ -59,13 +59,13 @@ function openAuthority(r: any): void {
   let sending = false;
   const dlg = openDialog("fixauth.title", body, [btn("fixauth.save", () => { void (async () => {
     if (sending) return; // a double click
-    problem.textContent = "";
+    setError(null); problem.textContent = "";
     if (!st.value) { problem.textContent = t("fixauth.missing"); return; }
     sending = true;
-    const res = await window.obai.api("POST", `/api/sources/${r.source_id}/authority`, { authority: st.value, request_id: uid(), expected_revision: revision });
+    const res = await sendForm(`/api/sources/${r.source_id}/authority`, { authority: st.value, request_id: uid(), expected_revision: revision });
     if (isErr(res)) {
       sending = false;
-      problem.textContent = res.error === "stale_revision" ? t("fixauth.stale") : `${res.error} — ${res.message}`;
+      if (res.error === "stale_revision") showRefusal(dlg, problem, res, t("fixauth.stale")); else showRefusal(dlg, problem, res);
       return;
     }
     setNotice(res.status === "unchanged" ? t("fixauth.unchanged") : `${t("fixauth.done")} ${res.source} (${tv("authority.", res.authority)})`);

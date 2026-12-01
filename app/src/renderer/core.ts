@@ -127,6 +127,13 @@ function warnThen(titleKey: string, textKey: string, go: () => void): void {
     [btn("btn.continue", () => { dlg.close(); go(); }, { id: "btn-do-warned" })], "dlg-warn");
   document.getElementById("dlg-warn-close")?.focus();
 }
+// The term, evidence and authority forms send through this, so that the smoke check can hold an answer back (BACKLOG 98).
+let sendForm = (path: string, body: unknown): Promise<any> => window.obai.api("POST", path, body);
+// A form's refusal: in its window, or on the page when that window was closed before the answer (BACKLOG 98).
+function showRefusal(dlg: HTMLDialogElement, problem: HTMLElement, r: any, text = `${r.error} — ${r.message}`): void {
+  if (dlg.open && dlg.isConnected) problem.textContent = text;
+  else setError(r);
+}
 function setNotice(msg: string | null): void { showMessage("notice", msg ?? ""); }
 // Close a notice or an error. A conflict and a warning about work in progress stay for as long as they are true.
 function closeMessage(kind: "notice" | "error"): void {

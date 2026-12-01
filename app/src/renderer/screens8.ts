@@ -8,6 +8,8 @@ type TermDraft = {
 };
 const emptyTerm = (): TermDraft => ({ kind: "class", name: "", labels: { en: "", fr: "" }, definitions: { en: "", fr: "" }, parent: "", domain: "", range: "", evidence: [] });
 let termDraft = emptyTerm(); // kept when the form is closed; opening another project reloads the page, which clears it
+// Until the answer is handled; a term that was added empties the draft. `here`: the user had not gone on to something else.
+let termSending: Promise<{ refusal: any; here: boolean }> | null = null;
 const PASSAGES = 10;
 const LIVE_STATUSES = ["proposed", "approved", "changed-after-approval"];
 
@@ -102,6 +104,14 @@ function missingInTerm(d: TermDraft): string[] {
 
 async function openAddTerm(): Promise<void> {
   setError(null);
+  let refusal: any = null;
+  if (termSending) { // the form was closed before the answer: one opened now would keep the old draft (BACKLOG 98)
+    setNotice(t("addterm.wait"));
+    const late = await termSending;
+    refusal = late.refusal;
+    if (refusal) setNotice(null);
+    if (!late.here) return;
+  }
   const [states, sources] = await Promise.all([call("GET", "/api/proposals"), usableSources()]);
   if (!states || !sources) return;
   const problem = el("p", { class: "bad", role: "alert", id: "add-term-error" });
@@ -122,23 +132,26 @@ async function openAddTerm(): Promise<void> {
     biField("review.label", termDraft, "labels"), biField("review.definition", termDraft, "definitions", true, 3),
     el("h3", {}, t("addterm.links")), el("p", { class: "muted" }, t("addterm.links_note")), links,
     evidenceOrSources(sources, termDraft, "addterm.evidence_note", () => dlg.close()));
-  let sending = false;
-  const dlg = openDialog("addterm.title", body, [btn("addterm.add", () => { void (async () => {
-    if (sending) return; // a double click adds one term
-    problem.textContent = "";
+  const dlg = openDialog("addterm.title", body, [btn("addterm.add", () => {
+    if (termSending) return; // a double click adds one term
+    setError(null); problem.textContent = "";
     const missing = missingInTerm(termDraft);
     if (missing.length) { problem.textContent = `${t("addterm.missing")} ${missing.join(", ")}.`; return; }
     const d = termDraft, payload: Record<string, unknown> = { kind: d.kind, name: d.name, labels: d.labels, definitions: d.definitions };
     for (const ref of ["parent", "domain", "range"] as const) if (d[ref]) payload[ref] = d[ref];
-    sending = true;
-    const r = await window.obai.api("POST", "/api/terms", { payload, evidence: d.evidence, request_id: uid() });
-    sending = false;
-    if (isErr(r)) { problem.textContent = `${r.error} — ${r.message}`; return; }
-    termDraft = emptyTerm();
-    dlg.close();
-    setNotice(`${t("addterm.done")} ${r.proposal}`);
-    openTerm(r.proposal); // also when a filter would have hidden it
-  })(); }, { primary: true, id: "btn-do-add-term" })], "dlg-add-term");
+    termSending = (async () => {
+      const r = await sendForm("/api/terms", { payload, evidence: d.evidence, request_id: uid() }).catch((e) => ({ error: "internal", message: String(e) }));
+      const here = (): boolean => currentScreen === "review" && !dialogOpen();
+      if (isErr(r)) { showRefusal(dlg, problem, r); return { refusal: r, here: here() }; }
+      termDraft = emptyTerm();
+      dlg.close();
+      setNotice(`${t("addterm.done")} ${r.proposal}`);
+      const was = here(); // before openTerm shows the Review screen
+      openTerm(r.proposal); // also when a filter would have hidden it
+      return { refusal: null, here: was };
+    })().finally(() => { termSending = null; });
+  }, { primary: true, id: "btn-do-add-term" })], "dlg-add-term");
+  if (refusal) showRefusal(dlg, problem, refusal);
   fitDialog(dlg, problem);
   document.getElementById("term-kind")?.focus();
 }
@@ -171,12 +184,12 @@ async function openAddEvidence(pid: string, name: string, fromList = false): Pro
   let sending = false;
   const dlg = openDialog("addev.title", body, [btn("addev.add", () => { void (async () => {
     if (sending) return; // a double click
-    problem.textContent = "";
+    setError(null); problem.textContent = "";
     if (!into.evidence.length) { problem.textContent = t("addev.none"); return; }
     sending = true;
-    const r = await window.obai.api("POST", `/api/proposals/${pid}/evidence`, { evidence: into.evidence, request_id: uid() });
+    const r = await sendForm(`/api/proposals/${pid}/evidence`, { evidence: into.evidence, request_id: uid() });
     sending = false;
-    if (isErr(r)) { problem.textContent = `${r.error} — ${r.message}`; return; }
+    if (isErr(r)) { showRefusal(dlg, problem, r); return; }
     dlg.close();
     setNotice(r.status === "unchanged" ? t("addev.unchanged") : `${t("addev.done")} ${r.proposal} r${r.revision}`);
     await reopenTerm(pid, fromList);

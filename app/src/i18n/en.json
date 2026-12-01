@@ -805,6 +805,7 @@
   "addterm.go_sources": "Go to Sources",
   "addterm.supporting": "at least one passage that supports the term",
   "addterm.missing": "Still needed:",
+  "addterm.wait": "A term is still being sent. The form opens after the answer.",
   "addterm.done": "Term added, not approved yet:",
   "addev.open": "Add evidence…",
   "addev.title": "Add evidence",

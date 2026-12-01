@@ -989,6 +989,7 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
 
   o.refused_empty_form = await js("window.smokeNewProject('', '', 'projects.error')");
   o.refused_bad_iri = await js("window.smokeNewProject('Projet Été A', 'not an address', 'schema_validation')");
+  o.refused_after_closing = await js("window.smokeNewProject('Projet Été A', 'not an address', 'schema_validation', true)");
   o.nothing_created = !fs.existsSync(dirA) && (await openNow()) === example;
   o.a_reloaded = await reloads("window.smokeNewProject('Projet Été A', 'https://example.org/a/', '')");
   o.a_folder = (await openNow()) === fs.realpathSync(dirA);
@@ -1071,6 +1072,8 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.ticks_sign_nothing = signaturesAsked === askedBefore;
   o.authority = await js("window.smokeAuthority()");
   o.authority_signs_nothing = signaturesAsked === askedBefore;
+  o.late = await js("window.smokeLate()");
+  o.late_signs_nothing = signaturesAsked === askedBefore;
 
   // the language: nothing above saved it; then each choice is saved, and is there after a plain reload (which reads
   // the file again, as a new start does)
