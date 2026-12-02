@@ -273,13 +273,21 @@ async function openImport(): Promise<void> {
     if (!v.id || !v.version || !v.license) { problem.textContent = t("import.missing"); return; }
     importSending = (async () => {
       const r = await sendImport({ ...v, expected_revision: proj?.revision }).catch((e) => ({ error: "internal", message: String(e) }));
-      if (isErr(r)) { showRefusal(dlg, problem, r); return; }
-      if (r.cancelled) return;
-      Object.assign(vocabulary, { id: "", version: "", license: "", replace: false });
-      dlg.close();
-      setNotice(r.status === "unchanged" ? t("import.unchanged") : r.status === "repaired" ? `${t("import.repaired")} ${r.import} ${r.version}`
-        : `${t("import.done")} ${r.import} ${r.version}. ${t("import.design")}`);
-      if (currentScreen === "sources") await showScreen("sources", true);
+      const done = async (r: any): Promise<void> => {
+        if (isErr(r)) { showRefusal(dlg, problem, r); return; }
+        if (r.cancelled) return;
+        Object.assign(vocabulary, { id: "", version: "", license: "", replace: false });
+        dlg.close();
+        setNotice(r.status === "unchanged" ? t("import.unchanged") : r.status === "repaired" ? `${t("import.repaired")} ${r.import} ${r.version}`
+          : `${t("import.done")} ${r.import} ${r.version}. ${t("import.design")}`);
+        if (currentScreen === "sources") await showScreen("sources", true);
+      };
+      if (!isErr(r) || !r.details?.warning) { await done(r); return; }
+      dlg.close(); // the form keeps its draft: the warning is a window of its own
+      await new Promise<void>((settle) => {
+        askAnyway(r, async (again) => { await done(again); if (isErr(again)) setError(again); settle(); });
+        document.getElementById("dlg-anyway")?.addEventListener("close", () => settle()); // closed: nothing is imported
+      });
     })().finally(() => { importSending = null; });
   }, { primary: true, id: "btn-do-import" })], "dlg-import");
   fitDialog(dlg, problem);

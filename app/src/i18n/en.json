@@ -892,5 +892,12 @@
   "problem.remove_text": "Remove this text",
   "problem.text_removed": "Text removed, not approved yet:",
   "problem.code.language": "This text is in a language that a release cannot use:",
-  "problem.code.translation": "This information cannot be used in a release:"
+  "problem.code.translation": "This information cannot be used in a release:",
+  "anyway.title": "Read this before you continue",
+  "anyway.note": "Close does nothing. Continue anyway does what you asked.",
+  "anyway.deprecation_note": "Every later release of this project would be refused, and a signed note cannot be changed. Do not continue if you want to release this ontology again.",
+  "anyway.downloads": "If you continue, check afterwards that the backup file is really there.",
+  "anyway.blank_nodes": "The release files are not affected, but a check could be wrong. If you can, rename these blank nodes in one of the files first.",
+  "review.dep_address": "This note seems to contain an address or a path. If it is, or ever becomes, the address of one of your sources, every later release will be refused, and this note can never be changed.",
+  "imports.warnings": "Warnings"
 }

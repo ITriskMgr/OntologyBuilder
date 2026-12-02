@@ -219,10 +219,14 @@ async function openDeprecate(it: any = curItem()): Promise<void> {
   const st = { replacement: "", note: "" };
   const sel = el("select", { id: "dep-replacement", "aria-label": t("review.replacement"), onchange: () => { st.replacement = sel.value; } },
     el("option", { value: "" }, t("review.no_replacement")), ...others.map((o: any) => el("option", { value: o.term_id }, `${o.term_id} ${o.name}`)));
-  const ta = el("textarea", { id: "dep-note", rows: 3, "aria-label": t("review.dep_note"), oninput: () => { st.note = ta.value; } });
+  // BACKLOG 106: an address in the note blocks every later release if it is ever registered as a source
+  const address = el("p", { class: "warn", id: "dep-address", hidden: true }, t("review.dep_address"));
+  const ta = el("textarea", { id: "dep-note", rows: 3, "aria-label": t("review.dep_note"), oninput: () => {
+    st.note = ta.value; address.hidden = !/(https?:|file:|www\.|\/Users\/|~\/)/i.test(ta.value);
+  } });
   const body = el("div", { class: "form" }, el("p", { class: "muted" }, t("review.deprecate_note")), el("p", {}, `${it.term_id} · ${it.name}`),
     el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.replacement")), sel),
-    el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.dep_note")), ta), approveHint() ?? "");
+    el("label", { class: "field" }, el("span", { class: "flabel" }, t("review.dep_note")), ta), address, approveHint() ?? "");
   const dlg = openDialog("review.deprecate_title", body, [btn("btn.deprecate", () => { void (async () => {
     setError(null);
     if (!st.note.trim()) { setError({ error: "schema_validation", message: t("review.note_needed") }); return; }
@@ -716,10 +720,13 @@ screenRenderers.settings = async () => {
     backupPrivate ? el("p", { class: "warn", id: "bk-warn" }, t("backup.private_warning")) : null,
     el("div", { class: "actions" }, btn("btn.backup", () => { void whenIdle("files", () => warnThen("trust.backup_title", "trust.backup", () => { void (async () => {
       setError(null);
+      const done = async (r: any): Promise<void> => {
+        if (isErr(r)) { setError(r); return; }
+        if (r.cancelled) return;
+        backupResult = r; await renderScreen();
+      };
       const r = await window.obai.backupProject({ include_private: backupPrivate });
-      if (isErr(r)) { setError(r); return; }
-      if (r.cancelled) return;
-      backupResult = r; await renderScreen();
+      if (!askAnyway(r, done)) await done(r);
     })(); })); }, { id: "btn-backup", primary: true, disabled: !proj }),
       btn("btn.restore", () => warnThen("trust.restore_title", "trust.restore", () => { void (async () => {
         setError(null);

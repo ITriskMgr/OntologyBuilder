@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import normalize as N
 from . import sources as S
-from .util import ObaiError, pretty_json, sha256_bytes, sha256_file
+from .util import ObaiError, pretty_json, scan_text, sha256_bytes, sha256_file, utf8, warning
 
 USER_AGENT = "OntologyBuilderAI/0.1 (+local research tool)"
 URL_MAX_BYTES = 20 * 1024 * 1024
@@ -83,13 +83,29 @@ def _next_sid(rows: list[dict]) -> str:
 
 class CorpusMixin:
     # ------------------------------------------------------------------ files
+    def _warn_about_notes(self, origins: list[str]) -> None:
+        """BACKLOG 106: every release refuses the address of every registered source, and a signed deprecation note
+        never changes. A new source with an address that such a note contains would block every later release."""
+        known = {r["origin"] for r in S.read_registry(self.store)}
+        new = [o for o in origins if o and o not in known]
+        notes = [e for e in self._deprecations().values() if any(o in scan_text(utf8(e["note"])) for o in new)]
+        if notes:
+            found = [o for o in new if any(o in scan_text(utf8(e["note"])) for e in notes)]
+            raise warning("deprecation_note", f"the signed deprecation note of {', '.join(sorted(e['term']['id'] for e in notes))} "
+                                              f"contains {found[0]}. Every release refuses the address of a registered "
+                                              "source, and that note can never be changed, so every later release would "
+                                              "be refused. Register it only if you will not release this ontology again",
+                          events=sorted(e["id"] for e in notes), origins=found)
+
     def register_source(self, path: str, *, title: str, rights: str, confidential: bool, authority: str,
-                        permissions: dict | None = None, confirm_move: str | None = None, request_id: str,
-                        expected_revision: int | None = None) -> dict:
+                        permissions: dict | None = None, confirm_move: str | None = None, anyway: bool = False,
+                        request_id: str, expected_revision: int | None = None) -> dict:
         perms = S.permissions(rights, confidential, permissions)
         p = Path(path).resolve()
         if not p.is_file():
             raise ObaiError("not_found", f"source file not found: {path}")
+        if not anyway and not confirm_move:
+            self._warn_about_notes([str(p)])
         fmt = N.detect_format(p.name)
         if fmt is None:
             return {"source": None, "status": "unsupported", "path": p.name,
@@ -163,19 +179,21 @@ class CorpusMixin:
                               "ocr": norm.get("ocr"), "blocks": blocks}))
 
     def register_root(self, folder: str, *, rights: str, confidential: bool, authority: str,
-                      recursive: bool = True, request_id: str) -> dict:
+                      recursive: bool = True, anyway: bool = False, request_id: str) -> dict:
         """Register every supported file under a folder, in place; report every outcome."""
         root = Path(folder).resolve()
         if not root.is_dir():
             raise ObaiError("not_found", f"no folder {folder}")
         files = sorted(p for p in (root.rglob("*") if recursive else root.iterdir())
                        if p.is_file() and not p.name.startswith("."))
+        if not anyway:  # before the first file, so that nothing is registered
+            self._warn_about_notes([str(p) for p in files])
         out = []
         for p in files:
             rel = str(p.relative_to(root))
             rid = f"{request_id}.{hashlib.sha256(rel.encode()).hexdigest()[:12]}"
             res = self.register_source(str(p), title=p.stem, rights=rights, confidential=confidential,
-                                       authority=authority, request_id=rid)
+                                       authority=authority, anyway=True, request_id=rid)
             out.append({"file": rel, **res})
         summary: dict = {}
         for o in out:
@@ -275,9 +293,11 @@ class CorpusMixin:
 
     def register_url(self, url: str, *, title: str, rights: str, confidential: bool = False,
                      authority: str = "secondary", acquire: bool = True, discovered_from: str = "",
-                     request_id: str, expected_revision: int | None = None) -> dict:
+                     anyway: bool = False, request_id: str, expected_revision: int | None = None) -> dict:
         """A lead has no evidential status until it is acquired (fetched, hashed and normalized)."""
         perms = S.permissions(rights, confidential)
+        if not anyway:  # before anything is fetched
+            self._warn_about_notes([url])
         fetched, err = None, None
         if acquire:
             try:

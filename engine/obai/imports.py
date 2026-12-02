@@ -16,7 +16,7 @@ from pathlib import Path
 
 import rdflib
 
-from .util import ObaiError, digest, sha256_bytes
+from .util import ObaiError, digest, sha256_bytes, warning
 
 LOCK = "imports/lock.yaml"
 OWL = rdflib.OWL
@@ -28,11 +28,22 @@ NOT_IN_ADDRESS = re.compile(r"[\s<>\"{}|\\^`\x00-\x20\x7f-\x9f\ud800-\udfff]")
 SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
+# What names a blank node in Turtle (_:name), read in the text: the checks read the imports as one text (BACKLOG 108)
+BLANK_NAME = re.compile(r"(?<![\w:])_:([A-Za-z0-9_](?:[A-Za-z0-9_.\-]*[A-Za-z0-9_\-])?)")
+
+
+def blank_names(text: str) -> set[str]:
+    return set(BLANK_NAME.findall(text))
+
+
 def read_vocabulary(name: str, data: bytes) -> tuple[rdflib.Graph, str, str | None]:
     """(graph, ontology address, version address) of a file that can come from anyone. Everything that a later build
     could not use, or that would depend on this Mac, is refused before anything is written."""
     def bad(why: str) -> ObaiError:
         return ObaiError("schema_validation", f"{name}: {why}")
+    if data.startswith(b"\xef\xbb\xbf"):  # BACKLOG 109: refused, with what to do
+        raise bad("it starts with an invisible mark, a UTF-8 byte order mark (BOM), which the checks cannot read. Save "
+                  "it again as UTF-8 without a BOM (for example in TextEdit or BBEdit), then import it again")
     try:
         g = rdflib.Graph().parse(data=data.decode("utf-8"), format="turtle", publicID=NO_BASE)
     except Exception as e:  # noqa: BLE001 - whatever the parser raises: the file comes from outside
@@ -67,7 +78,7 @@ class ImportsMixin:
 
     def add_import(self, path: str, *, import_id: str, version: str, license: str, role: str = "import",
                    companions_dir: str | None = None, replace: bool = True, keep_role: bool = False,
-                   request_id: str, expected_revision: int | None = None) -> dict:
+                   anyway: bool = False, request_id: str, expected_revision: int | None = None) -> dict:
         """Pin an ontology. With `replace=False`, another content or version under the same ID is refused. With
         `keep_role`, so is an import that would change role: a baseline would lose its own queries. A baseline may bring companions (queries/, fixtures/, expected/): its own
         downstream queries, pinned with checksums and rerun against baseline + extension (QA-BASELINE-01)."""
@@ -85,6 +96,16 @@ class ImportsMixin:
         same = next((e for e in self.lock() if (e["id"], e["version"], e["sha256"]) ==
                      (import_id, version, sha256_bytes(data))), None)
         ont, viri = (same["ontology_iri"], same["version_iri"]) if same else read_vocabulary(src.name, data)[1:]
+        if not same and not anyway:
+            shared = self._shared_blank_names(data.decode("utf-8"), import_id)
+            if shared:
+                names = sorted({n for _, ns in shared for n in ns})
+                raise warning("blank_nodes", f"{src.name} names blank nodes as another import does ("
+                                             f"{', '.join('_:' + n for n in names[:5])}, in {', '.join(i for i, _ in shared)}). "
+                                             "The checks read the imports together, so these nodes would be taken as "
+                                             "the same one, and the checks could be wrong (BACKLOG 108). The release "
+                                             "files themselves are not affected. Rename them in one file if you can",
+                              names=names, imports=[i for i, _ in shared])
         base = self.config()["base_iri"]
         ns = ont.rsplit("/", 1)[0] + "/"
         if base.startswith(ns) or ns.startswith(base):
@@ -182,6 +203,29 @@ class ImportsMixin:
         """Never an address of this project: a vocabulary can mention it, and its own checks would not be made."""
         return (isinstance(node, rdflib.URIRef) and not NOT_IN_ADDRESS.search(str(node))
                 and not str(node).startswith((NO_BASE, self.config()["base_iri"])))
+
+    def _shared_blank_names(self, text: str, import_id: str | None = None) -> list[tuple[str, list[str]]]:
+        mine = blank_names(text)
+        out = []
+        for e in self.lock():
+            if e["id"] != import_id and self.store.exists(e["file"]):
+                both = sorted(mine & blank_names(self.store.read_bytes(e["file"]).decode("utf-8", "replace")))
+                if both:
+                    out.append((e["id"], both))
+        return out
+
+    def import_warnings(self) -> list[str]:
+        """Pairs of locked imports that name blank nodes in the same way (BACKLOG 108): shown, never refused."""
+        out = []
+        lock = self.lock()
+        for i, e in enumerate(lock):
+            if not self.store.exists(e["file"]):
+                continue
+            for a, names in self._shared_blank_names(self.store.read_bytes(e["file"]).decode("utf-8", "replace"), e["id"]):
+                if a > e["id"]:
+                    out.append(f"{e['id']} and {a} both name blank nodes {', '.join('_:' + n for n in names[:5])}: "
+                               "the checks may take them as the same node (BACKLOG 108)")
+        return sorted(out)
 
     def unreadable_imports(self) -> list[str]:
         return [f"{e['id']} {e['version']}" for e in self.lock() if self._import_graph(e) is None]

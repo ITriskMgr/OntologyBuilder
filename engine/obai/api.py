@@ -286,7 +286,8 @@ def create_app(state: EngineState) -> FastAPI:
         return state.svc().register_source(b["path"], title=b.get("title") or Path(b["path"]).stem,
                                            rights=b.get("rights", "unknown"), confidential=bool(b.get("confidential")),
                                            authority=b.get("authority", "primary"),
-                                           confirm_move=b.get("confirm_move"), request_id=b["request_id"],
+                                           confirm_move=b.get("confirm_move"), anyway=b.get("anyway") is True,
+                                           request_id=b["request_id"],
                                            expected_revision=b.get("expected_revision"))
 
     @app.post("/api/sources/root")
@@ -294,7 +295,8 @@ def create_app(state: EngineState) -> FastAPI:
         b = await request.json()
         return state.svc().register_root(b["path"], rights=b.get("rights", "unknown"),
                                          confidential=bool(b.get("confidential")),
-                                         authority=b.get("authority", "primary"), request_id=b["request_id"])
+                                         authority=b.get("authority", "primary"), anyway=b.get("anyway") is True,
+                                         request_id=b["request_id"])
 
     @app.post("/api/sources/url")
     async def sources_url(request: Request):
@@ -302,7 +304,8 @@ def create_app(state: EngineState) -> FastAPI:
         return state.svc().register_url(b["url"], title=b.get("title") or b["url"], rights=b.get("rights", "unknown"),
                                         confidential=bool(b.get("confidential")),
                                         authority=b.get("authority", "secondary"), acquire=not b.get("lead", False),
-                                        discovered_from=b.get("discovered_from", ""), request_id=b["request_id"],
+                                        discovered_from=b.get("discovered_from", ""), anyway=b.get("anyway") is True,
+                                        request_id=b["request_id"],
                                         expected_revision=b.get("expected_revision"))
 
     @app.post("/api/sources/{sid}/authority")
@@ -314,7 +317,7 @@ def create_app(state: EngineState) -> FastAPI:
     @app.get("/api/imports")
     def imports():
         svc = state.svc()
-        return {"lock": svc.lock(), "problems": svc.import_problems()}
+        return {"lock": svc.lock(), "problems": svc.import_problems(), "warnings": svc.import_warnings()}
 
     @app.post("/api/imports")
     async def imports_add(request: Request):
@@ -328,6 +331,7 @@ def create_app(state: EngineState) -> FastAPI:
             state.refuse_while_working("import the vocabulary")
             return state.svc().add_import(b["path"], import_id=given["id"], version=given["version"],
                                           license=given["license"], replace=b.get("replace") is True, keep_role=True,
+                                          anyway=b.get("anyway") is True,
                                           request_id=b["request_id"], expected_revision=b.get("expected_revision"))
 
     @app.get("/api/imports/terms")
@@ -533,7 +537,7 @@ def create_app(state: EngineState) -> FastAPI:
     @app.post("/api/backup")
     async def backup(request: Request):
         b = await request.json()
-        return state.svc().backup(b["path"], include_private=bool(b.get("include_private")))
+        return state.svc().backup(b["path"], include_private=bool(b.get("include_private")), anyway=b.get("anyway") is True)
 
     # ---------------------------------------------------------------- publication (increment E)
     @app.get("/api/publication/metadata")

@@ -1,10 +1,10 @@
 # OntologyBuilder AI: user guide
 
-For the desktop app, version 0.1.93, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
+For the desktop app, version 0.1.94, on a Mac with Apple silicon and macOS 26 or later. Button names are those of the English interface. To switch language, use **Français** / **English** at the top right. Only the interface changes: term labels and definitions are always written in both languages.
 
 > **Do not use Deprecate… in version 0.1.85 or earlier on a project you want to release.** There, a deprecated term makes the required check QA-SHACL-01 fail, so no new release can be made. A signed deprecation cannot be undone. This is fixed in version 0.1.86. Check the version at the top of the window first, and see [Retire a term](#retire-a-term).
 >
-> **If your app is older than 0.1.93:** where an older version works differently, this guide says so. Before 0.1.87, you must set the next version in the terminal. Before 0.1.90, the app cannot import a vocabulary or change a term's links. Before 0.1.91, type the text of notes, reasons, labels and definitions instead of pasting it: an invisible character in pasted text can block a project after you sign.
+> **If your app is older than 0.1.94:** where an older version works differently, this guide says so. Before 0.1.87, you must set the next version in the terminal. Before 0.1.90, the app cannot import a vocabulary or change a term's links. Before 0.1.91, type the text of notes, reasons, labels and definitions instead of pasting it: an invisible character in pasted text can block a project after you sign.
 
 **Contents**
 1. [How it works](#1-how-it-works)
@@ -388,7 +388,7 @@ Do this to link your terms to the terms of another ontology (version 0.1.90 or l
 
 To use a newer file, import it with the same ID and tick **Replace the import that has this ID**. Then approve a new design revision again, and check the links: the new file may not have the same terms. This can be a [breaking change](#a-breaking-change).
 
-Its address must not overlap your project's base address. To extend an existing ontology with its own tests (a *baseline*), use the terminal. This guide does not cover it.
+Its address must not overlap your project's base address. If the app warns that it names blank nodes (`_:name`) as another import does, rename them in one of the files first if you can: the checks could otherwise take them as the same node. To extend an existing ontology with its own tests (a *baseline*), use the terminal. This guide does not cover it.
 
 ### Change the requirements
 1. In **Requirements**, change the ORSD, click **Save the ORSD draft**, check **Findings**, and click **Accept revision …** for the new revision.
@@ -470,7 +470,7 @@ To test the base address for real use, publish with a web server that you contro
 
 **Include private material** adds private project files, including allowed source text and run data. Leave it off if you plan to share the backup, but remember that even a normal backup contains project content, settings, and notes. **A normal backup is not a public version of your project.** Share a prepared release instead.
 
-A backup does not include the original source files, your owner key or your cloud keys. Back up your source files separately. If saving to Downloads fails, use a new file name or another folder, such as one in your home folder, and write down the exact error. Since version 0.1.88, the app shows the file and the reason.
+A backup does not include the original source files, your owner key or your cloud keys. Back up your source files separately. **Avoid the Downloads folder:** backups there failed on one Mac, for a reason that is not known. Since version 0.1.94, the app warns you first; if you continue anyway, check that the file is there. If saving fails anywhere, use a new file name or another folder, and write down the exact error.
 
 ### Restore
 Click **Restore…**, choose a backup that you made, and choose a **new, empty folder**. Then click **Open the restored project**. The original project is not replaced. Check its revision, releases and any event log problem. Check in **Sources** that the original source files are available.
@@ -531,6 +531,8 @@ Run only a command you understand. `version set` does not create a release. Neve
 | *a release needs your signature first* | Click **Go to the safeguards**, check the changes, then sign. Before version 0.1.87, ignore the "Go to the metadata form" button here, and open **Quality → Safeguards**. |
 | *release … already exists with different content* | Click **Go to the next release version**, and set a higher one. Even a pending proposal can change the release. Never delete or edit the old release. |
 | *version … is not newer than every existing release* | Choose a higher version. |
+| *Read this before you continue* | A warning: read it. **Close** does nothing; **Continue anyway** does what you asked. In the terminal, add `--anyway` to the same command. |
+| *a UTF-8 byte order mark (BOM)* | Open the file in a text editor, save it as UTF-8 without a BOM, then import it again. |
 | *An imported vocabulary is missing or was changed* | In **Sources**, import the same file again, with the same ID, version and licence. First review any outside change that the app reports. |
 | *the project changed during the release* | Nothing was released. Close other programs and agents that use the project, then build again. |
 | *locked but not in the approved design* | Save a new design revision and approve it ([Import a vocabulary](#import-a-vocabulary)). |

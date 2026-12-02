@@ -62,6 +62,7 @@ interface ObaiBridge {
   smokeTouch(): Promise<any>;
   rejectProposals(args: { members: { proposal: string; revision: number; hash: string }[]; reason: string }): Promise<any>;
   importVocabulary(args: ObaiImportArgs): Promise<any>;
+  continueAnyway(args: { warning: string }): Promise<any>;
   deprecateTerm(args: { term: string; replacement?: string | null; note: string }): Promise<any>;
   applyImport(args: { import: string; rows?: number[] }): Promise<any>;
   exportWorkbook(args: { group?: string; audience: "internal" | "external" }): Promise<any>;

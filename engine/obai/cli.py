@@ -170,7 +170,7 @@ def cmd_backup(args):
     from .sessions import BACKUP_WARNING, RESTORE_WARNING
     print(BACKUP_WARNING if args.action == "create" else RESTORE_WARNING, file=sys.stderr)
     if args.action == "create":
-        return _svc(args).backup(args.file, include_private=args.include_private)
+        return _svc(args).backup(args.file, include_private=args.include_private, anyway=args.anyway)
     return ApplicationService.restore(args.file, args.dest)
 
 
@@ -330,14 +330,14 @@ def cmd_source(args):
     authority = "primary" if args.authority is None else args.authority
     if args.action == "root":
         return svc.register_root(args.path, rights=args.rights, confidential=args.confidential,
-                                 authority=authority, request_id=_w(args, svc)["request_id"])
+                                 authority=authority, anyway=args.anyway, request_id=_w(args, svc)["request_id"])
     if args.action == "url":
         return svc.register_url(args.path, title=args.title or args.path, rights=args.rights,
                                 confidential=args.confidential, authority=authority, acquire=not args.lead,
-                                discovered_from=args.discovered_from or "", **_w(args, svc))
+                                discovered_from=args.discovered_from or "", anyway=args.anyway, **_w(args, svc))
     return svc.register_source(args.path, title=args.title or Path(args.path).stem, rights=args.rights,
                                confidential=args.confidential, authority=authority,
-                               confirm_move=args.confirm_move, **_w(args, svc))
+                               confirm_move=args.confirm_move, anyway=args.anyway, **_w(args, svc))
 
 
 def cmd_design(args):
@@ -367,9 +367,9 @@ def cmd_design(args):
 def cmd_import(args):
     svc = _svc(args)
     if args.action == "list":
-        return {"lock": svc.lock(), "problems": svc.import_problems()}
+        return {"lock": svc.lock(), "problems": svc.import_problems(), "warnings": svc.import_warnings()}
     return svc.add_import(args.file, import_id=args.id, version=args.version, license=args.license, role=args.role,
-                          **_w(args, svc))
+                          anyway=args.anyway, **_w(args, svc))
 
 
 def cmd_version(args):
@@ -841,6 +841,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("file")
     p.add_argument("dest", nargs="?")
     p.add_argument("--include-private", action="store_true", help="add retained private evidence")
+    p.add_argument("--anyway", action="store_true", help="do it after a warning (read the warning first)")
     p.set_defaults(fn=cmd_backup)
 
     p = sub.add_parser("publish", help="publication metadata, prepare a clean publication, authorize (owner), "
@@ -910,6 +911,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--confidential", action="store_true")
     p.add_argument("--authority", help="primary | secondary | tertiary | internal (add, root, url: primary if not "
                                        "given; authority: the corrected value)")
+    p.add_argument("--anyway", action="store_true", help="do it after a warning (read the warning first)")
     p.set_defaults(fn=cmd_source)
 
     p = sub.add_parser("design")
@@ -929,6 +931,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version")
     p.add_argument("--license", default="unknown")
     p.add_argument("--role", default="import", choices=["import", "baseline"])
+    p.add_argument("--anyway", action="store_true", help="do it after a warning (read the warning first)")
     p.set_defaults(fn=cmd_import)
 
     p = sub.add_parser("version", help="show, or set the version of the next release")
@@ -1071,6 +1074,9 @@ def main(argv=None) -> int:
         res = args.fn(args)
     except ObaiError as e:
         print(json.dumps(e.to_dict(), indent=2, ensure_ascii=False), file=sys.stderr)
+        if isinstance(e.details, dict) and e.details.get("warning"):
+            print("Nothing was done. Read the warning above; to do it anyway, run the same command with --anyway.",
+                  file=sys.stderr)
         return 2
     finally:
         if getattr(args, "_session", None) is not None:

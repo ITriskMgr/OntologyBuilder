@@ -892,5 +892,12 @@
   "problem.remove_text": "Retirer ce texte",
   "problem.text_removed": "Texte retiré, pas encore approuvé :",
   "problem.code.language": "Ce texte est dans une langue qu'une livraison ne peut pas utiliser :",
-  "problem.code.translation": "Cette information ne peut pas être utilisée dans une livraison :"
+  "problem.code.translation": "Cette information ne peut pas être utilisée dans une livraison :",
+  "anyway.title": "Lisez ceci avant de continuer",
+  "anyway.note": "Fermer ne fait rien. Continuer quand même fait ce que vous avez demandé.",
+  "anyway.deprecation_note": "Chaque livraison suivante de ce projet serait refusée, et une note signée ne peut pas être modifiée. Ne continuez pas si vous voulez livrer cette ontologie de nouveau.",
+  "anyway.downloads": "Si vous continuez, vérifiez ensuite que le fichier de sauvegarde est bien là.",
+  "anyway.blank_nodes": "Les fichiers de la livraison ne sont pas touchés, mais une vérification pourrait se tromper. Si vous le pouvez, renommez d'abord ces nœuds anonymes dans un des fichiers.",
+  "review.dep_address": "Cette note semble contenir une adresse ou un chemin. Si c'est, ou si cela devient un jour, l'adresse d'une de vos sources, chaque livraison suivante sera refusée, et cette note ne pourra jamais être modifiée.",
+  "imports.warnings": "Avertissements"
 }

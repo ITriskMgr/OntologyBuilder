@@ -184,3 +184,10 @@ def file_error(e: OSError) -> ObaiError:
     return ObaiError("file_error", f"{' → '.join(names)}: {reason}. The operation may not have finished: check before "
                                    f"you try again{advice}",
                      {"files": names, "reason": reason, "refused": isinstance(e, PermissionError)})
+
+
+def warning(kind: str, message: str, **details) -> ObaiError:
+    """Something the owner can still choose to do, knowing what it causes: the app asks, then sends `anyway`; the
+    terminal says to add --anyway. Never for a safety check: those have no way around them."""
+    return ObaiError("conflict", message, {"warning": kind, **details})
+

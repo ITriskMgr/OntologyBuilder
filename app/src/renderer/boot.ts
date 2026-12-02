@@ -414,6 +414,7 @@ async function smokePublishForm(): Promise<Record<string, any>> {
         warnThen("trust.restore_title", "trust.restore", () => undefined); await run(`dialog-restore/${lang}`); closeDialogs();
         warnThen("trust.backup_title", "trust.backup", () => undefined); await run(`dialog-backup/${lang}`); closeDialogs();
         openImport(); await run(`dialog-import/${lang}`); closeDialogs();
+        askAnyway({ error: "conflict", message: "Sample", details: { warning: "downloads" } }, () => undefined); await run(`dialog-anyway/${lang}`); closeDialogs();
         const real = readActivity;
         readActivity = async () => ({ working: true, also_used_by: ["agent", "app", "terminal"] });
         await checkActivity(); await run(`banner/${lang}`);
@@ -774,6 +775,59 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
   await showScreen("overview");
   return { ...out, failed, ok: failed.length === 0 };
 };
+// The window of a warning (BACKLOG 106, 70, 108), with made-up answers: Close does nothing, Continue sends once.
+(window as any).smokeAnyway = async (): Promise<Record<string, any>> => {
+  const failed: string[] = [], lang = LANG, real = continueAnyway;
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const sent: any[] = [], got: any[] = [];
+  continueAnyway = async (a) => { sent.push(a); await sleep(150); return { status: "done-anyway" }; };
+  try {
+    LANG = "fr"; await showScreen("settings");
+    check("an ordinary error is not a warning", askAnyway({ error: "conflict", message: "x" }, () => undefined) === false && !$$("dlg-anyway"));
+    for (const kind of ["deprecation_note", "downloads", "blank_nodes"]) {
+      const warned = { error: "conflict", message: "ENGINE TEXT " + kind, details: { warning: kind } };
+      check(`${kind}: a window`, askAnyway(warned, (r) => { got.push(r); }) && windowOpen("dlg-anyway"));
+      check(`${kind}: its texts, in French, and Close first`, ($$("anyway-text")?.textContent ?? "") === warned.message
+        && ($$("dlg-anyway").textContent ?? "").includes(t("anyway." + kind)) && document.activeElement?.id === "dlg-anyway-close");
+      $$("dlg-anyway-close")?.click(); await waitFor(() => !$$("dlg-anyway"));
+      check(`${kind}: Close does nothing`, sent.length === 0 && got.length === 0);
+      askAnyway(warned, (r) => { got.push(r); });
+      $$("btn-do-anyway")?.click(); $$("btn-do-anyway")?.click(); // a double click
+      check(`${kind}: Continue sends once`, await waitFor(() => got.length === 1 && !$$("dlg-anyway"), 3000) && sent.length === 1 && sent[0].warning === kind);
+      sent.length = 0; got.length = 0;
+    }
+    check("main sends nothing that is not waiting", (await window.obai.continueAnyway({ warning: "downloads" })).error === "invalid_request");
+  } catch (e) { failed.push(String(e)); }
+  continueAnyway = real; LANG = lang;
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  await showScreen("overview");
+  return { failed, ok: failed.length === 0 };
+};
+// BACKLOG 106 with the real engine (approvals smoke): the signed note names an address; registering it warns first.
+(window as any).smokeNoteAddress = async (address: string): Promise<Record<string, any>> => {
+  const failed: string[] = [];
+  const check = (what: string, ok: boolean): void => { if (!ok) failed.push(what); };
+  const $$ = (id: string): any => document.getElementById(id);
+  const count = async (): Promise<number> => (await window.obai.api("GET", "/api/sources")).sources.length;
+  try {
+    await showScreen("sources");
+    const before = await count();
+    regForm.url = address; regForm.lead = true;
+    await doRegister("url");
+    check("a warning window, naming the address", await waitFor(() => windowOpen("dlg-anyway") && ($$("anyway-text")?.textContent ?? "").includes(address), 8000));
+    $$("dlg-anyway-close")?.click(); await waitFor(() => !$$("dlg-anyway"));
+    check("closed: nothing registered", (await count()) === before);
+    await doRegister("url");
+    await waitFor(() => windowOpen("dlg-anyway"), 8000);
+    $$("btn-do-anyway")?.click();
+    check("continued: registered as a lead", await waitFor(() => regLast?.status === "lead", 8000) && (await count()) === before + 1);
+  } catch (e) { failed.push(String(e)); }
+  regForm.url = ""; regForm.lead = false;
+  document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
+  await showScreen("overview");
+  return { failed, ok: failed.length === 0 };
+};
 // Import a vocabulary into a project without one; main gives the file in place of the native dialog.
 (window as any).smokeVocabulary = async (): Promise<Record<string, any>> => {
   const failed: string[] = [];
@@ -827,6 +881,16 @@ const SAMPLE_CONFLICT = { error: "conflict", message: "Sample", details: { exter
     check("the same ID is refused", await waitFor(() => error().startsWith("conflict")));
     $$("import-replace").click(); $$("btn-do-import")?.click();
     check("unless it is replaced", await waitFor(() => !$$("dlg-import") && importsData?.lock?.[0]?.version === "2.0", 8000) && importsData.lock.length === 1);
+    // BACKLOG 108: the same file under another ID names the same blank node
+    await open(); fill("vocab-two", "1.0", "CC0-1.0"); $$("btn-do-import")?.click();
+    check("a warning about blank nodes", await waitFor(() => windowOpen("dlg-anyway") && ($$("anyway-text")?.textContent ?? "").includes("_:r"), 8000) && !windowOpen("dlg-import"));
+    $$("dlg-anyway-close")?.click(); await waitFor(() => !$$("dlg-anyway"));
+    check("closed: nothing imported, and the draft is kept", (await window.obai.api("GET", "/api/imports")).lock.length === 1 && vocabulary.id === "vocab-two");
+    await open(); $$("btn-do-import")?.click();
+    await waitFor(() => windowOpen("dlg-anyway"), 8000);
+    $$("btn-do-anyway")?.click();
+    check("continued: imported, and the screen keeps the warning", await waitFor(() => importsData?.lock?.length === 2 && !!$$("imports-warnings"), 8000)
+      && ($$("imports-warnings").textContent ?? "").includes("vocab-two") && vocabulary.id === "");
   } catch (e) { failed.push(String(e)); }
   document.querySelectorAll("dialog.app-dialog").forEach((d) => (d as HTMLDialogElement).close());
   setError(null);

@@ -22,7 +22,7 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
-from .util import ObaiError, load_yaml, sha256_bytes
+from .util import ObaiError, load_yaml, sha256_bytes, warning
 
 SKIP_TOP = {".obai", "release-staging"}
 SKIP = SKIP_TOP | {"meta/txn"}
@@ -104,10 +104,15 @@ class OpsMixin:
     def _retained_sources(self) -> set[str]:
         return {r["source_id"] for r in self.sources() if r.get("perm_retain") == "yes"}
 
-    def backup(self, out_path: str, *, include_private: bool = False) -> dict:
+    def backup(self, out_path: str, *, include_private: bool = False, anyway: bool = False) -> dict:
         out = Path(out_path).expanduser().resolve()
         if out.suffix.lower() != ".zip":
             raise ObaiError("schema_validation", "the backup file must end in .zip")
+        downloads = (Path.home() / "Downloads").resolve()
+        if not anyway and (out.parent == downloads or downloads in out.parents):  # BACKLOG 70: cause unknown
+            raise warning("downloads", "backups to the Downloads folder failed on at least one Mac, for a reason that "
+                                       "is not known. Choose another folder, such as the Desktop or Documents, or "
+                                       "continue anyway and check that the backup is there", folder=str(downloads))
         root = self.store.root
         if root == out or root in out.parents:
             raise ObaiError("policy_denied", "write the backup outside the project folder")

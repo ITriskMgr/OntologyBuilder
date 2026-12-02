@@ -149,6 +149,26 @@ function showRefusal(dlg: HTMLDialogElement, problem: HTMLElement, r: any, text 
   else setError(r);
 }
 function setNotice(msg: string | null): void { showMessage("notice", msg ?? ""); }
+// A warning from the engine (BACKLOG 106, 70, 108): the owner reads what it causes, then closes the window (nothing is
+// done) or continues. `then` handles the answer, as for the first try. False: `r` was not such a warning.
+let continueAnyway = (a: { warning: string }): Promise<any> => window.obai.continueAnyway(a); // a stand-in in the smoke check
+function askAnyway(r: any, then: (answer: any) => Promise<void> | void): boolean {
+  const kind = isErr(r) && r.details && typeof r.details.warning === "string" ? String(r.details.warning) : "";
+  if (!kind) return false;
+  setError(null);
+  let sending = false;
+  const dlg = openDialog("anyway.title", el("div", { class: "form" }, el("p", { class: "warn", id: "anyway-text" }, String(r.message ?? "")),
+    has("anyway." + kind) ? el("p", {}, t("anyway." + kind)) : "", el("p", { class: "muted" }, t("anyway.note"))),
+  [btn("btn.continue_anyway", () => { void (async () => {
+    if (sending) return; // a double click
+    sending = true;
+    const again = await continueAnyway({ warning: kind });
+    dlg.close();
+    await then(again);
+  })(); }, { id: "btn-do-anyway" })], "dlg-anyway");
+  document.getElementById("dlg-anyway-close")?.focus(); // Close first: Enter does nothing
+  return true;
+}
 // Close a notice or an error. A conflict and a warning about work in progress stay for as long as they are true.
 function closeMessage(kind: "notice" | "error"): void {
   if (kind === "error") lastError = null;

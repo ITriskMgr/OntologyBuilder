@@ -27,11 +27,14 @@ async function showInventory(id: string): Promise<void> {
 async function doRegister(kind: "file" | "folder" | "url"): Promise<void> {
   setError(null); setNotice(null);
   const opts = { kind, rights: regForm.rights, confidential: !!regForm.confidential, authority: regForm.authority, url: regForm.url, lead: !!regForm.lead };
+  const done = async (r: any): Promise<void> => {
+    if (isErr(r)) { setError(r); return; }
+    if (r.cancelled) return;
+    regLast = r;
+    await showScreen("sources", true);
+  };
   const r = await window.obai.registerSource(opts);
-  if (isErr(r)) { setError(r); return; }
-  if (r.cancelled) return;
-  regLast = r;
-  await showScreen("sources", true);
+  if (!askAnyway(r, done)) await done(r);
 }
 async function doConfirmMove(src: string): Promise<void> {
   setError(null);
@@ -191,6 +194,8 @@ screenRenderers.sources = () => {
     e.id, String(e.version), String(e.role), mono(short(e.sha256, 12)), String(e.license ?? e.licence ?? "—"),
     btn("btn.inventory", () => { void showInventory(e.id); }, { ghost: true, id: "btn-inv-" + e.id }),
   ])));
+  const warned: string[] = importsData?.warnings ?? [];
+  if (warned.length) ic.append(el("h3", {}, t("imports.warnings")), el("ul", { class: "findings", id: "imports-warnings" }, ...warned.map((w) => el("li", { class: "warn" }, w))));
   const probs: any[] = importsData?.problems ?? [];
   ic.append(el("h3", {}, t("imports.problems")));
   ic.append(probs.length ? el("ul", { class: "findings" }, ...probs.map((p) => el("li", { class: "bad" }, typeof p === "string" ? p : JSON.stringify(p)))) : el("p", { class: "muted" }, t("findings.none")));

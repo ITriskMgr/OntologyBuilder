@@ -366,6 +366,21 @@ async function acceptCq(a: { cq: string; revision: number; digest: string }): Pr
 const RIGHTS = new Set(["reusable", "quote-limited", "identifiers-only", "private", "unknown"]);
 // The file behind a possible-move result stays in main; the renderer only names the source ID to confirm.
 let pendingMove: { source: string; path: string; rights: string; confidential: boolean; authority: string } | null = null;
+// A request that the engine answered with a warning (BACKLOG 106, 70, 108): sent again with `anyway` only if the owner
+// continues in the page's window. The path stays here: the page never gives one.
+let pendingAnyway: { warning: string; route: string; body: Record<string, unknown> } | null = null;
+async function warnable(route: string, body: Record<string, unknown>): Promise<any> {
+  pendingAnyway = null;
+  const r = await engineCall("POST", route, body);
+  if (isErr(r) && r.details && typeof r.details.warning === "string") pendingAnyway = { warning: r.details.warning, route, body };
+  return r;
+}
+async function continueAnyway(a: { warning: string }): Promise<any> {
+  const p = pendingAnyway;
+  pendingAnyway = null;
+  if (!p || !a || a.warning !== p.warning) return { error: "invalid_request", message: "nothing is waiting for this answer; do it again" };
+  return engineCall("POST", p.route, { ...p.body, anyway: true, request_id: "ui-" + randomUUID() });
+}
 
 async function registerSource(a: ObaiRegisterArgs): Promise<any> {
   if (!a || !RIGHTS.has(a.rights) || typeof a.confidential !== "boolean" || !/^[a-z-]{1,24}$/.test(String(a.authority))) {
@@ -377,13 +392,13 @@ async function registerSource(a: ObaiRegisterArgs): Promise<any> {
     let u: URL;
     try { u = new URL(String(a.url)); } catch { return { error: "invalid_request", message: "not a valid URL" }; }
     if (u.protocol !== "http:" && u.protocol !== "https:") return { error: "invalid_request", message: "only http and https URLs" };
-    return engineCall("POST", "/api/sources/url", { url: u.toString(), lead: a.lead === true, ...common });
+    return warnable("/api/sources/url", { url: u.toString(), lead: a.lead === true, ...common });
   }
   if (a.kind !== "file" && a.kind !== "folder") return { error: "invalid_request", message: "kind must be file, folder or url" };
   const pick = await dialog.showOpenDialog(win!, { properties: [a.kind === "file" ? "openFile" : "openDirectory"] });
   if (pick.canceled || pick.filePaths.length === 0) return { cancelled: true };
   const chosen = pick.filePaths[0];
-  const r = await engineCall("POST", a.kind === "file" ? "/api/sources/file" : "/api/sources/root", { path: chosen, ...common });
+  const r = await warnable(a.kind === "file" ? "/api/sources/file" : "/api/sources/root", { path: chosen, ...common });
   if (a.kind === "file" && r && r.status === "possible-move") {
     pendingMove = { source: r.source, path: chosen, rights: a.rights, confidential: a.confidential, authority: a.authority };
   }
@@ -542,14 +557,14 @@ async function importVocabulary(a: ObaiImportArgs): Promise<any> {
   }
   const file = await pickOpenFile("ttl", "vocabulary.ttl");
   if (!file) return { cancelled: true };
-  return engineCall("POST", "/api/imports", { path: file, id: a.id, version: a.version, license: a.license, replace: a.replace,
+  return warnable("/api/imports", { path: file, id: a.id, version: a.version, license: a.license, replace: a.replace,
     request_id: "ui-" + randomUUID(), ...(Number.isInteger(a.expected_revision) ? { expected_revision: a.expected_revision } : {}) });
 }
 
 async function backupProject(a: { include_private: boolean }): Promise<any> {
   const target = await pickSave("ontologybuilder-backup.zip", "zip");
   if (!target) return { cancelled: true };
-  return engineCall("POST", "/api/backup", { path: target, include_private: !!(a && a.include_private), request_id: "ui-" + randomUUID() });
+  return warnable("/api/backup", { path: target, include_private: !!(a && a.include_private), request_id: "ui-" + randomUUID() });
 }
 
 let lastRestored: string | null = null;
@@ -638,7 +653,7 @@ async function switchProject(route: string, body: Record<string, unknown>, a: Ob
     if (!isStr(r.path) || !isStr(r.name)) return { error: "bad_response", message: "the engine did not say which project is open" };
     if (r.same === true) return { opened: r.name, same: true }; // already open: the page keeps its unsaved work
     // nothing remembered for the previous project may be used in this one
-    pendingMove = null; lastRestored = null; lastFolderDest = null;
+    pendingMove = null; pendingAnyway = null; lastRestored = null; lastFolderDest = null;
     writeRecents([{ path: r.path, name: r.name }, ...readRecents().filter((x) => x.path !== r.path)]);
     // Drafts, forms and results of the previous project live in the page: reload it, so none can be saved here.
     // The first part of the smoke check drives the page without a reload; its last part checks the reload.
@@ -804,6 +819,7 @@ function registerIpc(): void {
   ipcMain.handle("obai:accept-cq", (_e, a) => acceptCq(a));
   ipcMain.handle("obai:register-source", (_e, a) => registerSource(a));
   ipcMain.handle("obai:import-vocabulary", (_e, a) => importVocabulary(a));
+  ipcMain.handle("obai:continue-anyway", (_e, a) => continueAnyway(a));
   ipcMain.handle("obai:confirm-source-move", (_e, a) => confirmSourceMove(a));
   ipcMain.handle("obai:start-run", (_e, a) => startRun(a));
   ipcMain.handle("obai:smoke-touch", async () => { // smoke harness only: an external edit for the reconcile flow
@@ -882,6 +898,8 @@ function createWindow(): BrowserWindow {
 let smokeDone = false;
 let uiLoaded = false;
 
+const SMOKE_NOTE_ADDRESS = "https://example.org/smoke-glossary"; // in the signed note, then registered (BACKLOG 106)
+
 // Drives the shell's own approval functions (the same ones the buttons call) end to end.
 async function smokeApprovalChain(): Promise<Record<string, any>> {
   const out: Record<string, any> = { ran: true };
@@ -947,7 +965,7 @@ async function smokeApprovalChain(): Promise<Record<string, any>> {
   const appr = await engineCall("GET", "/api/inbox?status=approved&limit=50");
   const terms = isErr(appr) ? [] : (appr.items ?? []).filter((i: any) => i.term_id);
   if (terms.length >= 2) {
-    const dp = await deprecateTerm({ term: terms[0].term_id, replacement: terms[1].term_id, note: "smoke deprecation" });
+    const dp = await deprecateTerm({ term: terms[0].term_id, replacement: terms[1].term_id, note: `smoke deprecation, see ${SMOKE_NOTE_ADDRESS}` });
     const dep = await engineCall("GET", "/api/inbox?status=deprecated&limit=50");
     const listed = !isErr(dep) && (dep.items ?? []).some((i: any) => i.term_id === terms[0].term_id);
     out.deprecate = isErr(dp) ? dp : { term: terms[0].term_id, replacement: terms[1].term_id, listed_deprecated: listed };
@@ -1032,7 +1050,7 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
 
   fs.writeFileSync(path.join(smokeDir(), "vocabulary.ttl"), "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n" +
     "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n<https://example.org/vocab/ontology> a owl:Ontology .\n" +
-    "<https://example.org/vocab/Thing> a owl:Class ; rdfs:label \"thing\"@en , \"chose\"@fr .\n");
+    "<https://example.org/vocab/Thing> a owl:Class ; rdfs:label \"thing\"@en , \"chose\"@fr ; rdfs:seeAlso _:r .\n_:r rdfs:label \"x\" .\n");
   o.vocabulary = await js("window.smokeVocabulary()");
 
   // a folder that is not a project: an error, and B stays open
@@ -1114,6 +1132,8 @@ async function smokeProjects(axeSource: string): Promise<Record<string, any>> {
   o.late = await js("window.smokeLate()");
   o.late_signs_nothing = signaturesAsked === askedBefore;
   o.links = await js("window.smokeLinks()");
+  o.anyway = await js("window.smokeAnyway()");
+  if (SMOKE_APPROVALS) o.note_address = await js(`window.smokeNoteAddress(${JSON.stringify(SMOKE_NOTE_ADDRESS)})`);
   o.links_deprecated = !SMOKE_APPROVALS || o.links.deprecated === true; // the plain smoke has no deprecated term
   o.links_sign_nothing = signaturesAsked === askedBefore;
   o.words = await js("window.smokeWords()");
